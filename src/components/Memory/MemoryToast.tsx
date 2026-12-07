@@ -147,6 +147,7 @@ export default function MemoryToast() {
   const toast = useAppStore((s) => s.memoryToast);
   const dismiss = useAppStore((s) => s.dismissMemoryToast);
   const undo = useAppStore((s) => s.undoMemoryWrite);
+  const keep = useAppStore((s) => s.keepMemoryWrite);
   const onboarded = useAppStore((s) => s.memoryOnboarded);
   const setView = useAppStore((s) => s.setView);
   const healMessage = useAppStore((s) => s.healToast);
@@ -171,8 +172,9 @@ export default function MemoryToast() {
   // on the very toast that's supposed to carry it.
   const [explain, setExplain] = useState(false);
 
+  // `VLT-14`: a fact learned while reading outside content stays until Keep or Undo.
   useEffect(() => {
-    if (!toast) return;
+    if (!toast || toast.fromOutside) return;
     const t = setTimeout(dismiss, DWELL_MS);
     return () => clearTimeout(t);
   }, [toast, dismiss]);
@@ -267,12 +269,18 @@ export default function MemoryToast() {
         >
           {sentence ?? (isProfile ? lead : `${lead}: ${toast.description || toast.name}`)}
         </span>
+        {toast.fromOutside && (
+          <button className="memory-toast-undo" onClick={() => keep()}>
+            Keep
+          </button>
+        )}
         {canUndo && (
           <button className="memory-toast-undo" onClick={() => undo()}>
             Undo
           </button>
         )}
       </div>
+      {toast.fromOutside && <p className="memory-toast-explain">I read outside content in this turn.</p>}
       {explain && !isProfile && (
         <p className="memory-toast-explain">
           I keep a few markdown notes about your preferences on this device. You can

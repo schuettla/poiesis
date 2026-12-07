@@ -692,3 +692,42 @@ CREATE TABLE IF NOT EXISTS verifications (
   mode            TEXT NOT NULL DEFAULT 'deep' -- v41 (`SEE-1`): 'auto' (checked as it streamed) or 'deep' (Check more deeply)
 );
 CREATE INDEX IF NOT EXISTS idx_verifications_conv ON verifications(conversation_id);
+
+-- The Vault (`VLT-6`, schema v56): website logins, each value sealed with AES-256-GCM
+-- under a key that lives in the system's credential store, never here. `password` and
+-- `totp` are `nonce || ciphertext`, bound to their row and field, so a value moved to
+-- another row does not open. The username is not a secret.
+CREATE TABLE IF NOT EXISTS vault_items (
+  id           TEXT PRIMARY KEY,
+  kind         TEXT NOT NULL,                 -- 'login' (the only kind so far)
+  name         TEXT NOT NULL,
+  origin       TEXT NOT NULL,                 -- scheme://host[:port], see vault/origin.rs
+  username     TEXT NOT NULL DEFAULT '',
+  password     BLOB NOT NULL,
+  totp         BLOB,
+  created_at   INTEGER NOT NULL,
+  updated_at   INTEGER NOT NULL,
+  last_used_at INTEGER,
+  UNIQUE(origin, username)
+);
+
+-- One row each time a login was used, shown, copied, saved or edited. `detail` is a
+-- host, never a value. The newest 200 per login are kept.
+CREATE TABLE IF NOT EXISTS vault_uses (
+  id              TEXT PRIMARY KEY,
+  item_id         TEXT NOT NULL,
+  at              INTEGER NOT NULL,
+  action          TEXT NOT NULL,              -- sign-in|code|show|copy|save|import|edit|grant
+  outcome         TEXT NOT NULL,              -- done|failed|refused
+  conversation_id TEXT,
+  detail          TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_vault_uses_item ON vault_uses(item_id, at DESC);
+
+-- Sign-ins that outlive a chat (`VLT-13`, schema v56): the cookies of one site, sealed
+-- like a Vault value. Only cookies of sites a chat was allowed to open.
+CREATE TABLE IF NOT EXISTS browser_cookies (
+  site       TEXT PRIMARY KEY,                -- the host, without a leading dot
+  cookies    BLOB NOT NULL,
+  updated_at INTEGER NOT NULL
+);

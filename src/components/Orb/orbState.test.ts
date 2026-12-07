@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { orbForFloor, orbForPresence, orbForStep, orbForSubRun } from "./orbState";
+import { orbForPresence, orbForStep, orbForSubRun } from "./orbState";
 
 /**
  * The orb is a second reading of a status the app already states in words, so
@@ -79,25 +79,5 @@ describe("orbForSubRun", () => {
 
   it("is plain work in the gap between steps", () => {
     expect(orbForSubRun({ status: "running", steps: [step("searched", "done")] })).toBe("working");
-  });
-});
-
-describe("orbForFloor (VXP-1)", () => {
-  it("says who has the floor", () => {
-    expect(orbForFloor("user_speaking")).toBe("listening");
-    expect(orbForFloor("thinking")).toBe("connecting");
-    expect(orbForFloor("speaking")).toBe("composing");
-    expect(orbForFloor("listening", 0)).toBe("listening");
-  });
-
-  it("breathes once nobody has spoken for two seconds", () => {
-    expect(orbForFloor("listening", 1999)).toBe("listening");
-    expect(orbForFloor("listening", 2000)).toBe("breathing");
-  });
-
-  it("shows the work while Poiesis is working, and the voice while it speaks", () => {
-    expect(orbForFloor("thinking", 0, "searched the web")).toBe("searching");
-    expect(orbForFloor("thinking", 0, "ran a script")).toBe("solving");
-    expect(orbForFloor("speaking", 0, "searched the web")).toBe("composing");
   });
 });

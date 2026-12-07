@@ -122,6 +122,7 @@ export function Unsure({ version, onChanged }: { version: number; onChanged: () 
             <div className="memory-unsure-side" key={f.name}>
               <p className="memory-desc">{f.description}</p>
               <p className="memory-body">{f.body}</p>
+              {f.origin === "outside" && <p className="memory-last-used">Learned while reading outside content</p>}
               <Evidence ids={f.evidence} />
               <button className="btn-secondary" onClick={() => settle(f.name, false)}>
                 {group.length > 1 ? "This one is right" : "Still true"}
@@ -182,6 +183,7 @@ export function ThingsIWillDo({ version, onChanged }: { version: number; onChang
         <div className="memory-card" key={i.name}>
           <p className="memory-desc">Remind you: {i.task}</p>
           <p className="memory-last-used">{i.when}</p>
+          {i.from_outside && <p className="memory-last-used">Learned while reading outside content</p>}
           <div className="memory-card-actions">
             <button className="btn-text danger" onClick={() => void drop(i.name)}>
               Drop

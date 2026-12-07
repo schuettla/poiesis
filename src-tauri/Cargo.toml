@@ -36,6 +36,13 @@ sha2 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 rand = "0.8"
 
+# The Vault (`VLT-6`, `VLT-8`): sealed website logins and authenticator codes. All four
+# are already in the lock file through other crates; these are the same versions.
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+hmac = "0.12"
+sha1 = "0.10"
+data-encoding = "2"
+
 # Hardware detection (RAM, CPU); GPU is probed via the OS at runtime
 sysinfo = "0.32"
 

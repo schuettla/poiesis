@@ -18,12 +18,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Dot alone in the collapsed rail: the readout shrinks to the dot rather than
-   keeping a label-shaped gap where the words used to be. */
-.engine-status.dot-only {
-  gap: 0;
-}
-
 .engine-dot {
   width: 7px;
   height: 7px;

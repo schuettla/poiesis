@@ -1594,6 +1594,21 @@
   max-height: none;
   object-fit: contain;
 }
+/* `VLT-UI-3`: keep the login that was just typed? One line, text buttons. */
+.wb-browser-offer {
+  margin: 8px 14px 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-footnote);
+  line-height: 1.6;
+  color: var(--ink);
+}
+.wb-browser-offer .btn-text {
+  margin-right: 10px;
+  font-size: var(--fs-footnote);
+}
+.wb-browser-offer-error {
+  color: var(--danger);
+}
 .wb-browser-trail {
   margin: 8px 14px 0;
   font-family: var(--font-sans);

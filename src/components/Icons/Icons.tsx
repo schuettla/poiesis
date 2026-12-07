@@ -559,6 +559,14 @@ export function SectionIcon({ view, ...props }: IconProps & { view: string }) {
           <path d="M7.3 14.4h.01M13.4 6.6a4.6 4.6 0 0 1 0 6.4M15.6 4.6a7.6 7.6 0 0 1 0 10.4" strokeLinecap="round" />
         </Glyph>
       );
+    case "vault":
+      // A key: the bow, then the shaft with its two teeth.
+      return (
+        <Glyph {...props}>
+          <circle cx="6.6" cy="10" r="3.2" />
+          <path d="M9.8 10h7M14.2 10v2.6M16.8 10v1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </Glyph>
+      );
     case "activity":
       return (
         <Glyph {...props}>
@@ -697,6 +705,37 @@ export function EditIcon(props: IconProps) {
   return (
     <Glyph {...props}>
       <path d="M13.5 3.8 16.2 6.5 7 15.7l-3.4.7.7-3.4ZM11.7 5.6l2.7 2.7" strokeLinecap="round" strokeLinejoin="round" />
+    </Glyph>
+  );
+}
+
+/** `VLT-UI-2`: a key, the same drawing as the Vault's section icon. A sign-in with a saved login. */
+export function KeyIcon(props: IconProps) {
+  return (
+    <Glyph {...props}>
+      <circle cx="6.6" cy="10" r="3.2" />
+      <path d="M9.8 10h7M14.2 10v2.6M16.8 10v1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </Glyph>
+  );
+}
+
+/** `VLT-UI-2`: an eye. Something was shown to the person. */
+export function EyeIcon(props: IconProps) {
+  return (
+    <Glyph {...props}>
+      <path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5Z" strokeLinejoin="round" />
+      <circle cx="10" cy="10" r="2.2" />
+    </Glyph>
+  );
+}
+
+/** An eye struck through: hide what was shown. */
+export function EyeOffIcon(props: IconProps) {
+  return (
+    <Glyph {...props}>
+      <path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5Z" strokeLinejoin="round" />
+      <circle cx="10" cy="10" r="2.2" />
+      <path d="M3.5 3.5 16.5 16.5" strokeLinecap="round" />
     </Glyph>
   );
 }

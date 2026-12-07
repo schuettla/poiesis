@@ -27,7 +27,7 @@
   margin-top: var(--sp-4);
   border-top: 1px solid var(--paper-edge-2);
 }
-/* A group: a small label, the rows, and air before the next one. */
+/* A group: the rows, and air before the next one. No subheadline. */
 .settings-hub-group {
   display: flex;
   flex-direction: column;
@@ -35,12 +35,6 @@
 }
 .settings-hub-group + .settings-hub-group {
   margin-top: var(--sp-4);
-}
-.settings-hub-group-label {
-  padding: 0 8px var(--sp-1);
-  font-size: var(--fs-caption);
-  color: var(--ink-faint);
-  user-select: none;
 }
 
 .settings-hub-tab {

@@ -39,14 +39,15 @@ pub async fn browser_state_cmd(
         screenshot: screenshot.filter(|p| std::path::Path::new(p).exists()),
         trail,
         closed: true,
+        login_offer: None,
     }))
 }
 
 /// `BRW-UI-1`'s "Stop browsing" — drops the session and its Chrome process.
 /// The stored record stays: the browsing still happened.
 #[tauri::command]
-pub async fn stop_browser_cmd(pool: State<'_, BrowserPool>, conversation_id: String) -> Cmd<()> {
-    pool.stop(&conversation_id).await;
+pub async fn stop_browser_cmd(pool: State<'_, BrowserPool>, db: State<'_, Db>, conversation_id: String) -> Cmd<()> {
+    pool.stop(&conversation_id, &db).await;
     Ok(())
 }
 
@@ -68,4 +69,21 @@ pub fn list_capability_grants_cmd(db: State<'_, Db>) -> Cmd<Vec<CapabilityGrant>
 #[tauri::command]
 pub fn revoke_capability_grant_cmd(db: State<'_, Db>, id: String) -> Cmd<()> {
     db.delete_capability_grant(&id).map_err(err)
+}
+
+/// `VLT-11`: save the login the person typed in the browser window they were handed.
+#[tauri::command]
+pub async fn save_offered_login_cmd(
+    pool: State<'_, BrowserPool>,
+    db: State<'_, Db>,
+    conversation_id: String,
+) -> Cmd<crate::vault::Login> {
+    pool.save_offered_login(&conversation_id, &db).await.map_err(err)
+}
+
+/// `VLT-11`: not now. The typed login is forgotten.
+#[tauri::command]
+pub async fn dismiss_login_offer_cmd(pool: State<'_, BrowserPool>, conversation_id: String) -> Cmd<()> {
+    pool.dismiss_login_offer(&conversation_id).await;
+    Ok(())
 }

@@ -17,6 +17,7 @@ import {
   type DownloadProgress,
 } from "../lib/api";
 import { useAppStore, READING_SCALES, MESSAGE_FONTS, CHAT_WIDTHS, type PlanMode } from "../lib/store";
+import Select from "../components/Select/Select";
 import SoulEditor from "../components/Personas/SoulEditor";
 import NotifyWaiting from "../components/Waiting/NotifyWaiting";
 import StayAlive from "../components/Remote/StayAlive";
@@ -349,19 +350,17 @@ export default function Settings() {
             ))}
           </div>
           <h3 className="setting-subtitle">Message font</h3>
-          <div className="setting-actions" role="group" aria-label="Message font">
-            {MESSAGE_FONTS.map((f) => (
-              <button
-                key={f.id}
-                className={`btn-secondary setting-font-choice ${messageFont === f.id ? "selected" : ""}`}
-                aria-pressed={messageFont === f.id}
-                title={`${f.kind} · ${f.label}`}
-                style={{ fontFamily: f.stack }}
-                onClick={() => setMessageFont(f.id)}
-              >
-                {f.label}
-              </button>
-            ))}
+          <div className="setting-actions">
+            <Select
+              label="Message font"
+              value={messageFont}
+              options={MESSAGE_FONTS.map((f) => ({
+                value: f.id,
+                label: f.label,
+                fontFamily: f.stack,
+              }))}
+              onChange={(id) => void setMessageFont(id)}
+            />
           </div>
         </section>
 
@@ -444,8 +443,9 @@ export default function Settings() {
             Domains and applications you told Poiesis Agent it never needs to ask about again —
             from the Browser and Screen &amp; apps tools.
           </p>
-          {capabilityGrants.length === 0 && <p className="empty-hint">Nothing standing yet.</p>}
-          {capabilityGrants.map((g) => (
+          {/* `VLT-UI-5`: a login that signs in without asking is switched on its own page, in the Vault. */}
+          {capabilityGrants.filter((g) => g.kind !== "vault-login").length === 0 && <p className="empty-hint">Nothing standing yet.</p>}
+          {capabilityGrants.filter((g) => g.kind !== "vault-login").map((g) => (
             <div className="grant-row" key={g.id}>
               <span className="grant-path">{g.value}</span>
               <span className="grant-mode">{g.kind === "domain" ? "site" : "app"}</span>

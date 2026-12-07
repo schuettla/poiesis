@@ -16,7 +16,6 @@ import {
   LayoutIcon,
   PaperPlaneIcon,
   PhoneIcon,
-  MessageIcon,
   PlusIcon,
   SearchIcon,
   SettingsIcon,
@@ -993,7 +992,7 @@ function RailFilter({
 
 export default function Rail() {
   // `SUB-3` kept a delegated child out of the list: it belongs to the turn that started it.
-  // `UI-3` reverses that, as omher does: a child is listed under its chat, one click away. The
+  // `UI-3` reverses that: a child is listed under its chat, one click away. The
   // Fleet card and the Agents tab still open it too.
   const allConversations = useAppStore((s) => s.conversations);
   // Filtered outside the selector: a selector that builds a new array every
@@ -1179,7 +1178,6 @@ export default function Rail() {
   const setView = useAppStore((s) => s.setView);
   const newConversation = useAppStore((s) => s.newConversation);
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);
-  const collapsed = useAppStore((s) => s.railCollapsed);
   // Something about the agent's self is waiting on an answer (SOUL-UI-3).
   const soulPending = useAppStore((s) =>
     s.changeProposals.some((p) => p.target === "soul")
@@ -1215,12 +1213,11 @@ export default function Rail() {
     "workingdir",
     "mail",
     "remote",
+    "vault",
     "tools",
     "about",
   ].includes(view);
 
-  const setActive = useAppStore((s) => s.openSession);
-  const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   useMinuteTick();
   const now = Date.now();
   const groups: { label: string; items: Conversation[] }[] = byDate
@@ -1229,7 +1226,7 @@ export default function Rail() {
 
   return (
     <RailTree.Provider value={tree}>
-    <nav className={`rail ${collapsed ? "collapsed" : ""}`} aria-label="Conversations and sections">
+    <nav className="rail" aria-label="Conversations and sections">
       <div className="rail-top-actions">
         <button className="rail-top-btn new-chat" onClick={newConversation} title="New chat">
           <span className="nav-icon" aria-hidden="true"><PlusIcon /></span>
@@ -1275,49 +1272,6 @@ export default function Rail() {
           </button>
         </div>
       </div>
-
-      {collapsed && (
-        <div className="rail-session-collapsed">
-          <button
-            className="rail-session-btn"
-            aria-haspopup="menu"
-            aria-expanded={sessionMenuOpen}
-            title="Chats"
-            onClick={() => setSessionMenuOpen((v) => !v)}
-          >
-            <MessageIcon />
-          </button>
-          {sessionMenuOpen && (
-            <>
-              <div
-                className="row-menu-backdrop"
-                onClick={() => setSessionMenuOpen(false)}
-              />
-              <div className="row-menu rail-session-menu" role="menu">
-                {conversations.length === 0 && (
-                  <span className="row-menu-empty">No chats yet</span>
-                )}
-                {conversations.map((c) => (
-                  <button
-                    key={c.id}
-                    className={`row-menu-item ${
-                      c.id === activeId && view === "chat" ? "active" : ""
-                    }`}
-                    role="menuitem"
-                    title={c.title}
-                    onClick={() => {
-                      setActive(c.id);
-                      setSessionMenuOpen(false);
-                    }}
-                  >
-                    <span className="row-menu-label">{c.title}</span>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-      )}
 
       {/* `SHL-16` is withdrawn: this column lists conversations and projects,
           whatever route is focused. */}
@@ -1427,10 +1381,10 @@ export default function Rail() {
           )}
           {/* The local engine's state, beside the cog: the row you press when
               the engine is what you want to do something about. */}
-          <EngineStatus dotOnly={collapsed} />
+          <EngineStatus />
         </li>
       </ul>
-      {!collapsed && <RailResizer />}
+      <RailResizer />
     </nav>
     </RailTree.Provider>
   );

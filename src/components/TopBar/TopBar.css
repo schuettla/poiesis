@@ -14,6 +14,7 @@
    segments instead, where it can't move an edge that has to land exactly on
    a boundary drawn by a different component. */
 .topbar-left {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -21,13 +22,31 @@
   flex-shrink: 0;
   padding: 0 8px 0 11px;
   border-right: 1px solid var(--paper-edge-2);
-  /*border-bottom: 1px solid var(--paper-edge-2);*/
-  /* No transition of its own: `--rail-w` is already a registered, animated
-     property on `.app` (see App.css), so this width follows its
-     interpolation live rather than needing a second `width` transition. */
+  /* Never narrower than the toggle: with the sidebar hidden the column is 0 and
+     this is just the button that brings it back. */
+  min-width: 40px;
+  /* No width transition of its own: `--rail-w` is already a registered, animated
+     property on `.app` (see App.css), so this follows its interpolation live. */
+  transition: border-color var(--t-mode);
+}
+/* The header's bottom line under this segment, drawn only with the sidebar
+   hidden. Its own element so it also covers the pixel under the right border,
+   which a border or inset shadow would leave as a gap in the line. */
+.topbar-left::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: -1px;
+  bottom: 0;
+  height: 1px;
+  background: var(--paper-edge-2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-mode);
 }
 
 .sidebar-toggle {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -60,7 +79,6 @@
 }
 
 .workbench-toggle {
-  position: relative;
   margin-left: 0;
   margin-right: -5px;
 }
@@ -90,6 +108,8 @@
   letter-spacing: 0.02em;
   font-weight: 500;
   white-space: nowrap;
+  max-width: 160px;
+  transition: max-width var(--t-mode), margin var(--t-mode), opacity var(--t-mode), visibility var(--t-mode);
 }
 /* `WRK-15`: while a run is going the mark is a button that opens how I am organised.
    It looks like the mark and nothing else: no frame, just the pointer. */
@@ -102,24 +122,32 @@
   color: inherit;
   cursor: pointer;
 }
-/* Mirrors the rail's own collapsed state (icon only, label hidden) — the
-   brand segment is pinned to `--rail-w` for the strip's alignment, and 52px
-   only fits the mark. */
-.app.rail-collapsed .brand span {
-  display: none;
-}
-/* 52px holds one icon, not the mark and the toggle side by side: collapsed,
-   the toggle takes the slot alone, centred over the rail's icon column, so
-   the way back out is where the rail went. */
-.app.rail-collapsed .topbar-left {
-  justify-content: center;
-  padding: 0;
-}
+/* Sidebar hidden: nothing of it stays but the toggle. The brand folds away with
+   the column (its margin takes back the flex gap), and the segment drops the
+   divider that continued the rail's edge and takes the header's bottom line, so
+   the header reads as one row across the window. */
 .app.rail-collapsed .brand {
-  display: none;
+  max-width: 0;
+  margin-right: -10px;
+  opacity: 0;
+  visibility: hidden;
 }
-.app.rail-collapsed .topbar-left .sidebar-toggle {
-  margin: 0;
+.app.rail-collapsed .topbar-left {
+  /* The Workbench toggle's mirror image: 6px in from the edge (`.topbar-right`'s
+     11px less its -5px), and a pixel off the bottom so both centre above the line. */
+  padding-left: 6px;
+  padding-bottom: 1px;
+  border-right-color: transparent;
+}
+.app.rail-collapsed .topbar-left::after {
+  opacity: 1;
+}
+/* The title closes up to the button, so the two read as one group. */
+.app.rail-collapsed .topbar-where {
+  padding-left: 8px;
+}
+.app.rail-collapsed .ts-zone-items .ts-zone {
+  padding-left: 0;
 }
 
 /* `SHL-27`: the toggle, back in the flow at the row's right end.
@@ -225,6 +253,17 @@
   letter-spacing: var(--tracking-tight);
   color: var(--ink);
   animation: fade-in var(--dur) var(--ease-out);
+}
+/* "Settings" is the place you are in, not the place you are at: the same muted
+   tone as the settings navigation beside it. The chevron between them is quieter still. */
+.topbar-where-crumb {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+}
+.topbar-where-sep {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--ink-faint);
 }
 
 /* ---- the chat's name: editable in place, with its menu beside it ----

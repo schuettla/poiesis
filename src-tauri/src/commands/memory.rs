@@ -589,7 +589,18 @@ pub fn update_memory_fact_cmd(
 ) -> Cmd<()> {
     mem.update(&db, &name, description.as_deref(), &body)
         .map_err(PoiesisError::Message)?;
+    // `VLT-14`: the person's own words now. What a page once said is no longer the text.
+    let _ = mem.set_outside(&name, false);
     let _ = db.log_activity(None, "memory", &format!("edited {name}"));
+    Ok(())
+}
+
+/// `VLT-14`: the person pressed Keep on a fact Poiesis learned while reading outside
+/// content. It stays, and it is no longer marked.
+#[tauri::command]
+pub fn keep_memory_fact_cmd(mem: State<'_, MemoryStore>, db: State<'_, Db>, name: String) -> Cmd<()> {
+    mem.set_outside(&name, false).map_err(PoiesisError::Message)?;
+    let _ = db.log_activity(None, "memory", &format!("kept {name}"));
     Ok(())
 }
 
@@ -685,6 +696,8 @@ pub struct IntentionRow {
     /// `waiting`, or `ready` when the mail it waits for has come in.
     pub state: String,
     pub created: String,
+    /// `VLT-14`: saved in a turn that had read outside content, and not kept yet.
+    pub from_outside: bool,
 }
 
 /// Everything still to do. Dropping one is `forget_memory_fact_cmd`, which can be undone.
@@ -704,6 +717,7 @@ pub fn list_intentions_cmd(mem: State<'_, MemoryStore>, db: State<'_, Db>) -> Ve
                 when.push_str(", and a message has come in");
             }
             Some(IntentionRow {
+                from_outside: f.origin.as_deref() == Some(crate::memory::OUTSIDE_ORIGIN),
                 name: f.name,
                 task: f.description,
                 when,

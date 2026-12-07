@@ -32,17 +32,15 @@
   box-shadow: var(--shadow-xs);
   transition:
     border-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur) var(--ease-out),
     transform var(--dur) var(--ease-out);
   animation: rise-in var(--dur-slow) var(--ease-out) backwards;
 }
+/* The artifact card's border, and no lift. */
 .project-card:hover {
-  border-color: var(--paper-edge-2);
-  box-shadow: var(--shadow-sm);
-  transform: translateY(-2px);
+  border-color: var(--ink-faint);
 }
 .project-card:active {
-  transform: translateY(0) scale(0.99);
+  transform: scale(0.99);
   transition-duration: 60ms;
 }
 

@@ -7,6 +7,15 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  /* Its own width, anchored to the column's right edge: as the column closes the
+     rail slides out of the window whole instead of reflowing on the way. */
+  width: var(--rail-open-w, 100%);
+  margin-left: calc(var(--rail-w) - var(--rail-open-w));
+  transition: visibility var(--t-mode);
+}
+/* Hidden rail: gone for the keyboard and screen readers too, once it has left. */
+.app.rail-collapsed .rail {
+  visibility: hidden;
 }
 
 /* The drag handle sits on the rail's right edge, the mirror of the Workbench's `.wb-resizer`:
@@ -93,15 +102,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rail.collapsed .rail-waiting-row {
-  justify-content: center;
-  width: 100%;
-  margin-right: 0;
-  padding: 7px 0;
-}
-.rail.collapsed .rail-waiting-label {
-  display: none;
-}
 .rail-job-dot {
   flex: none;
   width: 6px;
@@ -133,14 +133,6 @@
 .rail-job-stop:hover {
   color: var(--ink);
 }
-.rail.collapsed .rail-job-row {
-  justify-content: center;
-  padding: 7px 0;
-}
-.rail.collapsed .rail-job-label {
-  display: none;
-}
-
 .rail-top-actions {
   display: flex;
   flex-direction: column;
@@ -205,9 +197,6 @@
 .rail-top-btn .rail-kbd {
   margin-left: auto;
 }
-.rail.collapsed .rail-kbd {
-  display: none;
-}
 
 /* `PRJ-3`: "Projects" opens the overview; the `+` beside it is the same quick
    create the button used to be — a small icon button that surfaces on hover,
@@ -245,9 +234,6 @@
 .rail-top-btn-add:hover {
   color: var(--ink);
   background: var(--fill-press);
-}
-.rail.collapsed .rail-top-btn-add {
-  display: none;
 }
 
 /* Wraps one labeled run of rows — gives the group its own right clearance
@@ -957,42 +943,6 @@
   background: var(--ink);
   vertical-align: middle;
 }
-.rail.collapsed .nav-badge {
-  margin-left: 4px;
-}
-
-/* Collapsed (icon-only) rail — manual toggle or auto at very narrow widths. */
-.rail.collapsed {
-  padding: 12px 5px;
-  align-items: stretch;
-  /* The session flyout is positioned relative to a button inside this
-     scroll container; auto overflow would clip it at the rail's edge. */
-  overflow: visible;
-}
-.rail.collapsed .chat-list,
-.rail.collapsed .rail-label,
-.rail.collapsed .rail-divider {
-  display: none;
-}
-/* The 16px right clearance the expanded rail's rows need (so they don't sit
-   flush against the panel edge) is dead weight in the collapsed, icon-only
-   rail — it's already only 52px wide, padded 6px each side. */
-.rail.collapsed .rail-top-actions,
-.rail.collapsed .rail-job-row,
-.rail.collapsed .rail-nav {
-  margin-right: 0;
-}
-.rail.collapsed .rail-top-actions {
-  margin-bottom: 10px;
-}
-.rail.collapsed .rail-top-btn {
-  justify-content: center;
-  padding: 0;
-  min-height: 34px;
-}
-.rail.collapsed .rail-top-btn .nav-icon {
-  margin-right: 0;
-}
 /* The label does *not* flex. Giving it the slack pushed the "changes waiting"
    badge to the far end of the row, where it sat against the engine readout and
    read as belonging to it — the badge is about Settings, so it stays touching
@@ -1006,75 +956,6 @@
 }
 .rail-nav-footer li .engine-status {
   margin-left: auto;
-}
-
-/* Collapsed, the row is the cog with the dot beside it. Both centred as one
-   pair, so the icon does not shift sideways when the engine starts. */
-.rail.collapsed .rail-nav li {
-  justify-content: center;
-  padding: 9px 0;
-  gap: 5px;
-}
-.rail.collapsed .rail-nav li .nav-icon {
-  margin-right: 0;
-}
-.rail.collapsed .nav-label {
-  display: none;
-}
-
-/* Collapsed rail: the chat list collapses to a single "sessions" button that
-   opens a flyout menu, rather than disappearing outright. */
-.rail-session-collapsed {
-  position: relative;
-  display: flex;
-  justify-content: center;
-  margin-bottom: 14px;
-}
-.rail-session-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  min-height: 34px;
-  padding: 0;
-  background: none;
-  border: none;
-  border-radius: var(--radius);
-  color: var(--ink-muted);
-  cursor: pointer;
-}
-.rail-session-btn:hover,
-.rail-session-btn[aria-expanded="true"] {
-  background: var(--fill-hover);
-  color: var(--ink);
-}
-.rail-session-menu.row-menu {
-  transform-origin: top left;
-  top: 0;
-  left: calc(100% + 8px);
-  right: auto;
-  width: 224px;
-  max-width: 224px;
-  max-height: 70vh;
-  overflow-y: auto;
-  padding: 6px;
-  gap: 2px;
-}
-.rail-session-menu .row-menu-item {
-  font-size: var(--fs-footnote);
-}
-.rail-session-menu .row-menu-item.active {
-  color: var(--ink);
-  font-weight: 500;
-  background: var(--fill-selected);
-}
-.row-menu-empty {
-  display: flex;
-  align-items: center;
-  min-height: 34px;
-  font-size: var(--fs-footnote);
-  color: var(--ink-faint);
-  padding: 8px 11px;
 }
 
 /* `PRJ-UI-1`: projects, listed above the date-grouped chats, in the same rows

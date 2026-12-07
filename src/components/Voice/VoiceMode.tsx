@@ -1,17 +1,27 @@
 import { useEffect, useMemo, useState } from "react";
+import { VoiceRing } from "voice-ring";
 import { voiceDownload } from "../../lib/api";
 import { activityFor, activitySummary, ACTIVITY_SHOWN, type ActivityRow } from "../../lib/voice/activity";
 import { hideVoiceSurface, leaveVoice, openVoice, voiceNeeds, voiceSession, type VoiceNeeds } from "../../lib/voice/controller";
 import { useVoiceStore } from "../../lib/voice/voiceStore";
 import { useAppStore } from "../../lib/store";
-import Orb from "../Orb/Orb";
-import { orbForFloor } from "../Orb/orbState";
 import { MicIcon, MicOffIcon } from "../Icons/Icons";
+import { ringForFloor } from "./ringState";
 import "./VoiceMode.css";
 
 type Setup = { kind: "needed"; needs: VoiceNeeds } | { kind: "downloading"; percent: number | null } | null;
 
-/** The line under the orb: who has the floor, in plain words (VXP-1, VXP-6). */
+/** Drawn size of the ring, CSS px. */
+const RING_SIZE = 240;
+
+/** How loud whoever has the floor is, 0 to 1. The ring asks every frame, so a
+ * level arriving twenty times a second renders nothing. */
+function floorLevel(): number {
+  const s = useVoiceStore.getState();
+  return Math.min(1, (s.floor === "speaking" ? s.output : s.input) * 6);
+}
+
+/** The line under the ring: who has the floor, in plain words (VXP-1, VXP-6). */
 function stateLine(floor: string, step: string | null, muted: boolean): string {
   if (muted) return "Mic is muted";
   switch (floor) {
@@ -52,23 +62,24 @@ function VoiceActivity({ rows }: { rows: ActivityRow[] }) {
 }
 
 /**
- * The voice conversation (`VOC-UI-3`): the orb is the face, the words are
+ * The voice conversation (`VOC-UI-3`): the ring is the face, the words are
  * captions, and the bar below holds what you may need to do. It covers the
  * conversation pane only, so the rail and top bar still say where you are.
  */
 export default function VoiceMode() {
   const floor = useVoiceStore((s) => s.floor);
-  const floorSince = useVoiceStore((s) => s.floorSince);
   const muted = useVoiceStore((s) => s.muted);
   const user = useVoiceStore((s) => s.user);
   const reply = useVoiceStore((s) => s.reply);
   const hint = useVoiceStore((s) => s.hint);
   const error = useVoiceStore((s) => s.error);
-  const level = useVoiceStore((s) => (s.floor === "speaking" ? s.output : s.input));
   const [setup, setSetup] = useState<Setup>(null);
-  const [now, setNow] = useState(() => Date.now());
+  // The ring paints on a canvas, which cannot read CSS variables, so the ink
+  // is read from the tokens each time the mode changes.
+  const mode = useAppStore((s) => s.mode);
+  const ink = useMemo(() => getComputedStyle(document.documentElement).getPropertyValue("--ink").trim() || undefined, [mode]);
 
-  // The verb of the tool step that is running, for the line under the orb.
+  // The verb of the tool step that is running, for the line under the ring.
   const step = useAppStore((s) => {
     const conv = s.conversations.find((c) => c.id === s.activeConversationId);
     const last = conv?.messages[conv.messages.length - 1];
@@ -121,13 +132,6 @@ export default function VoiceMode() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Nobody has spoken for a while: the orb breathes (VXP-1, VXP-7).
-  useEffect(() => {
-    if (floor !== "listening") return;
-    const id = window.setInterval(() => setNow(Date.now()), 500);
-    return () => window.clearInterval(id);
-  }, [floor]);
-
   /** Gets what is missing, hearing first, then the voice. */
   async function download(needs: VoiceNeeds) {
     setSetup({ kind: "downloading", percent: null });
@@ -144,9 +148,6 @@ export default function VoiceMode() {
     }
   }
 
-  const quietMs = floor === "listening" ? now - floorSince : 0;
-  const orb = floor === "off" || floor === "starting" ? "connecting" : orbForFloor(floor, quietMs, step);
-  const shown = Math.min(1, level * 6);
   const speaking = floor === "speaking";
   const line = stateLine(floor, step, muted);
   const micOpen = floor !== "off" && floor !== "starting" && !muted;
@@ -154,9 +155,17 @@ export default function VoiceMode() {
   return (
     <div className="voice-mode" role="region" aria-label="Voice conversation">
       <div className="voice-center">
-        <div className="voice-orb" style={{ ["--voice-level" as string]: shown }}>
-          <Orb state={orb} size={64} />
-        </div>
+        {/* Decorative: the line below says the same thing in words. */}
+        <VoiceRing
+          type="mono"
+          className="voice-ring"
+          size={RING_SIZE}
+          state={error || setup ? "idle" : ringForFloor(floor, muted)}
+          level={floorLevel}
+          theme={mode}
+          color={ink}
+          aria-hidden="true"
+        />
         <p className="voice-state" role="status" aria-live="polite">
           {floor === "thinking" && !muted ? <span className="live-words">{line}</span> : line}
         </p>

@@ -30,9 +30,11 @@ pub mod episodes;
 mod episodes_tools;
 /// `DBG-2`: the reads behind the session report.
 pub mod inspect;
+/// The Vault's rows (`VLT-6`, `VLT-13`).
+pub mod vault;
 
 const SCHEMA: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: i64 = 55;
+pub const SCHEMA_VERSION: i64 = 56;
 
 /// The rationale a skill-revision proposal is written with (`OUT-2`). Only
 /// display text — the proposal is *identified* by its `skill-revision` target,
@@ -1545,6 +1547,8 @@ impl Db {
             Self::add_column(&conn, "subagent_runs", "evidence_json", "TEXT")?;
             Self::add_column(&conn, "subagent_runs", "queued_because", "TEXT")?;
         }
+        // v56 (`VLT-6`, `VLT-13`): `vault_items`, `vault_uses` and `browser_cookies` are created by
+        // SCHEMA above, new tables with no ALTER.
         //
         // v24 (`OBS-2`): `run_usage` is created by SCHEMA above and has no
         // columns to add to an existing table, so there is nothing to do here

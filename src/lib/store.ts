@@ -765,8 +765,12 @@ export interface AppState {
     description: string;
     collection: string;
     undoToken: string;
+    /** `VLT-14`: written in a turn that had read outside content. The toast asks Keep or Undo and stays. */
+    fromOutside?: boolean;
   } | null;
   dismissMemoryToast: () => void;
+  /** `VLT-14`: Keep: the fact stays and loses its "outside" mark. */
+  keepMemoryWrite: () => Promise<void>;
   undoMemoryWrite: () => Promise<void>;
   /** True until the first-write explainer has been shown once (MEM-UI-4). */
   memoryOnboarded: boolean;
@@ -3099,6 +3103,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   memoryToast: null,
   dismissMemoryToast: () => set({ memoryToast: null }),
+  keepMemoryWrite: async () => {
+    const toast = get().memoryToast;
+    set({ memoryToast: null });
+    if (!toast) return;
+    try {
+      await api.keepMemoryFact(toast.name);
+    } catch {
+      /* already gone */
+    }
+  },
   undoMemoryWrite: async () => {
     const toast = get().memoryToast;
     set({ memoryToast: null });
@@ -7728,6 +7742,7 @@ async function streamAssistantTurn(
                   description: e.description,
                   collection: e.collection,
                   undoToken: e.undo_token,
+                  fromOutside: e.from_outside === true,
                 },
               }));
               // SMP-2b: a genuine memory write is the other first-need

@@ -1,0 +1,435 @@
+/* Settings > Vault (VLT-UI-2). The same frame as every other settings page (`.surface` + `.surface-inner`: the
+   title, the lede and the 860px column sit where they sit on the other tabs), but the page fills the hub's
+   height: two columns split by a hairline, no cards. Only the list and the detail scroll. */
+.surface.vault {
+  height: 100%;
+  padding-bottom: 0;
+}
+.vault-inner {
+  height: 100%;
+  min-height: 440px;
+  display: flex;
+  flex-direction: column;
+}
+.vault-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+}
+.surface .vault-title-row h1 {
+  margin: 0;
+}
+.vault-head-actions {
+  display: flex;
+  gap: 8px;
+}
+.surface .vault-head .lede {
+  margin-bottom: 24px;
+}
+
+.vault-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+  border-top: 1px solid var(--paper-edge-2);
+}
+
+/* ---- the list ---- */
+.vault-list-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 16px 16px 0 0;
+  border-right: 1px solid var(--paper-edge-2);
+}
+.vault-count {
+  margin: 12px 0 6px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-footnote);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+.vault-list {
+  list-style: none;
+  margin: 0 -4px 0 0;
+  padding: 0 4px 0 0;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.vault-list li + li {
+  margin-top: 2px;
+}
+.vault-list-none {
+  flex: 1;
+  margin: 8px 0 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  line-height: 1.5;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+.vault-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  cursor: pointer;
+}
+.vault-item:hover {
+  background: var(--fill-hover);
+}
+.vault-item.active {
+  background: var(--fill-selected);
+}
+.vault-item.active .vault-item-name {
+  font-weight: 500;
+}
+.vault-item-icon {
+  flex: none;
+  color: var(--ink-muted);
+  display: inline-flex;
+}
+.vault-item.active .vault-item-icon {
+  color: var(--ink);
+}
+.vault-item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.vault-item-name,
+.vault-item-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vault-item-sub {
+  font-size: var(--fs-footnote);
+  color: var(--ink-muted);
+}
+/* What "Forget sign-ins" is about, said next to it: the browser's sessions, not the saved logins. */
+.vault-list-foot {
+  flex: none;
+  margin-top: 8px;
+  padding: 10px 0 14px;
+  border-top: 1px solid var(--hairline);
+}
+.vault-list-foot p {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-footnote);
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+.vault-list-foot .btn-text {
+  padding-left: 0;
+}
+
+/* ---- the chosen login ---- */
+.vault-detail {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 16px 0 24px 28px;
+}
+/* The detail keeps a reading width, so a value and its Show and Copy stay next to each other. */
+.vault-detail > * {
+  max-width: 560px;
+}
+.vault-closed {
+  margin: 0 0 14px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  line-height: 1.5;
+  color: var(--caution);
+}
+.vault-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 14px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  color: var(--ink-muted);
+  animation: fade-in var(--dur) var(--ease-out);
+}
+.vault-note svg {
+  flex: none;
+  color: var(--ok);
+}
+.vault-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.vault-detail-title {
+  min-width: 0;
+}
+.vault-detail-head h2,
+.vault-form h2,
+.vault-import h2 {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-title);
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.vault-host {
+  margin-top: 2px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  color: var(--ink-muted);
+}
+.vault-detail-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.vault-rows {
+  margin: 18px 0 0;
+  padding: 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.vault-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 44px;
+  border-top: 1px solid var(--hairline);
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+}
+.vault-row dt {
+  width: 168px;
+  flex: none;
+  color: var(--ink-muted);
+}
+.vault-row dd {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.vault-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.vault-none {
+  color: var(--ink-faint);
+}
+.vault-secret {
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+  user-select: all;
+}
+.vault-row-auto {
+  padding: 10px 0;
+}
+.vault-row-auto dt {
+  align-self: flex-start;
+  padding-top: 2px;
+}
+.vault-row-auto dd {
+  gap: 12px;
+  align-items: flex-start;
+}
+.vault-auto-hint {
+  flex: 1;
+  min-width: 0;
+  padding-top: 2px;
+  font-size: var(--fs-footnote);
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+/* A glyph-only button (DESIGN.md, Icon button): borderless, muted, a fill under the pointer. */
+.vault-icon-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.vault-icon-btn:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.vault-icon-btn:active {
+  background: var(--fill-press);
+}
+
+/* ---- the log ---- */
+.vault-used {
+  margin-top: 22px;
+}
+.vault-used h3 {
+  margin: 0 0 4px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  color: var(--ink);
+}
+.vault-day-label {
+  margin: 12px 0 2px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+.vault-day ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.vault-use {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  color: var(--ink);
+}
+.vault-use-glyph {
+  flex: none;
+  display: inline-flex;
+  align-self: flex-start;
+  margin-top: 3px;
+  color: var(--ink-muted);
+}
+.vault-use-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.vault-muted {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-footnote);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+.vault-chat-link {
+  padding: 0;
+  font-size: var(--fs-footnote);
+}
+.vault-chip {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--fill-quiet);
+  font-family: var(--font-sans);
+  font-size: var(--fs-caption);
+  color: var(--ink-muted);
+}
+
+/* ---- empty ---- */
+.vault-detail > .vault-empty {
+  max-width: none;
+  margin-top: 8px;
+  gap: 12px;
+}
+.vault-empty p {
+  margin: 0;
+  max-width: 52ch;
+}
+.vault-empty-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* ---- the form and the import ---- */
+.vault-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.vault-form h2 {
+  margin-bottom: 2px;
+}
+.vault-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.vault-field-hint {
+  font-family: var(--font-sans);
+  font-size: var(--fs-footnote);
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+.vault-pw-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vault-pw-field .field-input {
+  flex: 1;
+  min-width: 0;
+}
+.vault-form-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.vault-error {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  line-height: 1.5;
+  color: var(--danger);
+}
+.vault-import {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  color: var(--ink);
+}
+.vault-import p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+/* Words only a screen reader hears ("Copied"). */
+.vault-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

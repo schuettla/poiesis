@@ -792,12 +792,19 @@ p {
   box-shadow: var(--shadow-xs);
 }
 
+/* The glow clips to its own box, so the float shadow sits on it, not on the bar inside. */
+.voice-glow {
+  box-shadow: var(--shadow-float);
+}
 .voice-bar {
   flex-direction: row;
   align-items: center;
   gap: var(--sp-2);
   height: 84px;
   padding: 0 var(--sp-2) 0 var(--sp-1);
+}
+/* With no glow round it (voice could not start), the bar carries the shadow itself. */
+.composer-dock > .voice-bar {
   box-shadow: var(--shadow-float);
 }
 .voice-mark {
@@ -807,7 +814,6 @@ p {
   width: 48px;
   height: 48px;
   flex: none;
-  transition: transform 90ms linear;
 }
 .voice-text {
   flex: 1;
@@ -865,13 +871,6 @@ p {
 .voice-note {
   color: var(--caution);
 }
-@media (prefers-reduced-motion: reduce) {
-  .voice-mark {
-    transition: none;
-    transform: none !important;
-  }
-}
-
 /* ---- sheets ---- */
 .sheet-backdrop {
   position: fixed;

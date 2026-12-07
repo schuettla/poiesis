@@ -5258,13 +5258,16 @@ dependencies = [
 name = "poiesis"
 version = "0.1.1"
 dependencies = [
+ "aes-gcm",
  "async-trait",
  "base64 0.22.1",
  "bzip2 0.5.2",
  "chromiumoxide",
  "chrono",
+ "data-encoding",
  "flate2",
  "futures-util",
+ "hmac",
  "image",
  "imap",
  "imap-proto",
@@ -5283,6 +5286,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml_ng",
+ "sha1",
  "sha2 0.10.9",
  "sherpa-onnx",
  "sysinfo",

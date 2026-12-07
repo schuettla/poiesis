@@ -300,6 +300,7 @@ async fn memory_op(ctx: &ToolContext<'_>, args: &serde_json::Value) -> Result<St
                     // folder does.
                     project: project_of(ctx),
                     persona,
+                    origin: outside_origin(ctx),
                     ..Default::default()
                 },
                 !ctx.headless,
@@ -346,6 +347,9 @@ async fn memory_op(ctx: &ToolContext<'_>, args: &serde_json::Value) -> Result<St
             let text = required(args, "text")?;
             let description = args.get("description").and_then(|d| d.as_str());
             mem.update(ctx.db, name, description, text)?;
+            if outside_origin(ctx).is_some() {
+                let _ = mem.set_outside(name, true);
+            }
             let entry = mem.read(name);
             let description = description
                 .map(str::to_string)
@@ -390,11 +394,19 @@ fn save_intention(ctx: &ToolContext<'_>, name: &str, description: &str, text: &s
             body: text.to_string(),
             source_conversation: Some(ctx.conversation_id.to_string()),
             trigger: Some(required(args, "trigger")?.to_string()),
+            origin: outside_origin(ctx),
             ..Default::default()
         },
     )?;
     announce(ctx, "save", &saved, description, "");
     Ok(format!("Saved a reminder \"{saved}\". I will tell the user once, when its trigger comes up."))
+}
+
+/// `VLT-14`: the `origin` for what is saved now: `outside` when this turn has read
+/// outside content (a page, a mail, an app's answer). The save still happens; the
+/// person keeps it or drops it.
+fn outside_origin(ctx: &ToolContext<'_>) -> Option<String> {
+    super::untrusted::read_outside(ctx.conversation_id).then(|| crate::memory::OUTSIDE_ORIGIN.to_string())
 }
 
 /// Every self-write is visible: a timeline event the UI turns into an undoable
@@ -408,6 +420,8 @@ fn announce(ctx: &ToolContext<'_>, op: &str, name: &str, description: &str, undo
         description: description.to_string(),
         collection: FACTS.to_string(),
         undo_token: undo_token.to_string(),
+        // Something was written (a repeat and a forget write nothing new).
+        from_outside: matches!(op, "save" | "update" | "replace" | "contest") && outside_origin(ctx).is_some(),
     });
     let _ = ctx
         .db

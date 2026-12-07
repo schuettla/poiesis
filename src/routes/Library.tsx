@@ -59,32 +59,33 @@ export default function Library() {
   return (
     <div className="surface">
       <div className="surface-inner">
-        <h1>Library</h1>
-        <p className="lede">Every artifact the assistant created, gathered in one place.</p>
-
-        {hasMedia && (
-          <div className="library-filter-row">
-            {(["all", "image", "video", "docs"] as const).map((f) => (
-              <button
-                key={f}
-                className={`filter-chip ${filter === f ? "active" : ""}`}
-                aria-pressed={filter === f}
-                onClick={() => setFilter(f)}
-              >
-                {f === "all" ? "All" : f === "image" ? "Images" : f === "video" ? "Video" : "Documents"}
-              </button>
-            ))}
-            {/* `CST-2`: the running total, next to the thing it is a total of.
-                Only when there is money to report — a purely local library
-                says nothing about cost, which is itself the argument for
-                local. */}
-            {spend && spend.month.usd > 0 && (
-              <span className="library-spend">
-                {formatSpend(spend.month)} this month
-              </span>
-            )}
-          </div>
-        )}
+        <div className="library-head">
+          <h1>Library</h1>
+          {hasMedia && (
+            <div className="library-filter-row" role="group" aria-label="Show">
+              {(["all", "image", "video", "docs"] as const).map((f) => (
+                <button
+                  key={f}
+                  className={`filter-chip ${filter === f ? "active" : ""}`}
+                  data-kind={f}
+                  aria-pressed={filter === f}
+                  onClick={() => setFilter(f)}
+                >
+                  {f === "all" ? "All" : f === "image" ? "Images" : f === "video" ? "Video" : "Documents"}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="library-subhead">
+          <p className="lede">Every artifact the assistant created, gathered in one place.</p>
+          {/* `CST-2`: the running total, under the heading. Only when there is
+              money to report — a purely local library says nothing about cost,
+              which is itself the argument for local. */}
+          {spend && spend.month.usd > 0 && (
+            <span className="library-spend">{formatSpend(spend.month)} this month</span>
+          )}
+        </div>
 
         {/* One container that is always rendered, empty filter or not, so the
             page keeps its height and width when a filter matches nothing —
@@ -115,6 +116,11 @@ export default function Library() {
   );
 }
 
+/** Which filter a card belongs to, and so which colour it wears. */
+function kindGroup(kind: string): Exclude<LibraryFilter, "all"> {
+  return kind === "image" || kind === "video" ? kind : "docs";
+}
+
 function providerLabelFor(artifact: Artifact): string | undefined {
   if (!artifact.meta_json) return undefined;
   try {
@@ -136,9 +142,11 @@ function ArtifactCard({
 }) {
   const providerLabel = providerLabelFor(artifact);
   return (
-    <article className="artifact-card" tabIndex={0} onClick={onClick} onKeyDown={(e) => e.key === "Enter" && onClick()} aria-label={`Open ${artifact.title}`}>
+    <article className="artifact-card" data-kind={kindGroup(artifact.kind)} tabIndex={0} onClick={onClick} onKeyDown={(e) => e.key === "Enter" && onClick()} aria-label={`Open ${artifact.title}`}>
       <div className="artifact-preview">
-        <ArtifactPreview kind={artifact.kind} content={artifact.content} />
+        <div className="artifact-sheet">
+          <ArtifactPreview kind={artifact.kind} content={artifact.content} />
+        </div>
       </div>
       <div className="artifact-card-body">
         <div className="artifact-card-head">
@@ -164,7 +172,7 @@ function ArtifactCard({
 function ArtifactPreview({ kind, content }: { kind: string; content: string }) {
   if (kind === "image") return <ImagePreview path={content} />;
   if (kind === "video") return <VideoPreview path={content} />;
-  if (kind === "html") return <iframe className="preview-frame" title="HTML preview" sandbox="" srcDoc={content} />;
+  if (kind === "html") return <iframe className="preview-frame preview-page" title="HTML preview" sandbox="" scrolling="no" srcDoc={content} />;
   if (kind === "svg") {
     const doc = `<!doctype html><meta charset="utf8"><body style="margin:0;display:flex;align-items:center;justify-content:center;height:100%">${content}</body>`;
     return <iframe className="preview-frame" title="SVG preview" sandbox="" srcDoc={doc} />;

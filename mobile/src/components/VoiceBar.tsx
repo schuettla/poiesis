@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { VoiceBeam } from "voice-glow";
 import { leaveVoice, openVoice, voiceSession } from "../voice/controller";
 import { setVoiceUi, useVoiceStore } from "../voice/voiceStore";
 import { MicIcon, MicOffIcon, StopIcon } from "./Icons";
@@ -27,14 +29,44 @@ function tail(text: string, max = 90): string {
   return text.length > max ? `... ${text.slice(-max).trimStart()}` : text;
 }
 
+/** How loud whoever has the floor is, 0 to 1. The glow asks every frame, so it needs no render of its own. */
+function floorLevel(): number {
+  const s = useVoiceStore.getState();
+  return Math.min(1, (s.floor === "speaking" ? s.output : s.input) * 4);
+}
+
+/** The glow in the app's own ink, in place of the library's colours. It paints from real colour values, not CSS
+ * variables, so they are read from the tokens, again when the phone changes between light and dark. */
+function inkGlow() {
+  const style = getComputedStyle(document.documentElement);
+  const [ink, muted, faint] = ["--ink", "--ink-muted", "--ink-faint"].map((name) => style.getPropertyValue(name).trim());
+  return {
+    // Centre first, then pairs outward.
+    colors: [ink, muted, muted, faint, faint, muted, muted],
+    bandColors: { core: ink, above: muted, mid: muted, below: faint },
+  };
+}
+
+function useInkGlow() {
+  const [glow, setGlow] = useState(inkGlow);
+  useEffect(() => {
+    // `main.tsx` listens first, so the tokens have already changed when this runs.
+    const dark = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const read = () => setGlow(inkGlow());
+    dark?.addEventListener("change", read);
+    return () => dark?.removeEventListener("change", read);
+  }, []);
+  return glow;
+}
+
 /**
  * Voice inside the chat: the bar takes the composer's place. What you say lands in the chat as your message, the
- * answer arrives there as text and is spoken, and questions show in the chat where you tap them. The mark grows with
- * the voice that has the floor. The bar never changes height, so nothing above it jumps.
+ * answer arrives there as text and is spoken, and questions show in the chat where you tap them. A glow along the
+ * bar rises with the voice that has the floor. The bar never changes height, so nothing above it jumps.
  */
 export default function VoiceBar() {
-  const { floor, input, output, user, muted, hint, error, problem } = useVoiceStore();
-  const level = Math.min(1, (floor === "speaking" ? output : input) * 6);
+  const { floor, user, muted, hint, error, problem } = useVoiceStore();
+  const glow = useInkGlow();
   const busy = floor === "thinking" || floor === "speaking";
 
   if (error) {
@@ -68,39 +100,54 @@ export default function VoiceBar() {
           {note}
         </button>
       )}
-      <div className="composer voice-bar" role="region" aria-label="Voice conversation">
-        <span className="voice-mark" style={{ transform: `scale(${1 + level * 0.35})` }}>
-          <Mark state={busy ? "working" : "resting"} size={30} />
-        </span>
-        <div className="voice-text">
-          <p className="voice-state" aria-live="polite">
-            {floor !== "off" && floor !== "starting" && !muted && <span className="voice-live-dot" aria-hidden />}
-            {stateLine(floor, muted)}
-          </p>
-          <p className={`voice-heard${busy ? " is-older" : ""}`}>{tail(user)}</p>
+      <VoiceBeam
+        className="voice-glow"
+        level={floorLevel}
+        theme="auto"
+        colorVariant="mono"
+        colors={glow.colors}
+        bandColors={glow.bandColors}
+        saturation={1}
+        // Kept low, so the light stays under the words in an 84px bar.
+        reach={0.8}
+        bend={16}
+        bandPosition={0.18}
+        strength={0.75}
+      >
+        <div className="composer voice-bar" role="region" aria-label="Voice conversation">
+          <span className="voice-mark">
+            <Mark state={busy ? "working" : "resting"} size={30} />
+          </span>
+          <div className="voice-text">
+            <p className="voice-state" aria-live="polite">
+              {floor !== "off" && floor !== "starting" && !muted && <span className="voice-live-dot" aria-hidden />}
+              {stateLine(floor, muted)}
+            </p>
+            <p className={`voice-heard${busy ? " is-older" : ""}`}>{tail(user)}</p>
+          </div>
+          <div className="voice-controls">
+            <button
+              className={`round-btn quiet${busy ? "" : " is-hidden"}`}
+              aria-label="Stop the answer"
+              tabIndex={busy ? 0 : -1}
+              onClick={() => voiceSession().stopSpeaking()}
+            >
+              <StopIcon size={18} />
+            </button>
+            <button
+              className={`round-btn quiet${muted ? " is-on" : ""}`}
+              aria-pressed={muted}
+              aria-label={muted ? "Unmute the microphone" : "Mute the microphone"}
+              onClick={() => voiceSession().setMuted(!muted)}
+            >
+              {muted ? <MicOffIcon size={22} /> : <MicIcon size={22} />}
+            </button>
+            <button className="btn btn-primary btn-sm" onClick={() => void leaveVoice()}>
+              End
+            </button>
+          </div>
         </div>
-        <div className="voice-controls">
-          <button
-            className={`round-btn quiet${busy ? "" : " is-hidden"}`}
-            aria-label="Stop the answer"
-            tabIndex={busy ? 0 : -1}
-            onClick={() => voiceSession().stopSpeaking()}
-          >
-            <StopIcon size={18} />
-          </button>
-          <button
-            className={`round-btn quiet${muted ? " is-on" : ""}`}
-            aria-pressed={muted}
-            aria-label={muted ? "Unmute the microphone" : "Mute the microphone"}
-            onClick={() => voiceSession().setMuted(!muted)}
-          >
-            {muted ? <MicOffIcon size={22} /> : <MicIcon size={22} />}
-          </button>
-          <button className="btn btn-primary btn-sm" onClick={() => void leaveVoice()}>
-            End
-          </button>
-        </div>
-      </div>
+      </VoiceBeam>
     </footer>
   );
 }

@@ -137,6 +137,10 @@ fn prune_order(
     out
 }
 
+/// `VLT-14`: the `origin` of an entry saved in a turn that had read outside content
+/// (a page, a mail, an app's answer). The person keeps it or drops it.
+pub const OUTSIDE_ORIGIN: &str = "outside";
+
 /// One durable entry — a fact or a lesson. Backed 1:1 by a markdown
 /// file with a frontmatter header.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -181,8 +185,9 @@ pub struct Fact {
     #[serde(default)]
     pub persona: Option<String>,
     /// `CPX-5`: where a lesson came from, when that is worth saying. `rewind` is
-    /// a lesson learned because the user went back on abandoned work. Facts and
-    /// ordinary lessons never set this.
+    /// a lesson learned because the user went back on abandoned work. `outside`
+    /// (`VLT-14`) is a fact or reminder saved in a turn that had read outside
+    /// content. Ordinary facts and lessons never set this.
     #[serde(default)]
     pub origin: Option<String>,
     /// `EPI-2`: the situation a lesson applies to, in words. `tool:<name>` when it

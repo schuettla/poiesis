@@ -20,6 +20,10 @@ vi.mock("../../lib/api", async (importOriginal) => ({
     calls.push(["forget", name]);
     return Promise.resolve("file");
   },
+  keepMemoryFact: (name: string) => {
+    calls.push(["keep", name]);
+    return Promise.resolve();
+  },
   getMemoryContext: () => Promise.resolve({ index: "", soul: "", about_you: "", fact_count: 0 }),
 }));
 
@@ -73,6 +77,57 @@ describe("the belief leads", () => {
     const undo = [...container.querySelectorAll("button")].find((b) => b.textContent === "Undo")!;
     await act(async () => undo.click());
     expect(calls).toEqual([["undo", "prefers-coffee", "prefers-tea"]]);
+  });
+
+  it("a fact learned while reading outside content asks Keep or Undo and does not go away on its own (VLT-14)", async () => {
+    vi.useFakeTimers();
+    try {
+      act(() =>
+        useAppStore.setState({
+          memoryToast: { op: "save", name: "likes-tea", description: "Likes tea", collection: "facts", undoToken: "", fromOutside: true },
+        } as never)
+      );
+      act(() => root.render(<MemoryToast />));
+      expect(container.textContent).toContain("I'll remember that: Likes tea");
+      expect(container.textContent).toContain("I read outside content in this turn.");
+      act(() => void vi.advanceTimersByTime(60_000));
+      expect(container.textContent).toContain("Keep");
+      const keep = [...container.querySelectorAll("button")].find((b) => b.textContent === "Keep")!;
+      await act(async () => keep.click());
+      expect(calls).toEqual([["keep", "likes-tea"]]);
+      expect(useAppStore.getState().memoryToast).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("Undo on such a toast forgets the fact", async () => {
+    act(() =>
+      useAppStore.setState({
+        memoryToast: { op: "save", name: "likes-tea", description: "Likes tea", collection: "facts", undoToken: "", fromOutside: true },
+      } as never)
+    );
+    act(() => root.render(<MemoryToast />));
+    const undo = [...container.querySelectorAll("button")].find((b) => b.textContent === "Undo")!;
+    await act(async () => undo.click());
+    expect(calls).toEqual([["forget", "likes-tea"]]);
+  });
+
+  it("an ordinary save has no Keep and still goes away by itself", () => {
+    vi.useFakeTimers();
+    try {
+      act(() =>
+        useAppStore.setState({
+          memoryToast: { op: "save", name: "likes-tea", description: "Likes tea", collection: "facts", undoToken: "" },
+        } as never)
+      );
+      act(() => root.render(<MemoryToast />));
+      expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Keep")).toBe(false);
+      act(() => void vi.advanceTimersByTime(7000));
+      expect(useAppStore.getState().memoryToast).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a contest says it is unsure; a repeat says it was known and offers no Undo", () => {

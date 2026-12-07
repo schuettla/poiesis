@@ -26,7 +26,29 @@ const OPERATION_CHOICES: { decision: Decision; label: string; primary?: boolean 
 /** `BRW-3`/`SYS-1`: a one-off capability consent — visiting a domain, taking a
  * screenshot, launching an app. Plain three-way, no "for this chat" middle
  * ground — "Always" is a per-capability standing answer, not a session one. */
-function capabilityChoices(kind: string, target: string): { decision: Decision; label: string; primary?: boolean }[] {
+function capabilityChoices(
+  kind: string,
+  target: string,
+  tool?: string,
+): { decision: Decision; label: string; primary?: boolean }[] {
+  // `VLT-UI-1`: a step that sends, commits or pays answers for this one step only,
+  // so there is no "always". A payment makes Don't the button to reach for.
+  if (kind === "step" || kind === "payment") {
+    return [
+      { decision: "once", label: tool === "browser_press" ? "Press Enter" : "Click it", primary: kind === "step" },
+      { decision: "deny", label: "Don't", primary: kind === "payment" },
+    ];
+  }
+  // `VLT-UI-1`: signing in with a saved login. The password is never shown to me, and "always" is
+  // for this one login.
+  if (kind === "vault") {
+    return [
+      { decision: "once", label: "Sign in", primary: true },
+      { decision: "chat", label: "This chat" },
+      { decision: "forever", label: "Always" },
+      { decision: "deny", label: "No" },
+    ];
+  }
   const always = kind === "screen" ? "Always allow this" : `Always allow ${target}`;
   return [
     { decision: "once", label: "Once", primary: true },
@@ -529,7 +551,7 @@ export default function PermissionPanel() {
   const inFolder = request.in_folder;
   const capability = request.capability;
   const choices = capability
-    ? capabilityChoices(capability, request.path)
+    ? capabilityChoices(capability, request.path, request.tool)
     : inFolder
       ? OPERATION_CHOICES
       : SCOPE_CHOICES;
@@ -565,7 +587,7 @@ export default function PermissionPanel() {
             <button
               key={c.decision}
               className={`permission-btn ${c.primary ? "primary" : ""} ${
-                c.decision === "deny" ? "deny" : ""
+                c.decision === "deny" && !c.primary ? "deny" : ""
               }`}
               onClick={() => resolve(request.id, c.decision)}
             >

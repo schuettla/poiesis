@@ -3,8 +3,7 @@
 //! A pure function over the lines a change added and removed: no model, no file
 //! reads. It finds what a change leaves open (a new TODO, a test switched off, a
 //! body that only says "not done") and one kind of quiet loss (a refusal that was
-//! removed with no test that it still refuses). The categories and the word lists
-//! are the ones oh-my-hermes' `completion_integrity.py` uses, written fresh here.
+//! removed with no test that it still refuses).
 
 /// What one file of a change did, as lines.
 pub struct Changed<'a> {

@@ -187,6 +187,8 @@ pub fn flag_outside(
     text: &str,
     scan_risk: u8,
 ) {
+    // `VLT-14`: every way outside text reaches the model passes here.
+    super::untrusted::note_outside(conversation_id);
     super::decide::filters::check_in_background(
         super::decide::filters::Intake {
             conversation_id: conversation_id.to_string(),
@@ -445,7 +447,7 @@ impl Toolset {
                 "Read and reuse Agent Skills — step-by-step procedures, its own or ones you already use with another agent. Reading a skill is free; keeping a new one still asks first."
             }
             Toolset::Browser => {
-                "Open pages and click around in your installed Chrome or Edge. The first visit to a new site asks first."
+                "Open pages and click around in your installed Chrome or Edge. The first visit to a new site asks first. A scheduled task has no one to ask, so it opens only sites you allowed with Always, and it stops at anything that needs your yes."
             }
             Toolset::System => {
                 "Take a screenshot or launch an app on this machine. Both ask first, unless you say otherwise."
@@ -723,7 +725,7 @@ pub(crate) fn classify_mutation(tool: &str) -> Option<bool> {
         "write_file", "edit_file", "create_dir", "move_file", "delete_file", "run_code", "run_task",
         "run_command", "send_mail", "reply_mail", "generate_image", "create_artifact",
         "update_artifact", "render_ui", "remember", "memory", "propose_soul_edit",
-        "propose_skill", "propose_project_instructions", "browser_click", "browser_type", "browser_press", "open_app",
+        "propose_skill", "propose_project_instructions", "browser_click", "browser_type", "browser_press", "browser_sign_in", "open_app",
     ];
     const READ_ONLY: &[&str] = &[
         "read_file", "list_directory", "search_files", "find_symbol", "changes", "web_search",

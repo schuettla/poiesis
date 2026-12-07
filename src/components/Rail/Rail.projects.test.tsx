@@ -126,16 +126,6 @@ describe("the engine readout sits beside Settings", () => {
     expect(footer.querySelector(".nav-label")?.textContent).toBe("Settings");
     expect(container.querySelector(".topbar-right")).toBeNull();
   });
-
-  it("drops to the dot alone when the rail is collapsed to icons", () => {
-    // Nothing is lost: the dot's own title and aria-label carry the whole
-    // sentence, which is why the words can go rather than be squeezed.
-    act(() => {
-      useAppStore.setState({ railCollapsed: true });
-    });
-    render();
-    expect(container.querySelector(".rail")?.className).toContain("collapsed");
-  });
 });
 
 describe("the rail keeps listing conversations inside a route", () => {

@@ -2,10 +2,8 @@
 // reply (`generationId`) and position (`seq`) they belong to. Pure logic, so
 // the worklet is a thin shell and the rules run under vitest.
 //
-// Idea taken from Openlive's playback worklet (Apache-2.0, see
-// THIRD_PARTY_NOTICES.md): a generation id per reply, cancel with a short
-// fade instead of a click, and a `played` report per chunk so the app knows
-// what was actually heard. Its jitter and packet-loss code is not needed here.
+// A generation id per reply, cancel with a short fade instead of a click, and
+// a `played` report per chunk so the app knows what was actually heard.
 
 export type PlaybackEvent =
   | { type: "played"; generationId: number; seq: number }

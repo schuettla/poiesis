@@ -352,7 +352,8 @@ async fn run_one(spawn: Spawn) {
             &rerank_mgr,
             &perms,
             &memory,
-            // Headless, so the Browser toolset refuses before ever touching a pool.
+            // No browser for a background agent: without the pool the Browser toolset says it is not
+            // available. (A scheduled run browses; a background child of a chat does not.)
             None,
             &spawn.child_conversation_id,
             None,

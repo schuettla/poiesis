@@ -125,8 +125,8 @@ pub struct MediaResult {
     pub provider_label: String,
     pub seed: Option<i64>,
     pub cost_usd: Option<f64>,
-    /// Hints the backend could not honour, echoed for honest UI (OpenClaw's
-    /// `ignoredOverrides` — normalise, report, never fail).
+    /// Hints the backend could not honour, echoed for honest UI: normalise,
+    /// report, never fail.
     pub ignored: Vec<String>,
 }
 

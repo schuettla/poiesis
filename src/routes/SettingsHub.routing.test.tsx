@@ -78,6 +78,7 @@ describe("the settings hub", () => {
       Tasks: "tasks",
       Mail: "mail",
       Remote: "remote",
+      Vault: "vault",
       Activity: "activity",
       Usage: "usage",
       Experiments: "experiments",

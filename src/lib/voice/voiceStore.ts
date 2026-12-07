@@ -2,7 +2,9 @@
 // twenty times a second re-renders the voice surface and nothing else.
 
 import { create } from "zustand";
-import type { VoiceFloorName } from "../../components/Orb/orbState";
+
+/** Who has the floor. Same names the session reports (`VOC-UI-4`). */
+export type VoiceFloorName = "listening" | "user_speaking" | "thinking" | "speaking";
 
 /** `off` means no live session. */
 export type VoiceFloor = "off" | "starting" | VoiceFloorName;

@@ -24,7 +24,7 @@ export function clockText(ms: number): string {
   return h ? `${h}:${two(m)}:${two(secs % 60)}` : `${m}:${two(secs % 60)}`;
 }
 
-/** `UI-4`: how long a step took, as omher writes it: "0.4s", "38s", "2m 41s". */
+/** `UI-4`: how long a step took: "0.4s", "38s", "2m 41s". */
 export function stepTime(ms: number): string {
   if (ms < 1000) return `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
   const secs = Math.round(ms / 1000);

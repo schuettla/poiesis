@@ -717,6 +717,8 @@ pub async fn run_turn_held(env: &TurnEnv<'_>, input: TurnInput, on_event: Channe
     // turn's decision budget started with it.
     crate::agent::decide::prewarm();
     crate::agent::decide::begin_turn(conversation_id);
+    // `VLT-14`: what the last turn read does not mark what this one saves.
+    crate::agent::untrusted::forget_outside(conversation_id);
 
     // 4. The model's copy of the message.
     let (pdfs, images) = read_attachments(env, &input).await;

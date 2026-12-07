@@ -25,17 +25,6 @@
   color: var(--ink);
   margin: 18px 0 2px;
 }
-/* Each choice is set in its own face, and faces differ in ascent/descent, so
-   the line box is pinned — otherwise the buttons come out different heights. */
-.setting-font-choice {
-  box-sizing: border-box;
-  height: calc(var(--control) - 4px);
-  padding-top: 0;
-  padding-bottom: 0;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-}
 .system-prompt {
   width: 100%;
   font-family: var(--font-sans);

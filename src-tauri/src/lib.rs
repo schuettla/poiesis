@@ -30,6 +30,7 @@ pub mod remote;
 pub mod runtime;
 mod secrets;
 mod telemetry;
+pub mod vault;
 mod tray;
 pub mod waiting;
 
@@ -145,8 +146,11 @@ pub fn run() {
             agent::trash::prune(&db, &base_dir);
             // BRW-1: each conversation's browsing keeps its own Chrome
             // profile — tens of megabytes — so long-dead ones are let go.
-            agent::browser::prune_profiles(&base_dir);
-            agent::browser::prune_screenshots(&base_dir);
+            // The profiles and screenshots sit in the folder runs are handed as their data folder,
+            // `RuntimeManager::generated_media_dir`, not in the app-data root.
+            let run_data = base_dir.join("generated-images");
+            agent::browser::prune_profiles(&run_data);
+            agent::browser::prune_screenshots(&run_data);
             // FIX-1: fail→fix pairs hold content (arguments, error text), so
             // they're pruned on a much shorter horizon than tool_stats.
             let _ = db.prune_tool_fixes(30);
@@ -169,6 +173,8 @@ pub fn run() {
             agent::skillpack::seed_bundled(&base_dir, &db);
             // `TEAM-1`: the persona flagged default leads new chats, once.
             agent::leader::migrate_default_persona(&db, &memory);
+            // `VLT-9`: every saved password is known to the redactor from the first moment.
+            vault::system().warm(&db);
             app.manage(db);
             app.manage(memory);
 
@@ -293,6 +299,7 @@ pub fn run() {
             commands::memory::context_manifest_cmd,
             commands::memory::list_memory_facts_cmd,
             commands::memory::update_memory_fact_cmd,
+            commands::memory::keep_memory_fact_cmd,
             commands::memory::remember_fact_cmd,
             commands::memory::list_intentions_cmd,
             commands::memory::set_fact_scope_cmd,
@@ -521,6 +528,21 @@ pub fn run() {
             commands::browser::forget_browser_session_cmd,
             commands::browser::list_capability_grants_cmd,
             commands::browser::revoke_capability_grant_cmd,
+            commands::browser::save_offered_login_cmd,
+            commands::browser::dismiss_login_offer_cmd,
+            commands::vault::vault_state_cmd,
+            commands::vault::vault_add_cmd,
+            commands::vault::vault_update_cmd,
+            commands::vault::vault_delete_cmd,
+            commands::vault::vault_show_cmd,
+            commands::vault::vault_copy_cmd,
+            commands::vault::vault_code_cmd,
+            commands::vault::vault_edit_load_cmd,
+            commands::vault::vault_uses_cmd,
+            commands::vault::vault_set_auto_cmd,
+            commands::vault::vault_import_preview_cmd,
+            commands::vault::vault_import_cmd,
+            commands::vault::vault_forget_signins_cmd,
             commands::connectors::add_connector_cmd,
             commands::connectors::list_connectors_cmd,
             commands::connectors::set_connector_policy_cmd,

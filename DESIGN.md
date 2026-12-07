@@ -185,9 +185,9 @@ Settings → Reading lets the user choose the face for chat messages (Inter, Atk
 
 ## Layout
 
-Poiesis is a fixed-viewport desktop shell (`html, body, #root` locked to `100vh`, no page scroll) laid out on a CSS grid: a collapsible icon/list rail on the left, a topbar spanning the remaining columns, and the active route filling the rest. Panels within a route (composer, side panels, workbench) are self-contained flex/grid regions, not nested cards — depth comes from hairline borders between regions, not from margin-and-shadow card stacking.
+Poiesis is a fixed-viewport desktop shell (`html, body, #root` locked to `100vh`, no page scroll) laid out on a CSS grid: a list rail on the left that can be hidden, a topbar spanning the remaining columns, and the active route filling the rest. Panels within a route (composer, side panels, workbench) are self-contained flex/grid regions, not nested cards — depth comes from hairline borders between regions, not from margin-and-shadow card stacking.
 
-Density is compact and editorial: 13px base UI text, spacing on a 4pt grid (`--sp-1` 4px through `--sp-12` 48px), generous only in the reading column (64ch measure, 1.68 line-height) where prose needs room to breathe. The rail collapses to an icon-only strip at narrow widths or on manual toggle, hiding labels and search rather than reflowing to a drawer.
+Density is compact and editorial: 13px base UI text, spacing on a 4pt grid (`--sp-1` 4px through `--sp-12` 48px), generous only in the reading column (64ch measure, 1.68 line-height) where prose needs room to breathe. The header toggle hides the rail completely: no icon strip. The rail slides out to the left at its own width, the brand folds away, and the toggle alone stays at the header's left end, with the title closed up beside it and the header's bottom hairline running the full window width. While hidden, the toggle carries the dot (`.toggle-badge`) when something in the rail is waiting or running, and its label says what.
 
 ## Elevation & Depth
 
@@ -220,6 +220,7 @@ Radii are restrained and nested, macOS proportions: `--radius-xs` (3px) code spa
 - **Live words.** The words that say what is happening now carry a light passing back and forth through them (`.live-words`: from ink at 36% to full `--ink`, 1.2s each way, `--ease-in-out`; it has to be seen at a glance, so the range is wide). One per turn, beside the orb, on the first of these that applies: "Thinking" while a thought is arriving; the words under a picture or clip being made; the running step's verb while the timeline is open; otherwise the working line. A working chat's line in the rail and the voice view's thinking line are surfaces of their own and carry it too. It stops while the run waits for you. Words that change in place slide (`Ticker`); numbers that rise while you watch flap digit by digit (`RollingNumber`, `RollingText`: the thinking tokens, plan progress, cost). A run that ends in front of you flaps its step count and time in once. Text you read never moves.
 - **Arrivals, not exits.** `pop-in` / `pop-up` (menus, grown from their trigger), `dialog-in`, `rise-in` (cards, new turns, settings sections), `fade-in`. Leaving is instant.
 - **Press:** primary/secondary buttons settle to `scale(0.97)`; cards to `scale(0.99)`; round buttons to `0.92`. Hover lifts cards 1–2px with a deeper shadow.
+- **Voice.** The desktop voice view is a ring (`voice-ring`, `type="mono"`, 240px, tinted `--ink`); the phone's voice bar wears a glow along its bottom edge (`voice-glow`, `colorVariant="mono"`, lobes and band in `--ink`, `--ink-muted`, `--ink-faint`). Both follow whoever has the floor and neither brings its own colours: the libraries' spectrum looks are not used. They are canvas and generated CSS, so token values are read at run time and never written as hex.
 - `prefers-reduced-motion` zeroes every duration token and every animation.
 
 ## Components
@@ -249,6 +250,11 @@ The one way to pick one of a few (`.segmented`, and the legacy names `.model-tab
 - **States:** rest is bare `--ink-muted` text; hover and active share `--fill-hover` (the session title's hover tint) + `--ink`, with no border, shadow or paper; active adds `font-weight: 500`.
 - **Inside a pill:** close, changed-dot and chat menu are 20px `--radius-sm` buttons. A short rule separates the session tab from the items taken out of it.
 
+### Library cards
+- **Kind colours:** `--kind-docs` (teal), `--kind-image` (plum), `--kind-video` (ochre) say what a thing is, nothing else. They appear on the Library only, as an exception to the One Voice Rule: a dot on each filter chip (a wash once chosen) and the ground of a card's preview.
+- **Preview:** a paper sheet inset on the tinted ground, rounded at the top and running off the bottom edge. The title and meta below stay on plain `--paper`.
+- **Head:** the page title on the left, the filter on the right of the same line.
+
 ### Chips
 - **Style:** `--fill-quiet` background, `--ink-muted` text, 1px `--hairline` border, `--radius` (attachments) or `--radius-sm` (user-message attachments). Artifact chips are small paper tiles instead: `--paper` face, `--shadow-xs`, lifting 1px on hover.
 
@@ -270,7 +276,7 @@ The one way to pick one of a few (`.segmented`, and the legacy names `.model-tab
 - **Checkboxes/radios:** hand-drawn 15×15px hairline boxes (see Shapes); checked fill is `--ink`, never an accent.
 
 ### Navigation (Rail, settings hub)
-- **Style:** one row language everywhere: 30px rows, 8px inset, `--radius`, 13px sans; `--fill-hover` on hover, `--fill-selected` + `font-weight: 500` for where you are. The rail's top actions (New chat, Search, Library, Projects) are rows, not outlined buttons. Icons are 16px SVGs that shift `--ink-muted` → `--ink`. Collapsed state hides labels and centers icons.
+- **Style:** one row language everywhere: 30px rows, 8px inset, `--radius`, 13px sans; `--fill-hover` on hover, `--fill-selected` + `font-weight: 500` for where you are. The rail's top actions (New chat, Search, Library, Projects) are rows, not outlined buttons. Icons are 16px SVGs that shift `--ink-muted` → `--ink`.
 
 ### Empty states
 A calm, centred note on a `--fill-quiet` ground with `--radius-lg` (`.empty-note`, `.surface .placeholder-note`), in the UI sans. Never a dashed box, never monospace.

@@ -18,7 +18,7 @@ import "./EngineStatus.css";
  * the only thing there that has a state, and the full sentence is still in the
  * `title` and `aria-label` for anyone who needs it spelled out.
  */
-export default function EngineStatus({ dotOnly = false }: { dotOnly?: boolean }) {
+export default function EngineStatus() {
   const engineReady = useAppStore((s) => s.engineReady);
   const engineFailed = useAppStore((s) => s.engineFailed);
   const loadingModel = useAppStore((s) => s.loadingModel);
@@ -43,25 +43,20 @@ export default function EngineStatus({ dotOnly = false }: { dotOnly?: boolean })
 
   return (
     <div
-      className={`engine-status ${state} ${dotOnly ? "dot-only" : ""}`}
+      className={`engine-status ${state}`}
       title="The local model runtime (llama-server) runs on your PC to power chats. It starts automatically when you use a model."
       aria-label={`Local runtime: ${full}`}
     >
       {/* Starting is the one state with something to watch: a model can take a
-          while to load. The collapsed rail has no room for 20px, so it keeps
-          the pulsing dot. */}
-      {state === "starting" && !dotOnly ? (
+          while to load. */}
+      {state === "starting" ? (
         <span className="engine-orb">
           <Orb state="connecting" />
         </span>
       ) : (
         <span className="engine-dot" aria-hidden="true" />
       )}
-      {/* Dropped, not merely hidden, when there is no room for words — the
-          collapsed rail. Nothing is lost: `title` and `aria-label` above
-          already carry the whole sentence, so the dot keeps saying everything
-          the words did. */}
-      {!dotOnly && <span className="engine-label">{label}</span>}
+      <span className="engine-label">{label}</span>
     </div>
   );
 }

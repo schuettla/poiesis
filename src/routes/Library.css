@@ -41,19 +41,59 @@
   outline-offset: 2px;
 }
 
+/* One colour per kind, shared by a filter chip and the cards it shows. */
+[data-kind="docs"] {
+  --kind: var(--kind-docs);
+}
+[data-kind="image"] {
+  --kind: var(--kind-image);
+}
+[data-kind="video"] {
+  --kind: var(--kind-video);
+}
+
+/* The tinted ground the document lies on. */
 .artifact-preview {
-  height: 140px;
+  height: 176px;
+  padding: 18px 22px 0;
   border-bottom: 1px solid var(--paper-edge-2);
-  background: var(--paper);
+  background: color-mix(in srgb, var(--kind) 14%, var(--paper));
   overflow: hidden;
 }
 
+/* The document itself: a sheet with room around it, running off the bottom
+   edge the way a page does. */
+.artifact-sheet {
+  /* 2px taller than its ground, so the hover lift uncovers no gap below. */
+  height: calc(100% + 2px);
+  background: var(--paper);
+  border: 1px solid color-mix(in srgb, var(--kind) 22%, var(--hairline));
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+  transition: transform var(--t-fast);
+}
+.artifact-card:hover .artifact-sheet {
+  transform: translateY(-2px);
+}
+
 .preview-frame {
+  display: block;
   width: 100%;
   height: 100%;
   border: none;
   pointer-events: none;
   background: #fff;
+}
+
+/* A web page is drawn at twice the sheet and scaled down, so the thumbnail
+   shows a page rather than its top left corner. */
+.preview-page {
+  width: 200%;
+  height: 200%;
+  transform: scale(0.5);
+  transform-origin: top left;
 }
 
 .preview-image {
@@ -173,10 +213,42 @@
   margin-left: auto;
 }
 
-/* `ART-3`'s filter row — the same chip look as the model picker's. */
-/* Drawn by the shared segmented control (global.css). */
-.library-filter-row {
-  margin: 4px 0 16px;
+/* The title on the left, `ART-3`'s filter on the right. */
+.library-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+}
+.surface .library-head h1 {
+  margin: 0;
+}
+
+.library-subhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 28px;
+}
+.surface .library-subhead .lede {
+  margin: 0;
+}
+
+/* The filter is the shared segmented control (global.css), with each kind's
+   colour on it: a dot at rest, a wash once chosen. */
+.library-filter-row .filter-chip[data-kind]:not([data-kind="all"])::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--kind);
+}
+.library-filter-row .filter-chip[data-kind]:not([data-kind="all"])[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--kind) 18%, var(--paper));
 }
 
 .preview-video {
@@ -187,7 +259,7 @@
   background: var(--ink);
 }
 
-/* `CST-2`: the running total, sitting in the filter row it summarises. */
+/* `CST-2`: the running total, at the end of the line under the heading. */
 .library-spend {
   margin-left: auto;
   font-family: var(--font-sans);

@@ -55,29 +55,3 @@ export function orbForSubRun(run: Pick<SubRun, "status" | "steps">): OrbState {
   const running = run.steps.find((s) => s.status === "running");
   return running ? orbForStep(running.verb) : "working";
 }
-
-/** Who has the floor in a voice conversation (`VOC-UI-4`). Same names the
- * session reports. */
-export type VoiceFloorName = "listening" | "user_speaking" | "thinking" | "speaking";
-
-/** After this long with nobody talking, the orb goes back to breathing. */
-export const VOICE_QUIET_MS = 2000;
-
-/**
- * The orb of a voice conversation (`VXP-1`). `quietMs` is how long it has been
- * since anyone spoke; `stepVerb` is the verb of a tool step that is running.
- * A running step wins while Poiesis is working, so the orb says what it is
- * doing; while it speaks, it stays the speaking orb.
- */
-export function orbForFloor(floor: VoiceFloorName, quietMs = 0, stepVerb?: string | null): OrbState {
-  switch (floor) {
-    case "user_speaking":
-      return "listening";
-    case "thinking":
-      return stepVerb ? orbForStep(stepVerb) : "connecting";
-    case "speaking":
-      return "composing";
-    default:
-      return quietMs >= VOICE_QUIET_MS ? "breathing" : "listening";
-  }
-}

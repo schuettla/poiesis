@@ -457,6 +457,7 @@ export default function MemoryPanel() {
             <p className="memory-last-used">last surfaced {ago(f.last_used_at)}</p>
           ) : null}
           {f.status === "contested" && <p className="memory-last-used">I am not sure about this one.</p>}
+          {f.origin === "outside" && <p className="memory-last-used">Learned while reading outside content</p>}
           <Evidence ids={f.evidence} />
           {editing === f.name ? (
             <>

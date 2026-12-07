@@ -9,6 +9,7 @@ pub mod autocheck;
 pub mod background;
 pub mod branch;
 pub mod browser;
+pub mod browser_step;
 pub mod changes;
 pub mod checkup;
 pub mod classify;
@@ -202,6 +203,10 @@ pub enum AgentEvent {
         /// For `forget`, the trash filename that undoes it via `restore_trash`.
         /// Empty for `save` (undo = forget the new entry) and other ops.
         undo_token: String,
+        /// `VLT-14`: the turn had read outside content when it wrote this. The toast
+        /// then asks Keep or Undo and stays until the person answers.
+        #[serde(default)]
+        from_outside: bool,
     },
     /// Recall search results with provenance, for the expandable timeline step.
     Recall {

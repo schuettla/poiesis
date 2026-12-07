@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import type { Message } from "../../lib/types";
 import { ChevronIcon } from "../Icons/Icons";
 
-/** `UI-5`: the way back in a long chat, as omher has it (its `TimelineJump`, written again here).
+/** `UI-5`: the way back in a long chat.
  * A "Latest" button when the view is more than one screen above the bottom, with the number of
  * messages that came in since the person scrolled up; and one line with the question the answer
  * under the view belongs to, while that question has scrolled off the top. Both hang on

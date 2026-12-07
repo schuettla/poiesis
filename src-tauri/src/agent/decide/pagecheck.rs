@@ -237,7 +237,13 @@ pub enum CardAnswer {
 /// the stop was wrong. Skipping a step says nothing about the page, so it writes
 /// nothing: a label that can only ever be `right` would teach a fit that every
 /// stop was.
+///
+/// A card raised by code (`VLT-5`, a password field is on the page) has no decision
+/// behind it, so there is nothing to label.
 pub fn label_card(db: &crate::db::Db, decision: &str, answer: CardAnswer) {
+    if decision.is_empty() {
+        return;
+    }
     let label = match answer {
         CardAnswer::Open => "right",
         CardAnswer::Fine => "wrong",

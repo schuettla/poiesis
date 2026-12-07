@@ -7,6 +7,8 @@ export interface SelectOption {
   label: string;
   /** A quieter second line or trailing note, such as a count. */
   hint?: string;
+  /** Sets the label in this face, so a choice of fonts shows each one as it looks. */
+  fontFamily?: string;
 }
 
 /**
@@ -94,7 +96,9 @@ export default function Select({
         aria-label={label}
         onClick={() => (open ? setOpen(false) : openList())}
       >
-        <span className="select-value">{current?.label ?? ""}</span>
+        <span className="select-value" style={current?.fontFamily ? { fontFamily: current.fontFamily } : undefined}>
+          {current?.label ?? ""}
+        </span>
         <span className="select-caret" aria-hidden="true">
           <ChevronIcon dir="down" size={12} strokeWidth={1.8} />
         </span>
@@ -111,7 +115,12 @@ export default function Select({
               onMouseEnter={() => setActive(i)}
               onClick={() => pick(i)}
             >
-              <span className="select-option-label">{o.label}</span>
+              <span
+                className="select-option-label"
+                style={o.fontFamily ? { fontFamily: o.fontFamily } : undefined}
+              >
+                {o.label}
+              </span>
               {o.hint && <span className="select-option-hint">{o.hint}</span>}
             </div>
           ))}

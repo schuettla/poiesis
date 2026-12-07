@@ -16,6 +16,31 @@
 //! because it would re-enter every future prompt rather than just this one.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+
+/// `VLT-14`: the conversations whose current turn has read outside content. A fact
+/// saved while a chat is in here is marked, so the person can keep it or drop it.
+static OUTSIDE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn outside() -> std::sync::MutexGuard<'static, HashSet<String>> {
+    OUTSIDE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// This chat's turn has read outside content.
+pub fn note_outside(conversation_id: &str) {
+    outside().insert(conversation_id.to_string());
+}
+
+/// A new turn begins: what the last one read does not count for this one.
+pub fn forget_outside(conversation_id: &str) {
+    outside().remove(conversation_id);
+}
+
+/// Has this chat's turn read outside content?
+pub fn read_outside(conversation_id: &str) -> bool {
+    outside().contains(conversation_id)
+}
 
 /// The result of scanning one piece of outside text for prompt-injection
 /// signals.
@@ -436,6 +461,17 @@ mod tests {
                 "budgeting must be exact for label {label}"
             );
         }
+    }
+
+    #[test]
+    fn a_chat_that_read_outside_content_is_marked_until_its_next_turn() {
+        let id = "vlt14-test-chat";
+        assert!(!read_outside(id));
+        note_outside(id);
+        assert!(read_outside(id));
+        assert!(!read_outside("vlt14-another-chat"), "per chat");
+        forget_outside(id);
+        assert!(!read_outside(id));
     }
 
     #[test]

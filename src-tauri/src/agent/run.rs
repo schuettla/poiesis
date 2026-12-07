@@ -910,7 +910,8 @@ fn assistant_tool_call_message(calls: &[ToolCallReq]) -> serde_json::Value {
 }
 
 fn tool_result_message(call_id: &str, content: &str) -> serde_json::Value {
-    serde_json::json!({ "role": "tool", "tool_call_id": call_id, "content": content })
+    // `VLT-9`, the backstop: `dispatch` already cleaned the result, this is the last door.
+    serde_json::json!({ "role": "tool", "tool_call_id": call_id, "content": crate::vault::redact::clean(content) })
 }
 
 /// Run the agent loop to completion, streaming events to `sink`. Returns the
@@ -2387,9 +2388,8 @@ async fn run_agent_inner(
     rerank_mgr: &RerankManager,
     perms: &PermissionManager,
     memory: &MemoryStore,
-    // `BRW-1`: `None` for callers with no live pool — the scheduler's
-    // headless runs (which the Browser toolset refuses outright) and the
-    // `EVL` harness, which never dispatches a real tool call.
+    // `BRW-1`: `None` for callers with no live pool, such as the `EVL` harness, which never
+    // dispatches a real tool call. A scheduled run has one (`VLT-15`).
     browser_pool: Option<&super::browser::BrowserPool>,
     conversation_id: &str,
     assistant_message_id: Option<&str>,
@@ -4638,6 +4638,23 @@ fn strip_code_fence(s: &str) -> &str {
 #[allow(clippy::too_many_arguments)]
 impl TurnCtx<'_> {
 async fn dispatch(
+    &self,
+    rpc: Option<&super::toolrpc::Gate>,
+    call_id: &str,
+    name: &str,
+    args: &serde_json::Value,
+) -> Result<(String, Option<String>), String> {
+    // `VLT-9`: what a tool brings back never carries a Vault value past this point, whichever
+    // tool it was and whoever asked (the model, or a script through `run_code`).
+    // Boxed: the loop calls itself through delegation, and a second future frame on the stack for every
+    // level is what a debug build runs out of first.
+    match Box::pin(self.dispatch_unscrubbed(rpc, call_id, name, args)).await {
+        Ok((output, note)) => Ok((crate::vault::redact::clean(&output), note.map(|n| crate::vault::redact::clean(&n)))),
+        Err(e) => Err(crate::vault::redact::clean(&e)),
+    }
+}
+
+async fn dispatch_unscrubbed(
     &self,
     rpc: Option<&super::toolrpc::Gate>,
     call_id: &str,

@@ -3,9 +3,6 @@
 //! no clock of its own, so it is tested with scripted input. See
 //! plans/VOICE_PLAN.md.
 //!
-//! The states and the cut-in ladder follow Openlive's `FloorState` (Apache-2.0,
-//! ideas only, no source).
-//!
 //! The speech detector gives yes or no per 32 ms window (see Build notes), so
 //! `observe` takes a bool. `speech_on` and `speech_off` from the plan would be
 //! one threshold here; the timers do the smoothing instead.

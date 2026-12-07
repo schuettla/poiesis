@@ -121,8 +121,8 @@ pub fn is_asked(tool: &str, trust: impl FnOnce() -> Trust, headless: bool) -> bo
 /// `REM-4`: own tools a remote turn is asked about every time, whatever the person set at the
 /// desktop. They run code, send mail or drive a page. `run_command` and `run_task` ask in
 /// `coderun`, and `open_app` in `screen`, where a remote turn is made to ask as well.
-const REMOTE_ASKED: [&str; 6] =
-    ["run_code", "send_mail", "reply_mail", "browser_click", "browser_type", "browser_press"];
+const REMOTE_ASKED: [&str; 7] =
+    ["run_code", "send_mail", "reply_mail", "browser_click", "browser_type", "browser_press", "browser_sign_in"];
 
 pub fn asked_when_remote(tool: &str) -> bool {
     REMOTE_ASKED.contains(&tool)
@@ -1451,7 +1451,7 @@ mod tests {
     /// experiment, no engine and no setting involved. The tools that ask somewhere else are not here.
     #[tokio::test]
     async fn a_remote_turn_asks_before_code_mail_and_page_actions() {
-        for tool in ["run_code", "send_mail", "reply_mail", "browser_click", "browser_type", "browser_press"] {
+        for tool in ["run_code", "send_mail", "reply_mail", "browser_click", "browser_type", "browser_press", "browser_sign_in"] {
             assert!(asked_when_remote(tool), "{tool}");
         }
         // Reads and notes stay silent; files, tasks and apps ask in their own code.

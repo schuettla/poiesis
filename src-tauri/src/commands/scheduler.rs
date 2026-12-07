@@ -781,11 +781,14 @@ async fn run_custom_job(app: &AppHandle, job: &mut Job, cancel: CancelFlag) -> R
     ];
     crate::agent::context::insert_briefs(&db, &conversation_id, tools_enabled, true, &mut messages);
     let images_dir = mgr.generated_media_dir();
+    // `VLT-14`: a run starts having read nothing.
+    crate::agent::untrusted::forget_outside(&conversation_id);
     let answer_id = open_run_turn(&db, &conversation_id, &job.prompt, &model_name);
 
     // A scheduled run is unattended, so it gets a clock as well as a step
     // budget — and, like every run, an id nobody has to guess at to stop it.
     let fleet = app.state::<crate::agent::fleet::Fleet>();
+    let browser_pool = app.state::<crate::agent::browser::BrowserPool>();
     // `PAR-4`: a scheduled job runs on the engine on this PC.
     let run = fleet.open(&conversation_id, cancel, None, 0, true);
     let limits = crate::agent::fleet::RunLimits {
@@ -816,9 +819,8 @@ async fn run_custom_job(app: &AppHandle, job: &mut Job, cancel: CancelFlag) -> R
         &rerank_mgr,
         &perms,
         &memory,
-        // Headless: the Browser toolset refuses outright before ever
-        // touching a pool (`browser::execute`'s `ctx.headless` check).
-        None,
+        // `VLT-15`: it browses with the same pool, and is refused wherever a page would have asked.
+        Some(&*browser_pool),
         &conversation_id,
         None,
         &images_dir,
@@ -832,7 +834,10 @@ async fn run_custom_job(app: &AppHandle, job: &mut Job, cancel: CancelFlag) -> R
     )
     .await;
     fleet.close(&run.id);
+    // `VLT-15`: the browser is closed with the run, and what it was refused is told in the answer.
+    browser_pool.stop(&conversation_id, &db).await;
     let mut text = outcome.text;
+    text = crate::agent::browser::with_refusals(&text, &crate::agent::browser::take_refusals(&conversation_id));
     // `TEAM-19`: a run that could not make a change or ask a question has left it for the person.
     // It ends as waiting, and says so in its own answer.
     let waits = db.list_waiting().unwrap_or_default().iter().filter(|p| p.session_id.as_deref() == Some(conversation_id.as_str())).count();

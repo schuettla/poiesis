@@ -502,6 +502,8 @@ export const ALL_VIEWS = [
   "mail",
   // `REM-UI-1`: reaching me from a phone.
   "remote",
+  // `VLT-UI-2`: the logins I sign in to websites with.
+  "vault",
   "tools",
   "usage",
   "experiments",
@@ -551,6 +553,7 @@ export const HUB_SECTIONS: { view: View; label: string; icon: string; group?: Hu
   { view: "tools", label: "Tools", icon: "⚒", group: "capabilities" },
   { view: "skills", label: "Skills", icon: "▦", group: "capabilities" },
   { view: "apps", label: "Apps", icon: "◇", group: "capabilities" },
+  { view: "vault", label: "Vault", icon: "⚿", group: "capabilities" },
   { view: "mail", label: "Mail", icon: "✉", group: "capabilities" },
   { view: "remote", label: "Remote", icon: "⇆", group: "capabilities" },
   // Poiesis: who I am and how I work.

@@ -50,6 +50,11 @@
   --persona-7: #a8453a; /* brick */
   --persona-8: #5f6b78; /* slate */
 
+  /* What kind of thing a Library artifact is: the filter and its cards. */
+  --kind-docs: #2f7a8a; /* teal */
+  --kind-image: #8a4f7d; /* plum */
+  --kind-video: #8a7424; /* ochre */
+
   /* code highlighting (Shiki's css-variables theme, `lib/highlight.ts`).
      Drawn from the functional hues above, darkened where needed so every
      token holds AA (4.5:1) on paper. Comments and punctuation recede into the
@@ -198,6 +203,10 @@
   --persona-6: #cdb760;
   --persona-7: #d6776b;
   --persona-8: #9aa6b4;
+
+  --kind-docs: #6fb7c5;
+  --kind-image: #c58bb8;
+  --kind-video: #cdb760;
 
   --hl-token-keyword: #9ca6ee;
   --hl-token-string: #8fc0a1;

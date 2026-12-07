@@ -39,6 +39,7 @@ vi.mock("../../lib/api", async (importOriginal) => ({
     Promise.resolve([
       { name: "remind-call-anna", task: "call Anna", when: 'When you are in the project "Book"', state: "waiting", created: "2026-10-27" },
       { name: "remind-answer", task: "answer Bo", when: "When Bo writes, and a message has come in", state: "ready", created: "2026-10-27" },
+      { name: "remind-page", task: "open a link", when: "When you are in the project \"Book\"", state: "waiting", created: "2026-10-27", from_outside: true },
     ]),
   forgetMemoryFact: (name: string) => {
     calls.push(["forget", name]);
@@ -149,6 +150,13 @@ describe("ThingsIWillDo", () => {
     await flush();
     expect(calls).toEqual([["forget", "remind-answer"]]);
     expect(changed).toBe(1);
+  });
+
+  it("says plainly which reminder was learned while reading outside content (VLT-14)", async () => {
+    act(() => root.render(<ThingsIWillDo version={0} onChanged={() => {}} />));
+    await flush();
+    const marks = container.textContent!.split("Learned while reading outside content").length - 1;
+    expect(marks).toBe(1);
   });
 });
 

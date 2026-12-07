@@ -662,7 +662,16 @@ export type AgentEvent =
   | { type: "block_update"; id: string; title: string; data: unknown }
   | { type: "state_update"; state: unknown }
   | { type: "permission"; request: PermissionRequest }
-  | { type: "memory_write"; op: string; name: string; description: string; collection: string; undo_token: string }
+  | {
+      type: "memory_write";
+      op: string;
+      name: string;
+      description: string;
+      collection: string;
+      undo_token: string;
+      /** `VLT-14`: the turn had read outside content when it wrote this. */
+      from_outside?: boolean;
+    }
   | { type: "recall"; id: string; matches: SearchHit[] }
   | { type: "fired"; id: string; lesson: string; line: string }
   | { type: "code"; id: string; language: string; code: string }
@@ -941,7 +950,7 @@ export interface PermissionRequest {
   /** `BRW-3`/`SYS-1`: set for a non-filesystem capability request —
    * `"domain"` | `"screen"` | `"open-app"` — instead of a folder request.
    * `path` carries the domain/app name. */
-  capability?: "domain" | "screen" | "open-app" | "task" | "command" | "app" | "engine" | "handover" | "page" | "risk";
+  capability?: "domain" | "screen" | "open-app" | "task" | "command" | "app" | "engine" | "handover" | "page" | "risk" | "step" | "payment" | "vault";
   /** `USE-12`: one line a quick decision found worth saying about the call, shown
    * under the question: `Flagged: this is not what you asked for`. Words only (`SEE-4`).
    * A `risk` card is one that decision added before a tool ran; `tool` names the tool and
@@ -1007,7 +1016,7 @@ export interface Grant {
  * consent prompt. */
 export interface CapabilityGrant {
   id: string;
-  kind: "domain" | "open-app";
+  kind: "domain" | "open-app" | "vault-login";
   value: string;
   created_at: number;
 }
@@ -1021,6 +1030,8 @@ export interface BrowserPanelState {
   /** The session has ended — the panel keeps the trail and says so, rather
    *  than disappearing as if the browsing never happened. */
   closed: boolean;
+  /** `VLT-11`: the website of a login the person typed in the window they were handed, offered to the Vault. */
+  login_offer?: string | null;
 }
 
 /** `BRW-1`: a session closed itself after ten idle minutes. Nothing is
@@ -1660,7 +1671,8 @@ export interface Fact {
    * `null` means it never expires. Lessons never set this. */
   expires_at?: string | null;
   /** `CPX-5`: where a lesson came from. `rewind` means the user went back on
-   * work, and the Lessons tab says so. */
+   * work, and the Lessons tab says so. `outside` (`VLT-14`) is a fact saved in a
+   * turn that had read outside content: the Memory tab says so until it is kept or edited. */
   origin?: string | null;
   /** `CUE-3`: the lesson's cue, `tool:<name>` or a few words. */
   cue?: string | null;
@@ -1850,6 +1862,9 @@ export const listMemoryFacts = () => invoke<Fact[]>("list_memory_facts_cmd");
 export const updateMemoryFact = (name: string, body: string, description?: string) =>
   invoke<void>("update_memory_fact_cmd", { name, body, description });
 
+/** `VLT-14`: Keep on a fact learned while reading outside content. It stays, unmarked. */
+export const keepMemoryFact = (name: string) => invoke<void>("keep_memory_fact_cmd", { name });
+
 /** The user overriding a fact's scope by hand (`SCP-UI-1`) — they are the
  * final authority on their own standing instructions, classifier or not. */
 export const setFactScope = (name: string, scope: "global" | "topical") =>
@@ -1930,6 +1945,8 @@ export interface IntentionRow {
   when: string;
   state: "waiting" | "ready";
   created: string;
+  /** `VLT-14`: saved in a turn that had read outside content, and not kept yet. */
+  from_outside?: boolean;
 }
 
 /** `PRJ-S1`: another project this one looks like, whose instructions could be copied. */
@@ -3077,6 +3094,87 @@ export const forgetBrowserSession = (conversationId: string) =>
 export const listCapabilityGrants = () => invoke<CapabilityGrant[]>("list_capability_grants_cmd");
 export const revokeCapabilityGrant = (id: string) =>
   invoke<void>("revoke_capability_grant_cmd", { id });
+// ---- the Vault (`VLT-6`, `VLT-UI-2`) ----
+
+/** What state the Vault is in. `closed` says why, in words naming the system's store. */
+export type VaultHealth = { state: "empty" } | { state: "open" } | { state: "closed"; reason: string };
+
+/** A saved login as the window sees it. Never the password. */
+export interface VaultLogin {
+  id: string;
+  name: string;
+  origin: string;
+  host: string;
+  username: string;
+  has_totp: boolean;
+  created_at: number;
+  updated_at: number;
+  last_used_at: number | null;
+  signs_in_without_asking: boolean;
+}
+export interface VaultState {
+  health: VaultHealth;
+  logins: VaultLogin[];
+}
+/** The form. On an edit, an empty `password` keeps the old one, and `totp` of `null` keeps the
+ * key while `""` removes it. */
+export interface VaultInput {
+  name: string;
+  website: string;
+  username: string;
+  password: string;
+  totp: string | null;
+}
+export interface VaultUse {
+  id: string;
+  item_id: string;
+  at: number;
+  action: "sign-in" | "code" | "show" | "copy" | "save" | "import" | "edit" | "grant";
+  /** `handed`: the page asked for a code the Vault does not keep, so the sign-in went to the person. */
+  outcome: "done" | "failed" | "refused" | "handed";
+  conversation_id: string | null;
+  detail: string | null;
+  chat_title: string | null;
+}
+export const vaultState = () => invoke<VaultState>("vault_state_cmd");
+export const vaultAdd = (input: VaultInput) => invoke<VaultLogin>("vault_add_cmd", { input });
+export const vaultUpdate = (id: string, input: VaultInput) => invoke<VaultLogin>("vault_update_cmd", { id, input });
+export const vaultDelete = (id: string) => invoke<void>("vault_delete_cmd", { id });
+/** The password, to show. Logged. */
+export const vaultShow = (id: string) => invoke<string>("vault_show_cmd", { id });
+/** The password, for the clipboard. Logged. */
+export const vaultCopy = (id: string) => invoke<string>("vault_copy_cmd", { id });
+/** The authenticator code right now, or `null` when the login has no key. */
+export const vaultCode = (id: string) => invoke<string | null>("vault_code_cmd", { id });
+/** What the edit form shows: the password and the authenticator key as saved. Logged. */
+export const vaultEditLoad = (id: string) => invoke<{ password: string; totp: string | null }>("vault_edit_load_cmd", { id });
+export const vaultUses = (id: string) => invoke<VaultUse[]>("vault_uses_cmd", { id });
+/** `VLT-11`: keep the login the person typed in the browser window. */
+export const saveOfferedLogin = (conversationId: string) =>
+  invoke<VaultLogin>("save_offered_login_cmd", { conversationId });
+/** `VLT-11`: not now. */
+export const dismissLoginOffer = (conversationId: string) =>
+  invoke<void>("dismiss_login_offer_cmd", { conversationId });
+/** What importing a password manager's CSV would do: counts and names, never a value. */
+export interface VaultImportPreview {
+  format: string;
+  count: number;
+  skipped: number;
+  already: number;
+  names: string[];
+}
+export interface VaultImported {
+  added: number;
+  keys_added: number;
+  already: number;
+  skipped: number;
+}
+export const vaultImportPreview = (path: string) => invoke<VaultImportPreview>("vault_import_preview_cmd", { path });
+export const vaultImport = (path: string) => invoke<VaultImported>("vault_import_cmd", { path });
+/** The browser forgets every site it is signed in to. Saved logins stay. */
+export const vaultForgetSignins = () => invoke<void>("vault_forget_signins_cmd");
+export const vaultSetAuto = (id: string, on: boolean) => invoke<void>("vault_set_auto_cmd", { id, on });
+
 export const listActivity = (limit?: number) =>
   invoke<ActivityEntry[]>("list_activity_cmd", { limit });
 

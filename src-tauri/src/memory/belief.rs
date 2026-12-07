@@ -170,6 +170,16 @@ impl MemoryStore {
         std::fs::write(&path, render_entry(&entry)).map_err(|e| e.to_string())
     }
 
+    /// `VLT-14`: mark a fact as learned from outside content, or take the mark off
+    /// (the person kept it, or edited it). Any other `origin` stays as it is.
+    pub fn set_outside(&self, name: &str, outside: bool) -> Result<(), String> {
+        self.rewrite(FACTS, name, |f| match (outside, f.origin.as_deref()) {
+            (true, None) => f.origin = Some(super::OUTSIDE_ORIGIN.into()),
+            (false, Some(super::OUTSIDE_ORIGIN)) => f.origin = None,
+            _ => {}
+        })
+    }
+
     /// `BLF-1`: this entry was said again in `conversation_id`.
     pub fn add_evidence(&self, db: &Db, collection: &str, name: &str, conversation_id: &str) -> Result<(), String> {
         self.rewrite(collection, name, |f| f.add_evidence(conversation_id))?;
@@ -518,6 +528,23 @@ mod tests {
         assert_eq!(names, vec!["prefers-tea".to_string()]);
         assert!(s.list_superseded(FACTS).is_empty());
         assert!(s.read("prefers-tea").unwrap().superseded_by.is_none());
+    }
+
+    #[test]
+    fn the_outside_mark_is_set_cleared_and_leaves_other_origins_alone() {
+        let (_d, s, db) = store();
+        let outside = Fact { origin: Some(super::super::OUTSIDE_ORIGIN.into()), ..fact("from-a-page", "Likes tea", "Likes tea.") };
+        s.save(&db, &outside).unwrap();
+        assert_eq!(s.read("from-a-page").unwrap().origin.as_deref(), Some("outside"));
+        s.set_outside("from-a-page", false).unwrap();
+        assert_eq!(s.read("from-a-page").unwrap().origin, None, "kept or edited: the mark goes");
+        s.set_outside("from-a-page", true).unwrap();
+        assert_eq!(s.read("from-a-page").unwrap().origin.as_deref(), Some("outside"));
+        let rewind = Fact { origin: Some("rewind".into()), ..fact("went-back", "Went back", "Went back.") };
+        s.save(&db, &rewind).unwrap();
+        s.set_outside("went-back", true).unwrap();
+        s.set_outside("went-back", false).unwrap();
+        assert_eq!(s.read("went-back").unwrap().origin.as_deref(), Some("rewind"));
     }
 
     #[test]

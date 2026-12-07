@@ -1826,6 +1826,14 @@ pub async fn run_delegation(
         if child.engine.is_some() {
             flag_report(ctx, &child.agent, text);
         }
+        // `VLT-15`: nobody is watching this run either. What the helper's browser was refused is
+        // told in the lead's answer, and its browser is closed with it rather than left to the sweep.
+        if ctx.headless {
+            crate::agent::browser::pass_refusals(&child.conversation_id, ctx.conversation_id);
+            if let Some(pool) = ctx.browser_pool {
+                pool.stop(&child.conversation_id, db).await;
+            }
+        }
 
         finished.push(Finished {
             conversation_id: child.conversation_id.clone(),

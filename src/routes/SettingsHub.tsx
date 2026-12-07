@@ -18,6 +18,7 @@ import Settings from "./Settings";
 import WorkingDir from "./WorkingDir";
 import Mail from "./Mail";
 import Remote from "./Remote";
+import Vault from "./Vault";
 import Tools from "./Tools";
 import Usage from "./Usage";
 import Experiments from "./Experiments";
@@ -127,14 +128,9 @@ export default function SettingsHub() {
           <div
             className="settings-hub-group"
             role="group"
-            aria-labelledby={g.label ? `shg-${g.id}` : undefined}
+            aria-label={g.label || undefined}
             key={g.id}
           >
-            {g.label && (
-              <div className="settings-hub-group-label" id={`shg-${g.id}`}>
-                {g.label}
-              </div>
-            )}
             {HUB_TABS.filter((t) => t.group === g.id).map(tab)}
           </div>
         ))}
@@ -151,6 +147,7 @@ export default function SettingsHub() {
         {view === "workingdir" && <WorkingDir />}
         {view === "mail" && <Mail />}
         {view === "remote" && <Remote />}
+        {view === "vault" && <Vault />}
         {view === "tools" && <Tools />}
         {view === "models" && <Models />}
         {view === "providers" && <Providers />}

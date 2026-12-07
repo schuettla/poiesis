@@ -153,12 +153,14 @@ export default function App() {
       ]
         .filter(Boolean)
         .join(" ")}
-      // The collapsed rail keeps its CSS width; only the open one follows the drag. Capped
-      // at 40vw so a narrow window is never mostly rail.
+      // `--rail-open-w` is the rail's own width, which it keeps while it slides out;
+      // `--rail-w` is the column it gets. Capped at 40vw so a narrow window is never
+      // mostly rail.
       style={
         {
           "--dock-w": `${width}px`,
-          ...(railCollapsed ? {} : { "--rail-w": `min(${railWidth}px, 40vw)` }),
+          "--rail-open-w": `min(${railWidth}px, 40vw)`,
+          "--rail-w": railCollapsed ? "0px" : `min(${railWidth}px, 40vw)`,
         } as React.CSSProperties
       }
     >

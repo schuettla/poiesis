@@ -1,6 +1,7 @@
 import { useActiveConversation, useAppStore, useLiveItems } from "../../lib/store";
 import { HUB_SECTIONS } from "../../lib/types";
-import { MessageIcon, SidebarIcon } from "../Icons/Icons";
+import { updateIsWaiting } from "../../lib/updates";
+import { ChevronIcon, MessageIcon, SidebarIcon } from "../Icons/Icons";
 import PoiesisMark from "../Mark/PoiesisMark";
 import SessionMenu from "../Conversation/SessionMenu";
 import SessionTitle from "../Conversation/SessionTitle";
@@ -10,19 +11,28 @@ import TabStrip from "./TabStrip";
 import WindowControls, { framelessWindow, onTitleBarMouseDown } from "./WindowControls";
 import "./TopBar.css";
 
-/** Sidebar collapse/expand toggle, lives in the header so it reads as a
- * property of the whole window rather than of the rail itself. */
+/** Sidebar show/hide, lives in the header so it reads as a property of the
+ * whole window rather than of the rail itself — and because it is all that is
+ * left of the sidebar once hidden. The dot then stands for what the sidebar
+ * would be showing, so hiding it never means missing that — least of all a job
+ * running unattended (`SCH-UI-4`). */
 function SidebarToggle() {
   const collapsed = useAppStore((s) => s.railCollapsed);
   const toggleRail = useAppStore((s) => s.toggleRail);
+  const behind = useAppStore((s) => {
+    if (!s.railCollapsed) return null;
+    if (s.waiting.length > 0) return `${s.waiting.length} waiting for you`;
+    if (s.runningJob) return `running “${s.runningJob.job_name}”`;
+    if (s.changeProposals.length > 0 || s.consolidationPending) return "changes waiting for review";
+    if (updateIsWaiting(s.updateState)) return "an update is waiting";
+    return null;
+  });
+
+  const label = !collapsed ? "Hide sidebar" : behind ? `Show sidebar (${behind})` : "Show sidebar";
   return (
-    <button
-      className="sidebar-toggle"
-      onClick={toggleRail}
-      aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-      title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-    >
+    <button className="sidebar-toggle" onClick={toggleRail} aria-label={label} title={label}>
       <SidebarIcon side="left" size={17} />
+      {behind && <span className="toggle-badge" aria-hidden="true" />}
     </button>
   );
 }
@@ -75,6 +85,8 @@ function Location() {
     view === "project" ? s.projects.find((p) => p.id === s.activeProjectId)?.name : undefined
   );
   const chat = view === "chat";
+  // A settings section names its place inside Settings: "Settings > General".
+  const hubSection = HUB_SECTIONS.find((s) => s.view === view);
   const label = chat
     ? conversation?.title || "New chat"
     : view === "project"
@@ -83,7 +95,9 @@ function Location() {
         ? "Library"
         : view === "projects"
           ? "Projects"
-          : (HUB_SECTIONS.find((s) => s.view === view)?.label ?? "Settings");
+          : hubSection
+            ? `Settings > ${hubSection.label}`
+            : "Settings";
 
   return (
     <div className={`topbar-where ${chat ? "is-chat" : "is-route"}`} title={chat ? undefined : label}>
@@ -97,6 +111,14 @@ function Location() {
         <>
           <SessionTitle className="topbar-where-label" activate="click" fallback="New chat" />
           <SessionMenu />
+        </>
+      ) : hubSection ? (
+        <>
+          <span className="topbar-where-label topbar-where-crumb">Settings</span>
+          <span className="topbar-where-sep" aria-hidden="true">
+            <ChevronIcon dir="right" size={12} strokeWidth={1.8} />
+          </span>
+          <span className="topbar-where-label">{hubSection.label}</span>
         </>
       ) : (
         <span className="topbar-where-label">{label}</span>

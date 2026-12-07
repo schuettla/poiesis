@@ -36,6 +36,7 @@ pub mod improve;
 pub mod tidy;
 pub mod updater;
 pub mod usage;
+pub mod vault;
 pub mod verify;
 pub mod ways;
 pub mod ways_self;
