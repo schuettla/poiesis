@@ -40,6 +40,9 @@ pub async fn browser_state_cmd(
         trail,
         closed: true,
         login_offer: None,
+        seen: None,
+        reading: false,
+        refused: false,
     }))
 }
 

@@ -96,6 +96,8 @@ pub struct Spawn {
     pub read_only: bool,
     /// `REM-4`: the lead's turn came from outside, so this child asks more too.
     pub remote: bool,
+    /// `EYE-1`: the lead's model can see, and this child is the same model.
+    pub vision: bool,
     pub max_steps: usize,
     /// Seconds, counted from when the child actually starts rather than from
     /// when it was queued — otherwise a full pool spends a child's whole budget
@@ -318,6 +320,7 @@ async fn run_one(spawn: Spawn) {
         options: Default::default(),
         read_only: spawn.read_only,
         remote: spawn.remote,
+        vision: spawn.vision,
         // Only a Full run can hand work out (`TIER-5`), so what it hands out is Full.
         tier: crate::agent::tier::ModelTier::Full,
     };
@@ -468,6 +471,7 @@ mod tests {
             context_window: None,
             read_only: false,
             remote: false,
+            vision: false,
             max_steps: 1,
             timeout_secs: 1,
             engine: None,

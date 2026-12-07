@@ -139,11 +139,14 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(4);
 /// servers reports no capabilities at all, so this is a heuristic: a false
 /// negative just hides the image affordance, a false positive is caught by
 /// the server's own error on the first image sent.
-const VISION_HINTS: [&str; 6] = ["llava", "vision", "-vl", "vl-", "minicpm-v", "moondream"];
+const VISION_HINTS: [&str; 13] = [
+    "llava", "vision", "-vl", "vl-", "minicpm-v", "moondream", "pixtral", "gemma3", "gemma-3", "gemma4", "gemma-4",
+    "llama4", "llama-4",
+];
 
-fn guess_vision(model_id: &str) -> bool {
+pub(crate) fn guess_vision(model_id: &str) -> bool {
     let lower = model_id.to_lowercase();
-    VISION_HINTS.iter().any(|h| lower.contains(h)) || lower.contains("gemma3") || lower.contains("gemma-3")
+    VISION_HINTS.iter().any(|h| lower.contains(h))
 }
 
 async fn fetch_models(
@@ -305,6 +308,7 @@ mod tests {
         assert!(guess_vision("qwen2.5-vl-7b"));
         assert!(guess_vision("llama3.2-vision:11b"));
         assert!(guess_vision("moondream"));
+        assert!(guess_vision("gemma4:26b") && guess_vision("llama4:scout") && guess_vision("pixtral-12b"));
         assert!(!guess_vision("llama3.2:3b"));
         assert!(!guess_vision("qwen2.5-coder:7b"));
     }

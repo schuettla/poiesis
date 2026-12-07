@@ -326,6 +326,13 @@ fn translate_messages(messages: &[Value]) -> (Option<String>, Vec<Value>) {
             }
             _ => {
                 // user
+                // `EYE-4`: a picture that follows tool results is part of the last
+                // one, which Anthropic allows and OpenAI's shape cannot say.
+                let pictured = content.as_array().is_some_and(|p| p.iter().any(|p| p["type"] == "image_url"));
+                if let (true, Some(result)) = (pictured, pending_results.last_mut()) {
+                    put_in_result(result, translate_user_content(content));
+                    continue;
+                }
                 flush(&mut out, &mut pending_results);
                 out.push(json!({ "role": "user", "content": translate_user_content(content) }));
             }
@@ -339,6 +346,17 @@ fn translate_messages(messages: &[Value]) -> (Option<String>, Vec<Value>) {
         Some(system_parts.join("\n\n"))
     };
     (system, out)
+}
+
+/// Add blocks to a `tool_result`, whose text becomes its first block.
+fn put_in_result(result: &mut Value, blocks: Value) {
+    if let Some(text) = result["content"].as_str() {
+        // Anthropic refuses an empty text block.
+        result["content"] = if text.is_empty() { json!([]) } else { json!([{ "type": "text", "text": text }]) };
+    }
+    if let (Some(into), Value::Array(more)) = (result["content"].as_array_mut(), blocks) {
+        into.extend(more);
+    }
 }
 
 /// Translate user content (plain string or OpenAI content parts) to Anthropic.
@@ -403,6 +421,37 @@ fn parse_data_uri(url: &str) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `EYE-4`: the picture after a batch goes inside the last result, not as a turn.
+    #[test]
+    fn a_picture_after_tool_results_goes_into_the_last_one() {
+        let messages = [
+            json!({ "role": "user", "content": "look" }),
+            json!({ "role": "tool", "tool_call_id": "a", "content": "opened" }),
+            json!({ "role": "tool", "tool_call_id": "b", "content": "Here is the page." }),
+            json!({ "role": "user", "content": [
+                { "type": "text", "text": "[The page after browser_screenshot, as a picture.]" },
+                { "type": "image_url", "image_url": { "url": "data:image/png;base64,AAAA" } },
+            ] }),
+        ];
+        let (_, out) = translate_messages(&messages);
+        assert_eq!(out.len(), 2, "no extra user turn: {out:?}");
+        let results = out[1]["content"].as_array().unwrap();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0]["content"], "opened");
+        let kinds: Vec<_> = results[1]["content"].as_array().unwrap().iter().map(|b| b["type"].clone()).collect();
+        assert_eq!(kinds, [json!("text"), json!("text"), json!("image")]);
+    }
+
+    /// A picture with no tool result before it (an attachment) stays a turn of its own.
+    #[test]
+    fn a_picture_with_no_tool_result_stays_a_user_turn() {
+        let messages = [json!({ "role": "user", "content": [
+            { "type": "image_url", "image_url": { "url": "data:image/png;base64,AAAA" } },
+        ] })];
+        let (_, out) = translate_messages(&messages);
+        assert_eq!(out[0]["content"][0]["type"], "image");
+    }
 
     /// Thinking and answer arrive on the same stream and must never merge.
     /// `content` is what becomes the assistant message; if a `thinking_delta`

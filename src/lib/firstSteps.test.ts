@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canChatNow, needsFirstSteps, pickFirstModel } from "./firstSteps";
+import { canChatNow, cardSize, downloadMb, needsFirstSteps, pickFirstModel } from "./firstSteps";
 import type { CatalogEntry } from "./api";
 
 const none = { libraryModels: [], providers: [], endpointModels: [] };
@@ -54,5 +54,17 @@ describe("pickFirstModel", () => {
   it("is null when nothing fits", () => {
     expect(pickFirstModel([entry("big", "wont-fit")])).toBeNull();
     expect(pickFirstModel([])).toBeNull();
+  });
+});
+
+describe("the size of a download", () => {
+  it("counts the vision file of a model that can see", () => {
+    const seeing = { size_mb: 2549, mmproj_mb: 811 };
+    expect(downloadMb(seeing)).toBe(3360);
+    expect(cardSize(seeing)).toBe("3.3 GB · 811 MB of it to see images");
+  });
+  it("is just the model for one that cannot", () => {
+    expect(cardSize({ size_mb: 2048, mmproj_mb: 0 })).toBe("2.0 GB");
+    expect(cardSize({ size_mb: 2048 })).toBe("2.0 GB");
   });
 });

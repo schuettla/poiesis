@@ -97,6 +97,9 @@ pub struct EngineConfig {
     /// Extra CLI flags appended after the common ones (e.g. the embedding
     /// engine's `--embeddings --pooling mean`). Empty for a plain chat engine.
     pub extra_args: Vec<String>,
+    /// `EYE-9`: the chat model's vision file (`--mmproj`). Without one the engine
+    /// refuses every image.
+    pub mmproj: Option<PathBuf>,
 }
 
 /// A live engine instance. Dropping it kills the child process (lifecycle
@@ -110,6 +113,8 @@ pub struct RunningEngine {
     /// Context window this engine was launched with (`--ctx-size`). Drives the
     /// turn budgeter (CTX-1) so requests never overflow and get front-truncated.
     pub ctx_size: u32,
+    /// `EYE-1`: it was started with a vision file, so it takes images.
+    pub sees: bool,
     /// The engine's recent log output, so a startup failure can be reported in
     /// the engine's own words rather than as "it exited".
     log: LogTail,
@@ -215,6 +220,10 @@ pub fn spawn_engine(config: &EngineConfig) -> Result<RunningEngine, EngineError>
         // unless this is enabled.
         .arg("--jinja");
     cmd.args(&config.extra_args);
+    let mmproj = vision_file(config);
+    if let Some(path) = mmproj {
+        cmd.arg("--mmproj").arg(path);
+    }
 
     // On Windows, put the child in its own process group so a stray Ctrl-C in a
     // dev console doesn't also signal it; we manage its lifetime explicitly.
@@ -248,8 +257,14 @@ pub fn spawn_engine(config: &EngineConfig) -> Result<RunningEngine, EngineError>
         token,
         model_path: config.model_path.clone(),
         ctx_size: config.ctx_size,
+        sees: mmproj.is_some(),
         log,
     })
+}
+
+/// The vision file to start with: the configured one, when it is still there.
+fn vision_file(config: &EngineConfig) -> Option<&PathBuf> {
+    config.mmproj.as_ref().filter(|p| p.is_file())
 }
 
 /// Poll the engine's `/health` endpoint until it reports ready or the deadline
@@ -311,6 +326,27 @@ impl EngineStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `EYE-9`: only a vision file that is there is handed to the engine.
+    #[test]
+    fn a_vision_file_is_used_only_when_it_is_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("mmproj.gguf");
+        std::fs::write(&file, b"x").unwrap();
+        let mut config = EngineConfig {
+            server_binary: "server".into(),
+            model_path: "m.gguf".into(),
+            ctx_size: 4096,
+            n_gpu_layers: 0,
+            extra_args: Vec::new(),
+            mmproj: None,
+        };
+        assert_eq!(vision_file(&config), None);
+        config.mmproj = Some(file.clone());
+        assert_eq!(vision_file(&config), Some(&file));
+        config.mmproj = Some(tmp.path().join("gone.gguf"));
+        assert_eq!(vision_file(&config), None);
+    }
 
     /// The exact cascade llama-server printed when the pinned `b4585` engine was
     /// handed a Gemma 3 GGUF: five lines about the failure, only the first of
@@ -390,6 +426,7 @@ mod tests {
             ctx_size: 4096,
             n_gpu_layers: 999,
             extra_args: Vec::new(),
+            mmproj: None,
         })
         .expect("spawn");
 
@@ -425,6 +462,7 @@ mod tests {
             ctx_size: 4096,
             n_gpu_layers: 999,
             extra_args: Vec::new(),
+            mmproj: None,
         })
         .expect("spawn");
 
@@ -447,5 +485,72 @@ mod tests {
             .expect("completion request");
         assert!(resp.status().is_success(), "completion failed: {:?}", resp.status());
         assert!(engine.still_running(), "engine died while serving");
+    }
+
+    /// `EYE-9` against a real engine and a real vision model: with the vision file it
+    /// takes the picture the agent sends and says what is in it; without, it refuses in
+    /// the words `is_image_refusal` looks for; with a file it cannot use as one, the
+    /// model still comes up, blind.
+    ///
+    /// ```text
+    /// POIESIS_TEST_SERVER_BIN=…/llama-server.exe POIESIS_TEST_MODEL=…/gemma-3-4b.gguf \
+    /// POIESIS_TEST_MMPROJ=…/mmproj.gguf POIESIS_TEST_BAD_MMPROJ=…/some-other.gguf \
+    ///   cargo test --lib -- --ignored a_local_model_with_its_vision_file_sees --nocapture
+    /// ```
+    #[tokio::test]
+    #[ignore = "needs a local llama-server binary, a vision model and its vision file"]
+    async fn a_local_model_with_its_vision_file_sees() {
+        let var = |name: &str| PathBuf::from(std::env::var(name).unwrap_or_else(|_| panic!("set {name}")));
+        let tmp = tempfile::tempdir().unwrap();
+        let png = tmp.path().join("red.png");
+        image::RgbImage::from_pixel(640, 480, image::Rgb([220, 20, 20])).save(&png).unwrap();
+        let ask = serde_json::json!({
+            "messages": [{ "role": "user", "content": [
+                { "type": "text", "text": "What colour is this picture? Answer with one word." },
+                { "type": "image_url", "image_url": { "url": crate::agent::views::data_url(&png).unwrap() } },
+            ]}],
+            "max_tokens": 16,
+            "temperature": 0,
+            "stream": false,
+        });
+        let mgr = crate::runtime::RuntimeManager::new(tmp.path().to_path_buf());
+        let config = |mmproj: Option<PathBuf>| EngineConfig {
+            server_binary: var("POIESIS_TEST_SERVER_BIN"),
+            model_path: var("POIESIS_TEST_MODEL"),
+            ctx_size: 4096,
+            n_gpu_layers: 999,
+            extra_args: Vec::new(),
+            mmproj,
+        };
+        let answer = || async {
+            let (base, token) = mgr.engine_endpoint().await.expect("running");
+            let resp = mgr.client.post(format!("{base}/v1/chat/completions")).bearer_auth(token).json(&ask).send().await.unwrap();
+            (resp.status().as_u16(), resp.text().await.unwrap())
+        };
+
+        mgr.load_model(config(Some(var("POIESIS_TEST_MMPROJ")))).await.expect("loads with its eyes");
+        assert!(mgr.engine_sees().await);
+        let (status, body) = answer().await;
+        println!("seeing: {status} {body}");
+        assert_eq!(status, 200);
+        let said: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let said = said["choices"][0]["message"]["content"].as_str().unwrap_or("").to_ascii_lowercase();
+        assert!(said.contains("red"), "it said {said}");
+
+        mgr.load_model(config(None)).await.expect("loads blind");
+        assert!(!mgr.engine_sees().await);
+        let (status, body) = answer().await;
+        println!("blind: {status} {body}");
+        assert!(status >= 400 && body.to_ascii_lowercase().contains("image input is not supported"));
+
+        let (_, left_out) = crate::runtime::window::load_seeing(Some(var("POIESIS_TEST_BAD_MMPROJ")), 4096, true, |ctx_size, mmproj| {
+            let mgr = &mgr;
+            let config = EngineConfig { ctx_size, ..config(mmproj) };
+            async move { mgr.load_model(config).await }
+        })
+        .await
+        .expect("comes up without the bad file");
+        assert!(left_out && !mgr.engine_sees().await);
+        mgr.stop().await;
     }
 }

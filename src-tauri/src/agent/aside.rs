@@ -193,6 +193,8 @@ pub fn digest(transcript: &[Value]) -> String {
         let content = m.get("content").and_then(|c| c.as_str()).unwrap_or("");
         match role {
             "system" => {}
+            // A picture of a page (`EYE-2`) is not the person's words.
+            _ if super::views::is_view(m) => {}
             "user" => parts.push(format!("PERSON: {}", clip(content, DIGEST_TURN))),
             "assistant" => {
                 let calls: Vec<String> = m
@@ -247,7 +249,11 @@ pub fn clean_note(reply: &str) -> Option<String> {
 /// request it was started on, anything the person said since, and the note. Not
 /// one tool call or result, and none of how it went.
 pub fn fresh_transcript(old: &[Value], opening: usize, note: &str) -> Vec<Value> {
-    let role = |m: &Value| m.get("role").and_then(|r| r.as_str()).unwrap_or("").to_string();
+    // A picture of a page (`EYE-2`) is part of how it went, so it is dropped with the rest.
+    let role = |m: &Value| match super::views::is_view(m) {
+        true => String::new(),
+        false => m.get("role").and_then(|r| r.as_str()).unwrap_or("").to_string(),
+    };
     let lead = old.iter().take_while(|m| role(m) == "system").count();
     let end = opening.clamp(lead, old.len());
     let mut out: Vec<Value> = old[..lead].to_vec();

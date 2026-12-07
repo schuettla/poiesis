@@ -196,6 +196,9 @@ impl CloudModel {
 pub struct TierFacts {
     pub tools: bool,
     pub window: Option<usize>,
+    /// `EYE-1`: whether it takes images. `None` until the catalog has been read:
+    /// the price table says nothing about it.
+    pub vision: Option<bool>,
 }
 
 fn tier_facts_table() -> &'static std::sync::Mutex<std::collections::HashMap<String, TierFacts>> {
@@ -211,7 +214,7 @@ pub fn remember_tier_facts(models: &[CloudModel]) {
         for m in models {
             table.insert(
                 format!("{}:{}", m.provider, m.model),
-                TierFacts { tools: m.tools, window: m.window.map(|w| w as usize) },
+                TierFacts { tools: m.tools, window: m.window.map(|w| w as usize), vision: Some(m.vision) },
             );
         }
     }
@@ -222,7 +225,7 @@ pub fn remember_tier_facts(models: &[CloudModel]) {
 pub fn tier_facts(provider: &str, model: &str) -> Option<TierFacts> {
     let seen = tier_facts_table().lock().ok().and_then(|t| t.get(&format!("{provider}:{model}")).copied());
     seen.or_else(|| {
-        pricing::facts_for(model).map(|f| TierFacts { tools: true, window: Some(f.context_window) })
+        pricing::facts_for(model).map(|f| TierFacts { tools: true, window: Some(f.context_window), vision: None })
     })
 }
 
@@ -357,6 +360,21 @@ async fn discover_anthropic(client: &reqwest::Client) -> Result<Vec<CloudModel>,
     Ok(anthropic_models(list))
 }
 
+/// `EYE-1`: whether a model of a provider whose list says nothing about images takes
+/// them, by its name. Seeing is the default: of these providers' chat models only the
+/// few named here cannot, and a wrong yes costs one retry (`EYE-6`), a wrong no the
+/// pictures for good. `None` for a provider whose list does say (OpenRouter).
+pub fn sees_by_name(provider: &str, model: &str) -> Option<bool> {
+    const BLIND_OPENAI: [&str; 9] =
+        ["gpt-3.5", "o1-mini", "o3-mini", "-audio", "-realtime", "-transcribe", "-tts", "gpt-4-0", "gpt-4-32k"];
+    match provider {
+        // Every Claude model since 3 takes images except 3.5 Haiku.
+        "anthropic" => Some(!model.contains("3-5-haiku")),
+        "openai" => Some(model != "gpt-4" && !BLIND_OPENAI.iter().any(|b| model.contains(b))),
+        _ => None,
+    }
+}
+
 fn anthropic_models(list: AnthropicModelList) -> Vec<CloudModel> {
     list.data
         .into_iter()
@@ -364,8 +382,7 @@ fn anthropic_models(list: AnthropicModelList) -> Vec<CloudModel> {
             id: format!("anthropic:{}", m.id),
             name: m.display_name.unwrap_or_else(|| m.id.clone()),
             provider: "anthropic".to_string(),
-            // Every Claude model since 3 takes images except 3.5 Haiku.
-            vision: !m.id.contains("3-5-haiku"),
+            vision: sees_by_name("anthropic", &m.id).unwrap_or(true),
             model: m.id,
             tools: true,
             prompt_per_mtok: None,
@@ -405,9 +422,9 @@ async fn discover_openai(
     let mut models: Vec<CloudModel> = list
         .data
         .into_iter()
-        .filter(|m| m.id.starts_with("gpt-") || m.id.starts_with("o1") || m.id.starts_with("o3"))
+        .filter(|m| ["gpt-", "o1", "o3", "o4"].iter().any(|p| m.id.starts_with(p)))
         .map(|m| {
-            let vision = m.id.contains("gpt-4o") || m.id.contains("gpt-4.1") || m.id.contains("o1");
+            let vision = sees_by_name(provider.id(), &m.id).unwrap_or(true);
             CloudModel {
                 id: format!("{}:{}", provider.id(), m.id),
                 name: m.id.clone(),
@@ -639,6 +656,10 @@ async fn drive_turn_inner<F>(
 where
     F: FnMut(Delta),
 {
+    // `EYE-3`, the backstop: the agent loop fills its pictures in itself. Anything
+    // else handed its transcript sends text, never the private key.
+    let messages = crate::agent::views::expand(messages, false);
+    let messages = messages.as_ref();
     let eff = Some(effort);
     let first = drive_once(client, endpoint, messages, tools, temperature, eff, cancel, &mut on_token).await;
     match first {
@@ -961,6 +982,21 @@ mod tests {
         assert_eq!(models[0].name, "Claude Sonnet 4.5");
         assert!(models[0].vision);
         assert!(!models[1].vision);
+    }
+
+    /// `EYE-1`: a model sees unless its name is one known not to, and OpenRouter's own
+    /// list is not second-guessed.
+    #[test]
+    fn a_model_sees_by_default() {
+        for seeing in ["gpt-4o", "gpt-4.1-mini", "gpt-5", "gpt-5-mini", "o1", "o3", "o4-mini", "gpt-4-turbo"] {
+            assert_eq!(sees_by_name("openai", seeing), Some(true), "{seeing}");
+        }
+        for blind in ["gpt-3.5-turbo", "gpt-4", "gpt-4-0613", "o1-mini", "o3-mini", "gpt-4o-audio-preview", "gpt-4o-realtime-preview"] {
+            assert_eq!(sees_by_name("openai", blind), Some(false), "{blind}");
+        }
+        assert_eq!(sees_by_name("anthropic", "claude-sonnet-5-5"), Some(true));
+        assert_eq!(sees_by_name("anthropic", "claude-3-5-haiku-20241022"), Some(false));
+        assert_eq!(sees_by_name("openrouter", "anything"), None);
     }
 
     /// `supported_parameters` is what tells the picker a model can't be given

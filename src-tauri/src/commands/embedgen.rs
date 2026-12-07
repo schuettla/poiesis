@@ -105,7 +105,6 @@ pub async fn install_embed_engine_cmd(
                 path: dest.to_string_lossy().to_string(),
                 quant: Some("F16".into()),
                 size_bytes,
-                vision: false,
             },
             "embed",
         )
@@ -215,7 +214,7 @@ pub async fn download_embed_model_cmd(
     }
     let size_bytes = std::fs::metadata(&dest).map(|m| m.len() as i64).ok();
     db.add_model_with_role(
-        &NewModelEntry { name, path: dest.to_string_lossy().to_string(), quant: Some("F16".into()), size_bytes, vision: false },
+        &NewModelEntry { name, path: dest.to_string_lossy().to_string(), quant: Some("F16".into()), size_bytes },
         "embed",
     )
     .map_err(err)

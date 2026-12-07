@@ -51,7 +51,10 @@ pub const KEEP_RECENT_WORKSPACE: usize = 3;
 /// a flat `IMAGE_TOKEN_COST` rather than the meaningless character count of its
 /// data URI.
 pub fn turn_tokens(turn: &serde_json::Value) -> usize {
-    match &turn["content"] {
+    // `EYE-3`: a picture still held as a path. It may be an old one that goes out
+    // as text, so charging it as an image is the safe side.
+    let view = if super::views::is_view(turn) { IMAGE_TOKEN_COST } else { 0 };
+    view + match &turn["content"] {
         serde_json::Value::String(s) => estimate_tokens(s),
         serde_json::Value::Array(parts) => parts
             .iter()

@@ -416,6 +416,7 @@ impl DecideManager {
             ctx_size: MAX_STATE_TOKENS,
             n_gpu_layers: if local.gpu { 999 } else { 0 },
             extra_args: extra_args(local.mmproj.as_deref()),
+            mmproj: None, // already in `extra_args`, with its own settings
         };
         let mut engine = spawn_engine(&config)?;
         wait_until_healthy(client, &mut engine, Duration::from_secs(120)).await?;

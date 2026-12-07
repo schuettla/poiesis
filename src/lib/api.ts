@@ -535,6 +535,9 @@ export interface CatalogEntry {
   quant: string;
   size_mb: number;
   vision: boolean;
+  /** `EYE-10`: the vision file that downloads with the model, and its size. */
+  mmproj_url?: string | null;
+  mmproj_mb?: number;
   url: string;
   source: string;
   license: string | null;
@@ -554,7 +557,13 @@ export interface ModelEntry {
   path: string;
   quant: string | null;
   size_bytes: number | null;
+  /** `EYE-10`: it has a vision file on disk, and the engine took it. */
   vision: boolean;
+  mmproj_path?: string | null;
+  /** `EYE-9`: the last load could not start with the vision file. */
+  vision_failed?: boolean;
+  /** `EYE-10`: downloaded before vision files came with it; its own can be fetched (MB). */
+  vision_download_mb?: number | null;
   /** "chat" | "embed" | "rerank" (schema v7) — one library, three engines. */
   role: string;
   is_default: boolean;
@@ -583,11 +592,21 @@ export const listGithubModels = (ownerRepo: string) =>
 export const listModels = () => invoke<ModelEntry[]>("list_models_cmd");
 export const deleteModelEntry = (id: string) => invoke<void>("delete_model_cmd", { id });
 export const setDefaultModel = (id: string) => invoke<void>("set_default_model_cmd", { id });
-export const addLocalModel = (path: string, name: string, quant?: string, vision?: boolean) =>
-  invoke<ModelEntry>("add_local_model_cmd", { path, name, quant, vision });
+/** `EYE-10`: give a library model a vision file, or `null` to unlink it. */
+export const setModelVisionFile = (id: string, path: string | null) =>
+  invoke<ModelEntry>("set_model_vision_file_cmd", { id, path });
+export const addLocalModel = (path: string, name: string, quant?: string) =>
+  invoke<ModelEntry>("add_local_model_cmd", { path, name, quant });
+
+/** `EYE-10`: fetch the vision file of a model downloaded before it came with the download. */
+export function fetchVisionFile(id: string, onProgress: (p: DownloadProgress) => void): Promise<ModelEntry> {
+  const ch = new Channel<DownloadProgress>();
+  ch.onmessage = onProgress;
+  return invoke<ModelEntry>("fetch_vision_file_cmd", { id, onProgress: ch });
+}
 
 export function downloadModel(
-  args: { url: string; name: string; quant?: string; vision?: boolean },
+  args: { url: string; name: string; quant?: string; mmprojUrl?: string },
   onProgress: (p: DownloadProgress) => void
 ): Promise<ModelEntry> {
   const ch = new Channel<DownloadProgress>();
@@ -596,7 +615,7 @@ export function downloadModel(
     url: args.url,
     name: args.name,
     quant: args.quant,
-    vision: args.vision,
+    mmprojUrl: args.mmprojUrl,
     onProgress: ch,
   });
 }
@@ -1032,6 +1051,11 @@ export interface BrowserPanelState {
   closed: boolean;
   /** `VLT-11`: the website of a login the person typed in the window they were handed, offered to the Vault. */
   login_offer?: string | null;
+  /** `EYE-UI-2`: the picture the model was last given, whether it reads the page
+   *  instead, and whether it turned a picture down. */
+  seen?: string | null;
+  reading?: boolean;
+  refused?: boolean;
 }
 
 /** `BRW-1`: a session closed itself after ten idle minutes. Nothing is

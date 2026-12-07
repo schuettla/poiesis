@@ -130,7 +130,9 @@ pub fn last_exchange(messages: &[Value]) -> (String, String) {
         }
     };
     let role = |m: &Value| m.get("role").and_then(Value::as_str).unwrap_or("").to_string();
-    let Some(at) = messages.iter().rposition(|m| role(m) == "user") else { return (String::new(), String::new()) };
+    // A picture of a page (`EYE-2`) travels as a `user` message but was not said.
+    let said = |m: &Value| role(m) == "user" && !crate::agent::views::is_view(m);
+    let Some(at) = messages.iter().rposition(said) else { return (String::new(), String::new()) };
     let previous = messages[..at]
         .iter()
         .rev()

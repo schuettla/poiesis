@@ -194,7 +194,7 @@ pub enum PdfBody {
 /// Word for word what the window wrote (`sendMessage` in `store.ts`), in the
 /// same order: workspace updates in front, then `+` refs, the last-time note,
 /// each PDF, and the sentence about images the model cannot see.
-pub fn user_text(input: &TurnInput, pdfs: &[(String, PdfBody)]) -> String {
+pub fn user_text(input: &TurnInput, pdfs: &[(String, PdfBody)], sees: bool) -> String {
     let mut out = input.text.clone();
     if !input.pending_actions.is_empty() {
         out = format!(
@@ -240,7 +240,7 @@ pub fn user_text(input: &TurnInput, pdfs: &[(String, PdfBody)]) -> String {
         }
     }
     let images = input.attachments.iter().filter(|a| a.kind == "image").count();
-    if images > 0 && !input.model.vision {
+    if images > 0 && !sees {
         out.push_str(&format!(
             "\n\n(I attached {images} image(s), but \u{201c}{}\u{201d} can't see images. Pick a vision-capable model to use them.)",
             input.model.name
@@ -265,7 +265,7 @@ pub fn user_content(text: String, images: Vec<String>) -> serde_json::Value {
 /// Read what the model is to be shown of the attachments: the PDF texts, and the
 /// images as data URIs when the model has eyes. Every read answers to the same
 /// scope check the window's own reads do.
-async fn read_attachments(env: &TurnEnv<'_>, input: &TurnInput) -> (Vec<(String, PdfBody)>, Vec<String>) {
+async fn read_attachments(env: &TurnEnv<'_>, input: &TurnInput, sees: bool) -> (Vec<(String, PdfBody)>, Vec<String>) {
     let mut pdfs = Vec::new();
     for a in input.attachments.iter().filter(|a| a.kind == "pdf") {
         let body = match attachments::pdf_text(env.db, env.grants, None, &a.path).await {
@@ -275,7 +275,7 @@ async fn read_attachments(env: &TurnEnv<'_>, input: &TurnInput) -> (Vec<(String,
         pdfs.push((a.name.clone(), body));
     }
     let mut images = Vec::new();
-    if input.model.vision {
+    if sees {
         for a in input.attachments.iter().filter(|a| a.kind == "image") {
             if let Some(uri) = &a.data_uri {
                 images.push(uri.clone());
@@ -699,7 +699,7 @@ pub async fn run_turn_held(env: &TurnEnv<'_>, input: TurnInput, on_event: Channe
     let placed = crate::agent::leader::start_of_turn(db, env.memory, conversation_id);
 
     // 3. Where this turn runs.
-    let setup = match resolve_turn(env.mgr, db, &input.target).await {
+    let mut setup = match resolve_turn(env.mgr, db, &input.target).await {
         Ok(setup) => setup,
         Err(message) => {
             sink.emit(AgentEvent::Error { message });
@@ -721,8 +721,12 @@ pub async fn run_turn_held(env: &TurnEnv<'_>, input: TurnInput, on_event: Channe
     crate::agent::untrusted::forget_outside(conversation_id);
 
     // 4. The model's copy of the message.
-    let (pdfs, images) = read_attachments(env, &input).await;
-    let content = user_content(user_text(&input, &pdfs), images);
+    // `EYE-1`: attached pictures and the pictures tools take go by the same answer.
+    // Only a cloud model whose catalog is not read yet takes the window's word.
+    let sees = setup.vision.unwrap_or(input.model.vision);
+    setup.vision = Some(sees);
+    let (pdfs, images) = read_attachments(env, &input, sees).await;
+    let content = user_content(user_text(&input, &pdfs, sees), images);
 
     // `TEAM-1`: `/lead mira <message>`. Mira reads this message alone; the chat's own
     // leader comes back below, before the answer is finished.
@@ -957,7 +961,7 @@ mod tests {
     /// A plain message reaches the model as the user typed it, with nothing added.
     #[test]
     fn a_plain_message_is_left_alone() {
-        assert_eq!(user_text(&input("hello"), &[]), "hello");
+        assert_eq!(user_text(&input("hello"), &[], false), "hello");
     }
 
     #[test]
@@ -965,7 +969,7 @@ mod tests {
         let mut i = input("next");
         i.pending_actions = vec!["checked step 2".into(), "pinned A".into()];
         assert_eq!(
-            user_text(&i, &[]),
+            user_text(&i, &[], false),
             "(Workspace updates since your last reply: checked step 2; pinned A.)\n\nnext"
         );
     }
@@ -977,7 +981,7 @@ mod tests {
             TurnRef { kind: "conversation".into(), id: "c1".into(), label: "Trip".into() },
             TurnRef { kind: "artifact".into(), id: "a9".into(), label: "Plan".into() },
         ];
-        let out = user_text(&i, &[]);
+        let out = user_text(&i, &[], false);
         assert!(out.contains("\n\n[Context: the earlier conversation \"Trip\" (id c1). Read it with read_conversation before answering.]"), "{out}");
         assert!(out.contains("\n\n[Context: \"Plan\" from the library (artifact id a9). Read it with read_artifact before answering.]"), "{out}");
         assert!(out.find("Trip").unwrap() < out.find("Plan").unwrap(), "in the order given");
@@ -989,7 +993,7 @@ mod tests {
         let mut i = input("fix @src/lib.rs");
         i.refs = vec![TurnRef { kind: "file".into(), id: "src/lib.rs".into(), label: "src/lib.rs".into() }];
         assert_eq!(
-            user_text(&i, &[]),
+            user_text(&i, &[], false),
             "fix @src/lib.rs\n\n[Context: I pointed at the file \"src/lib.rs\" in the working folder. Read it with read_file before answering.]"
         );
     }
@@ -1012,14 +1016,14 @@ mod tests {
     fn a_pdf_is_cut_at_its_cap_and_a_scan_and_a_failure_say_so() {
         let i = input("read");
         let big = "x".repeat(PDF_TEXT_CAP + 500);
-        let out = user_text(&i, &[("big.pdf".into(), PdfBody::Text(big))]);
+        let out = user_text(&i, &[("big.pdf".into(), PdfBody::Text(big))], false);
         assert!(out.contains("\n\n[Attached PDF: big.pdf]\n"), "{out}");
         assert_eq!(out.matches('x').count(), PDF_TEXT_CAP);
 
-        let out = user_text(&i, &[("scan.pdf".into(), PdfBody::Text("  \n ".into()))]);
+        let out = user_text(&i, &[("scan.pdf".into(), PdfBody::Text("  \n ".into()))], false);
         assert!(out.ends_with("[Attached PDF: scan.pdf]\n(No selectable text \u{2014} this looks like a scanned PDF.)"), "{out}");
 
-        let out = user_text(&i, &[("bad.pdf".into(), PdfBody::Unreadable)]);
+        let out = user_text(&i, &[("bad.pdf".into(), PdfBody::Unreadable)], false);
         assert!(out.ends_with("\n\n[Attached PDF: bad.pdf \u{2014} couldn't be read]"), "{out}");
     }
 
@@ -1028,11 +1032,10 @@ mod tests {
     fn images_for_a_model_without_eyes_become_a_sentence() {
         let mut i = input("what is this");
         i.attachments = vec![attachment("image", "a.png"), attachment("image", "b.png")];
-        assert!(user_text(&i, &[]).ends_with(
+        assert!(user_text(&i, &[], false).ends_with(
             "\n\n(I attached 2 image(s), but \u{201c}Tiny\u{201d} can't see images. Pick a vision-capable model to use them.)"
         ));
-        i.model.vision = true;
-        assert_eq!(user_text(&i, &[]), "what is this", "a model that sees is sent the pictures instead");
+        assert_eq!(user_text(&i, &[], true), "what is this", "a model that sees is sent the pictures instead");
     }
 
     #[test]
@@ -1352,6 +1355,95 @@ mod tests {
         let all = bodies.lock().unwrap();
         let body = all.iter().find(|b| b["messages"].is_array()).expect("a chat request");
         body["messages"].as_array().unwrap().clone()
+    }
+
+    /// `EYE-7` end to end against a real browser: a seeing model is offered a screenshot that
+    /// shows it the page, calls it, and gets the page as an image part after the tool result.
+    /// Needs Chrome or Edge installed, run by hand:
+    /// `cargo test --lib a_seeing_model_gets_the_page -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "starts a real browser"]
+    async fn a_seeing_model_gets_the_page_as_a_picture() {
+        use crate::agent::toolsets::Toolset;
+        let rig = Rig::new();
+        Toolset::Browser.set_enabled(&rig.db, true);
+        let (url, bodies) = scripted_model(vec![
+            call("browser_screenshot", serde_json::json!({ "full_page": true })),
+            serde_json::json!({ "content": "It is red." }),
+        ])
+        .await;
+        let (conv, mut target) = rig.full_conversation_on(&url);
+        target.model = Some("llava-fake".into());
+        let page = crate::agent::browser::red_page();
+        rig.pool.open_for_test(&conv, rig.tmp.path(), &page).await;
+        let (channel, events) = recording_channel();
+        let mut turn = typed(&conv, target, "What colour is it?");
+        turn.tools_enabled = true;
+
+        run_turn(&rig.env(), turn, channel).await;
+
+        // `EYE-UI-1`/`EYE-UI-2`: the step says it looked, and the panel knows at what.
+        {
+            let events = events.lock().unwrap();
+            let step = events.iter().find(|e| e["type"] == "step_start").expect("a step");
+            assert_eq!((step["verb"].as_str(), step["target"].as_str()), (Some("looked at"), Some("127.0.0.1")));
+            let done = events.iter().find(|e| e["type"] == "step_done").expect("it ended");
+            assert_eq!(done["result"], "", "nothing is said twice");
+        }
+        let panel = rig.pool.snapshot(&conv).await.expect("still open");
+        assert!(panel.seen.is_some() && panel.seen == panel.screenshot, "{panel:?}");
+        assert!(!panel.reading && !panel.refused, "{panel:?}");
+
+        let all = bodies.lock().unwrap();
+        let chats: Vec<&serde_json::Value> = all.iter().filter(|b| b["messages"].is_array()).collect();
+        let spec = chats.iter().filter_map(|b| b["tools"].as_array()).flatten().find(|t| t["function"]["name"] == "browser_screenshot");
+        assert!(spec.unwrap()["function"]["description"].as_str().unwrap().starts_with("Look at the open page"));
+
+        let answered = |b: &&&serde_json::Value| b["messages"].as_array().unwrap().iter().any(|m| m["role"] == "tool");
+        let sent = chats.iter().find(answered).expect("a request after the tool ran")["messages"].as_array().unwrap();
+        let at = sent.iter().position(|m| m["role"] == "tool").unwrap();
+        let result = sent[at]["content"].as_str().unwrap();
+        assert!(result.starts_with("Here is the page at 127.0.0.1"), "{result}");
+        assert!(result.contains("scroll and look again"), "the page is longer than the picture: {result}");
+        let view = &sent[at + 1];
+        assert_eq!(view["role"], "user");
+        let picture = view["content"][1]["image_url"]["url"].as_str().expect("an image part");
+        assert!(picture.starts_with("data:image/"));
+        assert!(view.get(crate::agent::views::KEY).is_none(), "the private key stays here");
+    }
+
+    /// `EYE-UI-2` against a real browser: for a model that cannot see, the step reads as it
+    /// did and the panel says it reads; a refused picture takes "looked at" back.
+    #[tokio::test]
+    #[ignore = "starts a real browser"]
+    async fn a_blind_models_screenshot_leaves_the_panel_reading() {
+        use crate::agent::toolsets::Toolset;
+        let rig = Rig::new();
+        Toolset::Browser.set_enabled(&rig.db, true);
+        let (url, _) = scripted_model(vec![
+            call("browser_screenshot", serde_json::json!({})),
+            serde_json::json!({ "content": "Saved." }),
+        ])
+        .await;
+        let (conv, mut target) = rig.full_conversation_on(&url);
+        target.model = Some("plain-fake".into());
+        rig.pool.open_for_test(&conv, rig.tmp.path(), &crate::agent::browser::red_page()).await;
+        let (channel, events) = recording_channel();
+        let mut turn = typed(&conv, target, "Take a picture.");
+        turn.tools_enabled = true;
+
+        run_turn(&rig.env(), turn, channel.clone()).await;
+
+        let verb = events.lock().unwrap().iter().find(|e| e["type"] == "step_start").expect("a step")["verb"].clone();
+        assert_eq!(verb, "photographed");
+        let panel = rig.pool.snapshot(&conv).await.expect("still open");
+        assert!(panel.reading && !panel.refused && panel.seen.is_none(), "{panel:?}");
+
+        let sink = crate::agent::run::AgentEventSink::new(channel);
+        rig.pool.picture_refused(&conv, &rig.db, &sink).await;
+        let panel = rig.pool.snapshot(&conv).await.expect("still open");
+        assert!(panel.refused && panel.seen.is_none(), "{panel:?}");
+        assert_eq!(events.lock().unwrap().last().unwrap()["state"]["refused"], true, "the window is told at once");
     }
 
     /// `HRW-T-2`: a typed message is saved, run and finished, and the window is
@@ -2372,9 +2464,10 @@ REASON: fine".to_string()])],
     async fn an_image_goes_as_a_part_to_a_model_that_sees() {
         let rig = Rig::new();
         let (url, bodies) = fake_model("A cat").await;
-        let (conv, target) = rig.conversation_on(&url);
+        let (conv, mut target) = rig.conversation_on(&url);
+        // `EYE-1`: the server's own models are judged by name, as the model list does.
+        target.model = Some("llava-fake".into());
         let mut turn = typed(&conv, target, "What is this?");
-        turn.model.vision = true;
         turn.attachments = vec![TurnAttachment {
             kind: "image".into(),
             name: "cat.png".into(),

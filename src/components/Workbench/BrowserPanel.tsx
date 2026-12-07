@@ -57,7 +57,8 @@ export default function BrowserPanel({ conversationId }: { conversationId: strin
           {closed
             ? "I closed the page."
             : session.domain
-              ? `I'm looking at ${session.domain}.`
+              ? // `EYE-UI-2`: a model that cannot see reads the page, and says so.
+                `I'm ${session.reading ? "reading" : "looking at"} ${session.domain}.`
               : "Opening a page…"}
         </span>
         <button
@@ -76,6 +77,12 @@ export default function BrowserPanel({ conversationId }: { conversationId: strin
         >
           <ImageByPath path={session.screenshot} alt="Browser screenshot" />
         </button>
+      )}
+      {!closed && session.screenshot && session.seen === session.screenshot && (
+        <p className="wb-browser-seen">This is what I looked at.</p>
+      )}
+      {!closed && session.refused && (
+        <p className="wb-browser-seen">This model turned pictures down; I read the page's text.</p>
       )}
       {offer && (
         <p className="wb-browser-offer">

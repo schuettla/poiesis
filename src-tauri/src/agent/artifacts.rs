@@ -19,9 +19,9 @@
 //! `ART-6`: that console is only ever what the *user's* open panel happened to
 //! print — empty when nobody is looking, and empty reads exactly like "no
 //! errors". `check_preview` closes that gap by running the page itself, in the
-//! browser, at the URL `preview.rs` serves it from. Text only: what it drew,
-//! what it logged, what it failed to load. A screenshot would need tool results
-//! that can carry images and a model with eyes, and neither is true yet.
+//! browser, at the URL `preview.rs` serves it from, and reports what it drew,
+//! what it logged and what it failed to load. A model that can see is also shown
+//! a picture of the page (`EYE-8`).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -482,6 +482,20 @@ fn update(ctx: &ToolContext<'_>, args: &serde_json::Value) -> Result<String, Str
     ))
 }
 
+/// The note on a preview check's step. A seeing model's step already reads "looked at
+/// <title>" (`EYE-UI-1`), so its note carries only what is left to say.
+fn preview_note(title: &str, errors: usize, sees: bool, pictured: bool) -> String {
+    let count = (errors > 0).then(|| format!("{errors} error(s)"));
+    if !sees {
+        return match count {
+            Some(count) => format!("ran {title} — {count}"),
+            None => format!("ran {title}"),
+        };
+    }
+    let missed = (!pictured).then(|| "no picture".to_string());
+    [missed, count].into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
 /// `ART-6`: run the artifact and say what happened.
 ///
 /// This exists because `read_artifact`'s console (`ART-5`) is whatever the
@@ -522,18 +536,16 @@ async fn check_preview(
         ctx.data_dir,
         &url,
         std::time::Duration::from_millis(wait),
+        ctx.vision,
     )
     .await?;
 
+    // `EYE-8`: a model that can see gets the page's picture with the report.
+    if let Some(path) = &report.picture {
+        super::toolsets::set_view(ctx, path);
+    }
     let errors = report.errors();
-    super::toolsets::set_step_note(
-        ctx,
-        if errors > 0 {
-            format!("ran {} — {errors} error(s)", a.title)
-        } else {
-            format!("ran {}", a.title)
-        },
-    );
+    super::toolsets::set_step_note(ctx, preview_note(&a.title, errors, ctx.vision, report.picture.is_some()));
     let _ = ctx.db.log_activity(
         Some(ctx.conversation_id),
         "artifact",
@@ -627,6 +639,17 @@ fn render_report(
 mod tests {
     use super::*;
 
+    /// `EYE-UI-1`: a blind model's step note is as it was; a seeing one does not repeat
+    /// what its step already says.
+    #[test]
+    fn a_preview_note_does_not_repeat_the_step() {
+        assert_eq!(preview_note("Snake", 0, false, false), "ran Snake");
+        assert_eq!(preview_note("Snake", 2, false, false), "ran Snake — 2 error(s)");
+        assert_eq!(preview_note("Snake", 0, true, true), "");
+        assert_eq!(preview_note("Snake", 2, true, true), "2 error(s)");
+        assert_eq!(preview_note("Snake", 1, true, false), "no picture, 1 error(s)");
+    }
+
     #[test]
     fn a_code_artifacts_language_comes_from_its_title_then_its_content() {
         assert_eq!(code_language("fib.py", ""), Some("python"));
@@ -640,6 +663,7 @@ mod tests {
 
     fn report(elements: u64, text: &str, console: Vec<ConsoleEntry>) -> PageReport {
         PageReport {
+            picture: None,
             title: "Pac-Man".into(),
             final_url: "http://127.0.0.1:1/tok/a".into(),
             text: text.into(),

@@ -544,6 +544,25 @@
 .model-row-details .btn-text {
   margin-left: auto;
 }
+/* `EYE-UI-3`: the row's actions are one group, so they wrap together. */
+.model-row-tools {
+  display: inline-flex;
+  gap: 14px;
+  margin-left: auto;
+}
+.model-row-details .model-row-tools .btn-text {
+  margin-left: 0;
+}
+.model-row-note {
+  margin: 0;
+  padding: 0 6px 8px 23px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-footnote);
+  color: var(--ink-muted);
+}
+.model-row-note.error {
+  color: var(--danger);
+}
 
 /* a provider group's own search, in its header */
 .group-tools {

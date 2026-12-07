@@ -2,7 +2,7 @@
 //! and the app-data layout. Orchestration (download → spawn → health → stream)
 //! is driven by the command layer, which calls into these helpers.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -38,6 +38,9 @@ pub struct RuntimeManager {
     /// same time, which corrupted the download and left duplicate library
     /// rows for the one file.
     download_locks: std::sync::Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
+    /// `EYE-9`: models whose vision file the engine could not start with, since the
+    /// app started. They run without images, and the library says so.
+    vision_failed: std::sync::Mutex<HashSet<PathBuf>>,
 }
 
 impl RuntimeManager {
@@ -57,6 +60,7 @@ impl RuntimeManager {
             restarts_session: AtomicU32::new(0),
             gave_up: AtomicBool::new(false),
             download_locks: std::sync::Mutex::new(HashMap::new()),
+            vision_failed: std::sync::Mutex::new(HashSet::new()),
         }
     }
 
@@ -247,6 +251,25 @@ impl RuntimeManager {
         self.engine.lock().await.as_ref().map(|e| e.model_path.clone())
     }
 
+    /// `EYE-1`: whether the running local engine takes images: it was started with
+    /// a vision file.
+    pub async fn engine_sees(&self) -> bool {
+        self.engine.lock().await.as_ref().is_some_and(|e| e.sees)
+    }
+
+    pub fn note_vision_failed(&self, model_path: &Path, failed: bool) {
+        let mut set = self.vision_failed.lock().unwrap();
+        if failed {
+            set.insert(model_path.to_path_buf());
+        } else {
+            set.remove(model_path);
+        }
+    }
+
+    pub fn vision_failed(&self, model_path: &Path) -> bool {
+        self.vision_failed.lock().unwrap().contains(model_path)
+    }
+
     /// A short label for the running local model — its file stem (GRM-4), used
     /// to key per-model tool reliability stats.
     pub async fn engine_model_name(&self) -> Option<String> {
@@ -295,6 +318,7 @@ mod tests {
             ctx_size,
             n_gpu_layers: 0,
             extra_args: Vec::new(),
+            mmproj: None,
         }
     }
 

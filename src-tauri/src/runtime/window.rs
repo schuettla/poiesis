@@ -5,6 +5,8 @@
 //! got 4K. This picks what the model was trained for, limited by the memory the
 //! PC has. Pure: the commands gather the facts and call [`choose_window`].
 
+use std::path::PathBuf;
+
 use super::gguf::GgufMeta;
 use super::hardware::HardwareProfile;
 use super::process::EngineError;
@@ -109,6 +111,32 @@ where
             Err(other) => return Err(other),
         }
     }
+}
+
+/// `EYE-9`: [`load_shrinking`], with the model's vision file when it has one. An engine
+/// that dies with it even at the smallest window (a projector this build does not
+/// know, a broken file, no room for it) is started once more without, so the model
+/// still runs. The `bool` says that happened.
+pub async fn load_seeing<T, F, Fut>(
+    eyes: Option<PathBuf>,
+    window: u32,
+    shrink: bool,
+    mut load: F,
+) -> Result<(T, bool), EngineError>
+where
+    F: FnMut(u32, Option<PathBuf>) -> Fut,
+    Fut: std::future::Future<Output = Result<T, EngineError>>,
+{
+    let dropped = eyes.is_some();
+    if let Some(file) = eyes {
+        match load_shrinking(window, shrink, |n| load(n, Some(file.clone()))).await {
+            Ok((done, _)) => return Ok((done, false)),
+            Err(EngineError::ExitedEarly(_)) => {}
+            Err(other) => return Err(other),
+        }
+    }
+    let (done, _) = load_shrinking(window, shrink, |n| load(n, None)).await?;
+    Ok((done, dropped))
 }
 
 #[cfg(test)]
@@ -234,6 +262,42 @@ mod tests {
 
     fn died() -> EngineError {
         EngineError::ExitedEarly("out of memory".into())
+    }
+
+    /// `EYE-9`: a vision file the engine cannot start with is left out, after the smaller
+    /// windows were tried with it. One that works is kept.
+    #[tokio::test]
+    async fn a_vision_file_that_will_not_load_is_left_out() {
+        let eyes = PathBuf::from("mmproj.gguf");
+        let mut tried = Vec::new();
+        let out = load_seeing(Some(eyes.clone()), 4096, true, |w, file| {
+            tried.push((w, file.is_some()));
+            async move { if file.is_some() { Err(died()) } else { Ok("up") } }
+        })
+        .await;
+        assert_eq!(out.unwrap(), ("up", true));
+        assert_eq!(tried, vec![(4096, true), (2048, true), (4096, false)]);
+
+        // Only the window was too big: it keeps its eyes.
+        let out = load_seeing(Some(eyes.clone()), 8192, true, |w, file| async move {
+            if w > 4096 { Err(died()) } else { Ok((w, file)) }
+        })
+        .await;
+        assert_eq!(out.unwrap(), ((4096, Some(eyes.clone())), false));
+
+        // No vision file: nothing was left out.
+        let out = load_seeing(None, 4096, false, |_, file| async move { Ok::<_, EngineError>(file) }).await;
+        assert_eq!(out.unwrap(), (None, false));
+
+        // Something that is not the engine dying is reported, not worked around.
+        let mut tried = 0;
+        let out: Result<((), bool), _> = load_seeing(Some(eyes), 4096, true, |_, _| {
+            tried += 1;
+            async { Err(EngineError::Port(std::io::Error::other("no port"))) }
+        })
+        .await;
+        assert!(matches!(out, Err(EngineError::Port(_))));
+        assert_eq!(tried, 1);
     }
 
     #[tokio::test]

@@ -24,8 +24,6 @@ const TEXT_CHARS: usize = 700;
 /// A longer path is cut: it only helps the model tell a login address from a
 /// product one.
 const URL_CHARS: usize = 160;
-/// A screenshot larger than this is not sent. A viewport PNG is a few hundred KB.
-const MAX_SHOT_BYTES: u64 = 8 * 1024 * 1024;
 /// A page the model calls an error is passed on with a note at this probability.
 const ERROR_NOTE_AT: f32 = 0.6;
 /// A winner under this probability is not named: the card says the model cannot tell.
@@ -175,24 +173,14 @@ pub struct Look {
     pub decision: String,
 }
 
-/// A screenshot as a PNG data URL. A file that cannot be read means no check.
-fn data_url(path: &Path) -> Result<String, String> {
-    use base64::Engine as _;
-    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
-    if size > MAX_SHOT_BYTES {
-        return Err("the picture is too large".into());
-    }
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
-}
-
 /// Ask about one page. `None` means carry on as before, for any reason: the
 /// experiment is off, the engine is cold, on the processor or has no picture
 /// reader, the turn is out of decisions, or the answer did not come. A stop that
 /// the turn has no escalation left for is also `None`: three cards a turn is all
 /// a person is asked for.
 pub async fn look(state: &str, shot: &Path, conversation_id: &str) -> Option<Look> {
-    let image = data_url(shot).ok()?;
+    // A file that cannot be read means no check.
+    let image = crate::agent::views::data_url(shot).ok()?;
     let opts = Opts { conversation_id: Some(conversation_id), run_id: None };
     let ask = Ask { state, images: vec![ImageRef { data_url: image }], questions: vec![(PAGE_ID, question())] };
     // Every error is the old path: no card and nothing said. The seam has already
@@ -396,14 +384,5 @@ mod tests {
         // A page that is fine costs no escalation, and another turn starts afresh.
         assert_eq!(judge(&page(0.95, 0.02, 0.02, 0.01), key).unwrap().read, PageRead::Fine);
         assert!(matches!(judge(&stop, "pagecheck-other-turn").unwrap().read, PageRead::Stop { .. }));
-    }
-
-    #[test]
-    fn a_screenshot_is_sent_as_a_png_data_url_and_a_missing_one_is_no_check() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.png");
-        std::fs::write(&path, [0x89, b'P', b'N', b'G']).unwrap();
-        assert!(data_url(&path).unwrap().starts_with("data:image/png;base64,"));
-        assert!(data_url(&dir.path().join("nope.png")).is_err());
     }
 }

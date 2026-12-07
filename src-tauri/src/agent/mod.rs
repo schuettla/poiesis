@@ -72,6 +72,7 @@ pub mod trash;
 pub mod turn;
 pub mod untrusted;
 pub mod verify;
+pub mod views;
 pub mod websearch;
 pub mod work;
 

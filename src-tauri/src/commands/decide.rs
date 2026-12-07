@@ -489,7 +489,6 @@ pub async fn download_decide_model_cmd(
                 path: model.to_string_lossy().to_string(),
                 quant: Some("Q4_K_M".into()),
                 size_bytes,
-                vision: true,
             },
             ROLE,
         )

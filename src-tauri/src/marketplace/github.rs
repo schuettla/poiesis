@@ -62,7 +62,10 @@ pub async fn list_release_models(
                 description: format!("From github.com/{owner_repo}"),
                 quant,
                 size_mb: asset.size / (1024 * 1024),
-                vision: asset.name.to_ascii_lowercase().contains("vision"),
+                // A single release asset brings no vision file.
+                vision: false,
+                mmproj_url: None,
+                mmproj_mb: 0,
                 url: asset.browser_download_url,
                 source: "github".into(),
                 license: None,

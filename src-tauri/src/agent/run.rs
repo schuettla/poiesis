@@ -914,6 +914,27 @@ fn tool_result_message(call_id: &str, content: &str) -> serde_json::Value {
     serde_json::json!({ "role": "tool", "tool_call_id": call_id, "content": crate::vault::redact::clean(content) })
 }
 
+/// What the ids of a script's own tool calls begin with (`RPC-1`). A script can
+/// be shown no picture, so those calls run as if the model could not see.
+pub(crate) const SCRIPT_CALL: &str = "rpc_";
+
+/// What "came back the same" compares, for going in circles. A picture's words are
+/// the same every time and the picture is not, so its file counts too (`EYE-7`).
+fn result_hash(result: &Result<(String, Option<String>, Option<std::path::PathBuf>), String>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    match result {
+        Ok((out, _, view)) => (out, view).hash(&mut h),
+        Err(e) => e.hash(&mut h),
+    }
+    h.finish()
+}
+
+/// `EYE-2`: one message per picture, in call order, after the batch's results.
+fn push_views(messages: &mut Vec<serde_json::Value>, views: &[(String, std::path::PathBuf)]) {
+    messages.extend(views.iter().map(|(tool, path)| super::views::message(tool, path)));
+}
+
 /// Run the agent loop to completion, streaming events to `sink`. Returns the
 /// final assistant prose so the caller can persist it.
 ///
@@ -947,6 +968,8 @@ fn normalize_transcript(messages: Vec<serde_json::Value>) -> Vec<serde_json::Val
         msg.get("role").and_then(|r| r.as_str()) == Some(role)
             && msg.get("tool_calls").is_none()
             && msg.get("content").map(|c| c.is_string()).unwrap_or(false)
+            // Folding a picture into words would lose the path (`EYE-2`).
+            && !super::views::is_view(msg)
     }
 
     let mut out: Vec<serde_json::Value> = Vec::with_capacity(messages.len());
@@ -1030,6 +1053,27 @@ fn flatten_to_alternating(messages: &[serde_json::Value]) -> Vec<serde_json::Val
         }
     }
 
+    /// The image parts of a message, in order.
+    fn images_of(msg: &serde_json::Value) -> Vec<serde_json::Value> {
+        msg.get("content")
+            .and_then(|c| c.as_array())
+            .into_iter()
+            .flatten()
+            .filter(|p| p["type"] == "image_url")
+            .cloned()
+            .collect()
+    }
+
+    /// Plain text, or content parts when there are pictures to carry.
+    fn with_images(text: String, images: Vec<serde_json::Value>) -> serde_json::Value {
+        if images.is_empty() {
+            return serde_json::Value::String(text);
+        }
+        let mut parts = vec![serde_json::json!({ "type": "text", "text": text })];
+        parts.extend(images);
+        serde_json::Value::Array(parts)
+    }
+
     let mut out: Vec<serde_json::Value> = Vec::with_capacity(messages.len());
     // call id → tool name, so a result can say what produced it.
     let mut call_names: HashMap<String, String> = HashMap::new();
@@ -1093,7 +1137,9 @@ fn flatten_to_alternating(messages: &[serde_json::Value]) -> Vec<serde_json::Val
             _ => ("user", text_of(msg)),
         };
 
-        if text.trim().is_empty() {
+        // `EYE-5`: the pictures go with the turn that carries their text.
+        let images = if as_role == "user" { images_of(msg) } else { Vec::new() };
+        if text.trim().is_empty() && images.is_empty() {
             continue;
         }
         // These templates cannot open on an assistant turn at all.
@@ -1104,10 +1150,11 @@ fn flatten_to_alternating(messages: &[serde_json::Value]) -> Vec<serde_json::Val
 
         match out.last_mut() {
             Some(prev) if prev["role"] == as_role => {
-                let merged = format!("{}\n\n{}", prev["content"].as_str().unwrap_or(""), text);
-                prev["content"] = serde_json::Value::String(merged);
+                let mut all = images_of(prev);
+                all.extend(images);
+                prev["content"] = with_images(format!("{}\n\n{}", text_of(prev), text), all);
             }
-            _ => out.push(serde_json::json!({ "role": as_role, "content": text })),
+            _ => out.push(serde_json::json!({ "role": as_role, "content": with_images(text, images) })),
         }
     }
     out
@@ -1160,6 +1207,56 @@ fn plan_mode_for(tier: ModelTier, plan_first: bool, rounds: bool, db: &Db) -> su
     }
 }
 
+/// `EYE-6`: did the model or its server turn a picture down? The vision flag of
+/// a remote model is often a guess from its name, so a wrong yes must not cost
+/// the run. OpenRouter says it with a 404, like its tool refusal.
+fn is_image_refusal(err: &ProxyError) -> bool {
+    let m = err.provider_message().to_ascii_lowercase();
+    matches!(err.status(), Some(400) | Some(404) | Some(500))
+        && (m.contains("image input is not supported")
+            || m.contains("does not support image")
+            || m.contains("support image input")
+            || m.contains("image_url")
+            || m.split(|c: char| !c.is_ascii_alphabetic()).any(|word| word == "vision"))
+}
+
+/// [`drive_turn`], with the transcript made fit for this model first: its
+/// pictures filled in (`EYE-3`), or left out for a model that cannot see.
+///
+/// A refused picture is sticky for the rest of the run (`refused`), as a refused
+/// template is: the request goes again without it.
+#[allow(clippy::too_many_arguments)]
+async fn drive_turn_adapting<F>(
+    client: &reqwest::Client,
+    endpoint: &ChatEndpoint,
+    messages: &[serde_json::Value],
+    tools: &[serde_json::Value],
+    temperature: f32,
+    effort: Effort,
+    cancel: &CancelFlag,
+    vision: bool,
+    refused: &std::sync::atomic::AtomicBool,
+    strict_template: &mut bool,
+    on_token: &mut F,
+) -> Result<TurnOutcome, ProxyError>
+where
+    F: FnMut(Delta),
+{
+    use std::sync::atomic::Ordering;
+    let see = vision && !refused.load(Ordering::Relaxed);
+    let shown = super::views::expand(messages, see);
+    let first = send_adapting(client, endpoint, &shown, tools, temperature, effort, cancel, strict_template, &mut *on_token).await;
+    match first {
+        Err(e) if is_image_refusal(&e) && super::views::shows_a_picture(messages, &shown) => {
+            eprintln!("drive_turn: the model turned the picture down ({e}); sending the turn without it");
+            refused.store(true, Ordering::Relaxed);
+            let blind = super::views::expand(messages, false);
+            send_adapting(client, endpoint, &blind, tools, temperature, effort, cancel, strict_template, on_token).await
+        }
+        other => other,
+    }
+}
+
 /// [`drive_turn`], plus a one-shot adaptation for engines whose chat template
 /// refuses the loop's own message shapes (see [`flatten_to_alternating`]).
 ///
@@ -1167,7 +1264,7 @@ fn plan_mode_for(tier: ModelTier, plan_first: bool, rounds: bool, db: &Db) -> su
 /// render this transcript won't render the next one either, and paying a failed
 /// request per turn to rediscover that would be visible as a stutter.
 #[allow(clippy::too_many_arguments)]
-async fn drive_turn_adapting<F>(
+async fn send_adapting<F>(
     client: &reqwest::Client,
     endpoint: &ChatEndpoint,
     messages: &[serde_json::Value],
@@ -1750,6 +1847,9 @@ pub struct RunContext<'a> {
     /// remembered answers or the app's own setting say. A child is handed its lead's value and
     /// can never lift it.
     pub remote: bool,
+    /// `EYE-1`: the model this run talks to can see images. A child runs on its lead's
+    /// model, so it is handed the lead's value.
+    pub vision: bool,
 }
 
 impl<'a> RunContext<'a> {
@@ -1773,7 +1873,14 @@ impl<'a> RunContext<'a> {
             read_only: false,
             tier: ModelTier::Full,
             remote: false,
+            vision: false,
         }
+    }
+
+    /// The same turn, on a model that can see images, or cannot (`EYE-1`).
+    pub fn with_vision(mut self, vision: bool) -> Self {
+        self.vision = vision;
+        self
     }
 
     /// The same turn, sent from outside (`REM-4`).
@@ -1838,6 +1945,8 @@ pub struct DelegationContext<'a> {
     pub resume_session: std::sync::Mutex<Option<String>>,
     /// `REM-4`: a child of a remote run is remote too.
     pub remote: bool,
+    /// `EYE-1`: a child is the same model, so it sees what its lead sees.
+    pub vision: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2035,6 +2144,9 @@ struct TurnCtx<'a> {
     firing: Vec<crate::memory::Fact>,
     /// `PRF-4`: the run was told once what its changes left open.
     integrity_asked: std::sync::atomic::AtomicBool,
+    /// `EYE-6`: the model turned a picture down, so the rest of the run sends none.
+    /// Here rather than in `RunState` because a tool is told through its context.
+    pictures_refused: std::sync::atomic::AtomicBool,
 }
 
 /// `HRN-6`: everything that changes from one turn to the next.
@@ -2455,6 +2567,10 @@ async fn run_agent_inner(
         read_only,
         rc.tier,
     );
+    // `EYE-7`: a model that can see is told a screenshot shows it the page.
+    if rc.vision && registry.toolsets.contains(&Toolset::Browser) {
+        super::browser::show_pictures(&mut registry.specs);
+    }
     // `RTE-4`: the lead is told which agent apps it may hand a task to, and the
     // user's own rules for each. A run with none keeps the plain `delegate`.
     super::subagents::specialise(
@@ -2583,7 +2699,9 @@ async fn run_agent_inner(
                 rc.options.resume_session.clone().filter(|s| crate::engines::past::is_uuid(s)),
             ),
             remote: rc.remote,
+            vision: rc.vision,
         }),
+        pictures_refused: Default::default(),
         registry,
         mcp_pool: Default::default(),
         extra_read_roots: Default::default(),
@@ -3360,6 +3478,8 @@ fn apply_switch(&self, slug: &str) {
                 self.temperature,
                 self.effort,
                 &self.cancel,
+                self.rc.vision,
+                &self.pictures_refused,
                 &mut st.strict_template,
                 &mut on_token,
             )
@@ -3379,6 +3499,7 @@ fn apply_switch(&self, slug: &str) {
             st.messages.pop();
         }
         hide_plan(&mut st.messages, planned_pushed);
+        self.tell_panel_if_refused().await;
 
         // `OBS-1`: charge this turn to the run before branching on how it ended,
         // so a turn that goes on to fail still counts what it spent.
@@ -3565,10 +3686,13 @@ fn apply_switch(&self, slug: &str) {
             self.temperature,
             self.effort,
             &self.cancel,
+            self.rc.vision,
+            &self.pictures_refused,
             &mut st.strict_template,
             &mut push,
         )
         .await;
+        self.tell_panel_if_refused().await;
         let streamed = buf.into_inner().unwrap_or_default();
         if let Ok(turn) = &outcome {
             if let Some(usage) = turn.usage() {
@@ -3753,7 +3877,8 @@ async fn dispatch_batch(&self, st: &mut RunState, calls: &[ToolCallReq]) {
         .collect();
     let (concurrent, ordered) = partition_calls(registry, calls);
 
-    type CallResult = Result<(String, Option<String>), String>;
+    // The third is the picture the call has for the model (`EYE-2`).
+    type CallResult = Result<(String, Option<String>, Option<std::path::PathBuf>), String>;
     // `RPC-1`: a `run_code` call in this batch may make tool calls of its own
     // from inside the sandbox. They arrive here, on this channel, and are run
     // through the very same `dispatch` the model's calls go through — which is
@@ -3778,7 +3903,7 @@ async fn dispatch_batch(&self, st: &mut RunState, calls: &[ToolCallReq]) {
             let ids: Vec<String> = concurrent.iter().map(|&i| calls[i].id.clone()).collect();
             sink.emit(AgentEvent::StepsParallel { ids });
             for &i in &concurrent {
-                let (verb, target) = describe(&calls[i].name, &parsed[i], registry);
+                let (verb, target) = self.step_words(&calls[i].name, &parsed[i], registry).await;
                 sink.step_start(&calls[i].id, &verb, &target);
             }
             let done = futures_util::future::join_all(concurrent.iter().map(|&i| {
@@ -3805,7 +3930,7 @@ async fn dispatch_batch(&self, st: &mut RunState, calls: &[ToolCallReq]) {
             // `WRK-11`: before something is deleted, sent or changed in an app, some ways
             // of working ask for advice first. Its own step, before the call's.
             let advised = self.advise(&call.id, &call.name, &parsed[i], None).await;
-            let (verb, target) = describe(&call.name, &parsed[i], registry);
+            let (verb, target) = self.step_words(&call.name, &parsed[i], registry).await;
             sink.step_start(&call.id, &verb, &target);
             outcomes[i] = Some(self.dispatch(rpc, &call.id, &call.name, &parsed[i]).await);
             if advised {
@@ -3824,7 +3949,7 @@ async fn dispatch_batch(&self, st: &mut RunState, calls: &[ToolCallReq]) {
         tokio::select! {
             done = &mut run_tools => break done,
             Some(call) = inbox.recv(), if rpc.is_some() => {
-                let id = format!("rpc_{}", uuid::Uuid::new_v4().simple());
+                let id = format!("{SCRIPT_CALL}{}", uuid::Uuid::new_v4().simple());
                 let result = match script_refusal(registry, &call.name) {
                     Some(why) => Err(why),
                     None => {
@@ -3840,12 +3965,12 @@ async fn dispatch_batch(&self, st: &mut RunState, calls: &[ToolCallReq]) {
                         }
                         db.add_tool_stat(model_name, &call.name, conversation_id, out.is_ok());
                         match &out {
-                            Ok((output, note)) => {
+                            Ok((output, note, _)) => {
                                 sink.step_done(&id, note.clone().or_else(|| summarize(output)))
                             }
                             Err(e) => sink.step_error(&id, e),
                         }
-                        out.map(|(output, _)| output)
+                        out.map(|(output, _, _)| output)
                     }
                 };
                 let _ = call.reply.send(result);
@@ -3862,6 +3987,9 @@ async fn dispatch_batch(&self, st: &mut RunState, calls: &[ToolCallReq]) {
     // applied once the results are in the transcript: a system turn between a
     // call and its result would break the shape every engine expects.
     let mut reactions: Vec<super::work::Reaction> = Vec::new();
+    // `EYE-2`: pictures wait until every call of the batch has its result, because a
+    // `user` message between two results would break the shape providers require.
+    let mut views: Vec<(String, std::path::PathBuf)> = Vec::new();
 
     // Results land in the order the model asked for them, whatever order they
     // finished in, so the transcript is the same every time.
@@ -3877,13 +4005,7 @@ async fn dispatch_batch(&self, st: &mut RunState, calls: &[ToolCallReq]) {
         db.add_tool_stat(model_name, &call.name, conversation_id, result.is_ok());
         // Going in circles: the same call with the same input, the same result.
         if call.name != "ask_user" {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            match &result {
-                Ok((out, _)) => out.hash(&mut h),
-                Err(e) => e.hash(&mut h),
-            }
-            let h = h.finish();
+            let h = result_hash(&result);
             let seen = st.repeats.entry(format!("{}\u{0}{}", call.name, call.arguments)).or_insert((h, 0));
             if seen.0 == h {
                 seen.1 += 1;
@@ -3900,7 +4022,8 @@ async fn dispatch_batch(&self, st: &mut RunState, calls: &[ToolCallReq]) {
             self.work.note_step(&verb, &target, result.is_ok());
         }
         match result {
-            Ok((output, note)) => {
+            Ok((output, note, view)) => {
+                views.extend(view.map(|path| (call.name.clone(), path)));
                 let spoken = self.habit(&call.id, &call.name, &parsed[i], Some(&output), folder.as_deref());
                 // FIX-1: this tool just succeeded — if its last call in this
                 // run had failed, that pair is exactly "wrong approach, then
@@ -3957,6 +4080,7 @@ async fn dispatch_batch(&self, st: &mut RunState, calls: &[ToolCallReq]) {
             }
         }
     }
+    push_views(&mut st.messages, &views);
     reactions.extend(self.work.after_checks(self.ledger.take_check_results()));
     reactions.extend(self.work.after_changes(self.ledger.edited_count()));
     // `WRK-13`: a run working Ad hoc that has grown is told it may offer a switch.
@@ -4055,6 +4179,39 @@ async fn maybe_start_fresh(&self, st: &mut RunState) {
     self.publish_moves();
 }
 
+/// `EYE-UI-2`: the Browser panel must not go on saying the model looked.
+async fn tell_panel_if_refused(&self) {
+    if let Some(pool) = self.browser_pool {
+        if self.pictures_refused.load(std::sync::atomic::Ordering::Relaxed) {
+            pool.picture_refused(self.conversation_id, self.db, self.sink).await;
+        }
+    }
+}
+
+/// `EYE-UI-1`: [`describe`], except that for a model that sees, a step that shows it a
+/// page says it looked, and at what.
+async fn step_words(&self, name: &str, args: &serde_json::Value, registry: &ToolRegistry) -> (String, String) {
+    let sees = self.rc.vision && !self.pictures_refused.load(std::sync::atomic::Ordering::Relaxed);
+    let at = match name {
+        "browser_screenshot" if sees => match self.browser_pool {
+            Some(pool) => pool.domain(self.conversation_id).await,
+            None => None,
+        },
+        "check_preview" if sees => args
+            .get("id")
+            .and_then(|v| v.as_str())
+            .and_then(|id| self.db.get_artifact(id).ok().flatten())
+            // Only a page is pictured; a code artifact runs in the sandbox.
+            .filter(|a| a.kind == "html")
+            .map(|a| a.title),
+        _ => None,
+    };
+    match at {
+        Some(at) => ("looked at".into(), at),
+        None => describe(name, args, registry),
+    }
+}
+
 /// What one tool call is given. One per call, so `rendered` is RND-3's one-render
 /// budget; the loop's own side doings (`WRK-6`) build one the same way.
 fn tool_context<'a>(&'a self, call_id: &'a str, rpc: Option<&'a super::toolrpc::Gate>) -> ToolContext<'a> {
@@ -4075,6 +4232,11 @@ fn tool_context<'a>(&'a self, call_id: &'a str, rpc: Option<&'a super::toolrpc::
         memory: self.memory,
         headless: self.headless,
         remote: self.rc.remote,
+        vision: self.rc.vision
+            && !self.pictures_refused.load(std::sync::atomic::Ordering::Relaxed)
+            && !call_id.starts_with(SCRIPT_CALL),
+        pictures_refused: self.pictures_refused.load(std::sync::atomic::Ordering::Relaxed),
+        view: std::sync::Mutex::new(None),
         rendered: std::sync::atomic::AtomicBool::new(false),
         step_note: std::sync::Mutex::new(None),
         extra_read_roots: &self.extra_read_roots,
@@ -4643,13 +4805,16 @@ async fn dispatch(
     call_id: &str,
     name: &str,
     args: &serde_json::Value,
-) -> Result<(String, Option<String>), String> {
+) -> Result<(String, Option<String>, Option<std::path::PathBuf>), String> {
+    // `EYE-2`: only a built-in tool can fill this. Its picture was already painted
+    // over where the Vault filled a field, which is why the path passes as it is.
+    let mut view = None;
     // `VLT-9`: what a tool brings back never carries a Vault value past this point, whichever
     // tool it was and whoever asked (the model, or a script through `run_code`).
     // Boxed: the loop calls itself through delegation, and a second future frame on the stack for every
     // level is what a debug build runs out of first.
-    match Box::pin(self.dispatch_unscrubbed(rpc, call_id, name, args)).await {
-        Ok((output, note)) => Ok((crate::vault::redact::clean(&output), note.map(|n| crate::vault::redact::clean(&n)))),
+    match Box::pin(self.dispatch_unscrubbed(rpc, call_id, name, args, &mut view)).await {
+        Ok((output, note)) => Ok((crate::vault::redact::clean(&output), note.map(|n| crate::vault::redact::clean(&n)), view)),
         Err(e) => Err(crate::vault::redact::clean(&e)),
     }
 }
@@ -4660,6 +4825,7 @@ async fn dispatch_unscrubbed(
     call_id: &str,
     name: &str,
     args: &serde_json::Value,
+    view: &mut Option<std::path::PathBuf>,
 ) -> Result<(String, Option<String>), String> {
     let registry = &self.registry;
     let results = &self.results;
@@ -4885,6 +5051,7 @@ async fn dispatch_unscrubbed(
                 output.push_str(&said);
             }
         }
+        *view = ctx.view.into_inner().unwrap_or(None);
         // A toolset that said what its step line should read (RET-UI-2) wins over
         // the generic summary; everything else still gets `summarize`.
         Ok((output, ctx.step_note.into_inner().unwrap_or(None)))
@@ -7620,6 +7787,145 @@ mod tests {
         assert_eq!(roles(&out), ["system", "user", "assistant"]);
         assert_eq!(out[1]["content"], "question");
         assert_eq!(out[2]["content"], "answer");
+    }
+
+    /// `EYE-2`: the pictures of a batch follow all of its results, and are not
+    /// folded into what the person says next.
+    #[test]
+    fn pictures_follow_every_result_of_their_batch() {
+        let mut messages = vec![
+            msg("user", "look"),
+            serde_json::json!({ "role": "assistant", "content": null, "tool_calls": [] }),
+            tool_result_message("a", "one"),
+            tool_result_message("b", "two"),
+        ];
+        push_views(&mut messages, &[("browser_screenshot".to_string(), "shot.png".into())]);
+        assert_eq!(roles(&messages), ["user", "assistant", "tool", "tool", "user"]);
+        assert!(super::super::views::is_view(&messages[4]));
+
+        let mut history = vec![messages[4].clone(), msg("user", "and now?")];
+        history = normalize_transcript(history);
+        assert_eq!(history.len(), 2, "a picture is not folded into words");
+        assert_eq!(super::super::decide::tools::last_exchange(&history[..1]).0, "", "nobody said it");
+        let kept = super::super::aside::fresh_transcript(&messages, 1, "note");
+        assert!(kept.iter().all(|m| !super::super::views::is_view(m)));
+    }
+
+    /// Looking at a page again after an action is not going in circles: the words are
+    /// the same, the picture is new.
+    #[test]
+    fn a_new_picture_is_not_the_same_result() {
+        let look = |file: &str| Ok(("Here is the page at example.com.".to_string(), None, Some(file.into())));
+        assert_ne!(result_hash(&look("a.png")), result_hash(&look("b.png")));
+        assert_eq!(result_hash(&look("a.png")), result_hash(&look("a.png")));
+    }
+
+    /// `EYE-5`: the strict-template fallback keeps the picture with its text.
+    #[test]
+    fn flattening_keeps_a_picture() {
+        let out = flatten_to_alternating(&[
+            msg("user", "look"),
+            serde_json::json!({ "role": "assistant", "content": null, "tool_calls": [
+                { "id": "a", "function": { "name": "browser_screenshot", "arguments": "{}" } }
+            ] }),
+            tool_result_message("a", "Here is the page."),
+            serde_json::json!({ "role": "user", "content": [
+                { "type": "text", "text": "[picture]" },
+                { "type": "image_url", "image_url": { "url": "data:image/png;base64,AAAA" } },
+            ] }),
+        ]);
+        assert_eq!(roles(&out), ["user", "assistant", "user"]);
+        let parts = out[2]["content"].as_array().unwrap();
+        assert_eq!(parts.len(), 2);
+        assert!(parts[0]["text"].as_str().unwrap().contains("Here is the page.\n\n[picture]"));
+        assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,AAAA");
+    }
+
+    /// A model server on a loopback port that refuses any request with a picture.
+    async fn refuses_pictures() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let log = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                // Read until the JSON body parses.
+                let body = loop {
+                    let n = sock.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        break String::new();
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        if serde_json::from_slice::<serde_json::Value>(&buf[p + 4..]).is_ok() {
+                            break String::from_utf8_lossy(&buf[p + 4..]).into_owned();
+                        }
+                    }
+                };
+                let (status, kind, reply) = if body.contains("image_url") {
+                    ("500 Internal Server Error", "application/json",
+                     r#"{"error":{"message":"image input is not supported - hint: you may need to provide the mmproj"}}"#.to_string())
+                } else {
+                    ("200 OK", "text/event-stream",
+                     "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n".to_string())
+                };
+                log.lock().unwrap().push(body);
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+                let _ = sock.write_all(response.as_bytes()).await;
+            }
+        });
+        (format!("http://{addr}"), seen)
+    }
+
+    /// `EYE-6`: a refused picture costs one retry, not the run, and none is sent again.
+    #[tokio::test]
+    async fn a_refused_picture_is_left_out_for_the_rest_of_the_run() {
+        let (url, seen) = refuses_pictures().await;
+        let dir = tempfile::tempdir().unwrap();
+        let shot = super::super::views::tests::png(dir.path(), "a.png", 4, 4);
+        let messages = [msg("user", "look"), super::super::views::message("browser_screenshot", &shot)];
+        let endpoint = ChatEndpoint::OpenAi { base_url: url, api_key: None, model: None };
+        let refused = std::sync::atomic::AtomicBool::new(false);
+        let mut strict = false;
+        for _ in 0..2 {
+            let out = drive_turn_adapting(
+                &reqwest::Client::new(),
+                &endpoint,
+                &messages,
+                &[],
+                0.0,
+                Effort::Provider,
+                &CancelFlag::new(),
+                true,
+                &refused,
+                &mut strict,
+                &mut |_| {},
+            )
+            .await;
+            assert!(matches!(out, Ok(TurnOutcome::Final { ref content, .. }) if content == "ok"), "{out:?}");
+        }
+        let sent = seen.lock().unwrap();
+        let pictured: Vec<bool> = sent.iter().map(|b| b.contains("image_url")).collect();
+        assert_eq!(pictured, [true, false, false]);
+        assert!(sent.iter().all(|b| !b.contains("poiesis_view")), "the private key is never sent");
+    }
+
+    #[test]
+    fn recognises_a_refused_picture() {
+        let err = |status, m: &str| ProxyError::Api { status, message: m.to_string() };
+        assert!(is_image_refusal(&err(500, "500 — image input is not supported")));
+        assert!(is_image_refusal(&err(404, "404 — No endpoints found that support image input")));
+        assert!(is_image_refusal(&err(400, "400 — This model does not support vision.")));
+        assert!(!is_image_refusal(&err(400, "400 — context window exceeded")));
+        assert!(!is_image_refusal(&err(400, "400 — insufficient provisioning")));
+        assert!(!is_image_refusal(&err(429, "429 — vision rate limit")));
     }
 
     /// llama-server's 400 quotes the template's own exception; that text is the

@@ -807,7 +807,8 @@ async fn run_custom_job(app: &AppHandle, job: &mut Job, cancel: CancelFlag) -> R
         "local",
         mgr.engine_ctx_size().await.map(|n| n as usize),
     )
-    .with_tier(tier);
+    .with_tier(tier)
+    .with_vision(mgr.engine_sees().await);
 
     let outcome = run_agent(
         &mgr.client,

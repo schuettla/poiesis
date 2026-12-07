@@ -34,7 +34,7 @@ pub mod inspect;
 pub mod vault;
 
 const SCHEMA: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: i64 = 56;
+pub const SCHEMA_VERSION: i64 = 57;
 
 /// The rationale a skill-revision proposal is written with (`OUT-2`). Only
 /// display text — the proposal is *identified* by its `skill-revision` target,
@@ -506,7 +506,11 @@ pub struct ModelEntry {
     pub path: String,
     pub quant: Option<String>,
     pub size_bytes: Option<i64>,
+    /// `EYE-10`: the local engine can be started with eyes: `mmproj_path` is set and
+    /// the file is there. Worked out on the way out, never stored.
     pub vision: bool,
+    /// The model's vision file (schema v57), if it has one.
+    pub mmproj_path: Option<String>,
     /// "chat" | "embed" | "rerank" (schema v7) — one library, three engines.
     pub role: String,
     pub is_default: bool,
@@ -670,7 +674,6 @@ pub struct NewModelEntry {
     pub path: String,
     pub quant: Option<String>,
     pub size_bytes: Option<i64>,
-    pub vision: bool,
 }
 
 /// A configured MCP connector (MCP-1, MCP-3). The auth token is **not** stored
@@ -1546,6 +1549,11 @@ impl Db {
             // after it (JSON), and why a helper waits for a place to change (text).
             Self::add_column(&conn, "subagent_runs", "evidence_json", "TEXT")?;
             Self::add_column(&conn, "subagent_runs", "queued_because", "TEXT")?;
+        }
+        if current < 57 {
+            // v57 (`EYE-10`): a model's vision file. The old `vision` column is no longer
+            // read; it was a guess from the file name.
+            Self::add_column(&conn, "model_library", "mmproj_path", "TEXT")?;
         }
         // v56 (`VLT-6`, `VLT-13`): `vault_items`, `vault_uses` and `browser_cookies` are created by
         // SCHEMA above, new tables with no ALTER.
@@ -3880,9 +3888,9 @@ impl Db {
         )?;
         let is_default = count == 0;
         conn.execute(
-            "INSERT INTO model_library(id, name, path, quant, size_bytes, vision, role, is_default, added_at)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![id, m.name, m.path, m.quant, m.size_bytes, m.vision as i64, role, is_default as i64, ts],
+            "INSERT INTO model_library(id, name, path, quant, size_bytes, role, is_default, added_at)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![id, m.name, m.path, m.quant, m.size_bytes, role, is_default as i64, ts],
         )?;
         Ok(ModelEntry {
             id,
@@ -3890,7 +3898,8 @@ impl Db {
             path: m.path.clone(),
             quant: m.quant.clone(),
             size_bytes: m.size_bytes,
-            vision: m.vision,
+            vision: false,
+            mmproj_path: None,
             role: role.to_string(),
             is_default,
             added_at: ts,
@@ -3906,7 +3915,7 @@ impl Db {
     pub fn list_models_by_role(&self, role: &str) -> Result<Vec<ModelEntry>, DbError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, name, path, quant, size_bytes, vision, role, is_default, added_at
+            "SELECT id, name, path, quant, size_bytes, mmproj_path, role, is_default, added_at
              FROM model_library WHERE role = ?1 ORDER BY added_at DESC",
         )?;
         let rows = stmt
@@ -3924,7 +3933,7 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         let row = conn
             .query_row(
-                "SELECT id, name, path, quant, size_bytes, vision, role, is_default, added_at
+                "SELECT id, name, path, quant, size_bytes, mmproj_path, role, is_default, added_at
                  FROM model_library WHERE path = ?1",
                 [path],
                 Self::map_model,
@@ -3944,6 +3953,33 @@ impl Db {
             params![id, size_bytes],
         )?;
         Ok(())
+    }
+
+    pub fn get_model(&self, id: &str) -> Result<Option<ModelEntry>, DbError> {
+        let conn = self.conn.lock().unwrap();
+        let row = conn
+            .query_row(
+                "SELECT id, name, path, quant, size_bytes, mmproj_path, role, is_default, added_at
+                 FROM model_library WHERE id = ?1",
+                [id],
+                Self::map_model,
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    /// `EYE-10`: give a model its vision file, or take it away (`None`).
+    pub fn set_model_vision_file(&self, id: &str, path: Option<&str>) -> Result<(), DbError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE model_library SET mmproj_path = ?2 WHERE id = ?1", params![id, path])?;
+        Ok(())
+    }
+
+    /// Whether any model still uses this vision file. Two sizes of one model share it.
+    pub fn vision_file_in_use(&self, path: &str) -> Result<bool, DbError> {
+        let conn = self.conn.lock().unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM model_library WHERE mmproj_path = ?1", [path], |r| r.get(0))?;
+        Ok(n > 0)
     }
 
     /// Delete a model and return the file path to clean up, if any.
@@ -3997,7 +4033,7 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         let row = conn
             .query_row(
-                "SELECT id, name, path, quant, size_bytes, vision, role, is_default, added_at
+                "SELECT id, name, path, quant, size_bytes, mmproj_path, role, is_default, added_at
                  FROM model_library WHERE role = ?1 AND is_default = 1 LIMIT 1",
                 [role],
                 Self::map_model,
@@ -5848,13 +5884,15 @@ impl Db {
     }
 
     fn map_model(row: &rusqlite::Row) -> rusqlite::Result<ModelEntry> {
+        let mmproj_path: Option<String> = row.get(5)?;
         Ok(ModelEntry {
             id: row.get(0)?,
             name: row.get(1)?,
             path: row.get(2)?,
             quant: row.get(3)?,
             size_bytes: row.get(4)?,
-            vision: row.get::<_, i64>(5)? != 0,
+            vision: mmproj_path.as_deref().is_some_and(|p| Path::new(p).is_file()),
+            mmproj_path,
             role: row.get(6)?,
             is_default: row.get::<_, i64>(7)? != 0,
             added_at: row.get(8)?,
@@ -7109,6 +7147,7 @@ mod tests {
 
         for (table, column) in [
             ("model_library", "role"),
+            ("model_library", "mmproj_path"),
             ("personas", "tools_json"),
             ("messages", "context_json"),
             ("conversations", "outcome"),
@@ -7516,8 +7555,31 @@ mod tests {
             path: format!("/models/{name}.gguf"),
             quant: None,
             size_bytes: None,
-            vision: false,
         }
+    }
+
+    /// `EYE-10`: a model sees when its vision file is set and still there.
+    #[test]
+    fn a_model_sees_only_with_its_vision_file_on_disk() {
+        let db = Db::open_in_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("mmproj.gguf");
+        std::fs::write(&file, b"x").unwrap();
+        let file = file.to_string_lossy().into_owned();
+        let id = db.add_model(&a_model("gemma")).unwrap().id;
+        assert!(!db.get_model(&id).unwrap().unwrap().vision);
+
+        db.set_model_vision_file(&id, Some(&file)).unwrap();
+        let seeing = db.get_model(&id).unwrap().unwrap();
+        assert!(seeing.vision);
+        assert_eq!(seeing.mmproj_path.as_deref(), Some(file.as_str()));
+        assert!(db.vision_file_in_use(&file).unwrap());
+
+        std::fs::remove_file(&file).unwrap();
+        assert!(!db.get_model(&id).unwrap().unwrap().vision, "a file that is gone is no eyes");
+
+        db.delete_model(&id).unwrap();
+        assert!(!db.vision_file_in_use(&file).unwrap());
     }
 
     /// Two rows naming one file, as the duplicate-download bug produced: the
@@ -7529,7 +7591,6 @@ mod tests {
             path: "/models/qwen.gguf".into(),
             quant: None,
             size_bytes: None,
-            vision: false,
         }
     }
 

@@ -24,6 +24,7 @@ use std::time::SystemTime;
 const MAGIC: [u8; 4] = *b"GGUF";
 
 // Value types, as the spec numbers them.
+const T_BOOL: u32 = 7;
 const T_STRING: u32 = 8;
 const T_ARRAY: u32 = 9;
 
@@ -106,6 +107,40 @@ pub fn takes_tools(meta: Option<&GgufMeta>) -> bool {
     meta.and_then(|m| m.template_tools).unwrap_or(true)
 }
 
+/// `EYE-10`: whether `path` is a vision file the engine can load with `--mmproj`: a
+/// `clip` file that says it has a vision encoder, which is what llama.cpp `b11418`
+/// goes by (`clip.has_vision_encoder`, `tools/mtmd/clip.cpp`).
+pub fn is_vision_file(path: &Path) -> bool {
+    std::fs::File::open(path)
+        .ok()
+        .and_then(|f| {
+            let len = f.metadata().ok()?.len();
+            has_vision_encoder(BufReader::new(f), len)
+        })
+        .unwrap_or(false)
+}
+
+fn has_vision_encoder<R: Read + Seek>(r: BufReader<R>, len: u64) -> Option<bool> {
+    let mut c = Reader { r, pos: 0, len };
+    let pairs = c.preamble()?;
+    let (mut clip, mut vision) = (false, false);
+    for _ in 0..pairs {
+        let key = c.text()?;
+        let ty = c.u32()?;
+        if key == "general.architecture" && ty == T_STRING {
+            clip = c.text()? == "clip";
+        } else if key == "clip.has_vision_encoder" && ty == T_BOOL {
+            vision = c.bytes::<1>()?[0] != 0;
+        } else {
+            c.skip_value(ty, 0)?;
+        }
+        if clip && vision {
+            break;
+        }
+    }
+    Some(clip && vision)
+}
+
 /// A reader that knows where it is and how big the file is, so every length can
 /// be checked before it is used.
 struct Reader<R> {
@@ -144,6 +179,22 @@ impl<R: Read + Seek> Reader<R> {
         self.r.seek_relative(i64::try_from(n).ok()?).ok()?;
         self.pos = end;
         Some(())
+    }
+
+    /// Magic, version and the counts. Returns how many key-value pairs follow.
+    fn preamble(&mut self) -> Option<u64> {
+        if self.bytes::<4>()? != MAGIC {
+            return None;
+        }
+        // Version 3 only added big-endian files over version 2, so the layout is the
+        // same. A byte-swapped file reads its version as 0x03000000 and is refused.
+        if !matches!(self.u32()?, 2 | 3) {
+            return None;
+        }
+        let _tensors = self.u64()?;
+        let pairs = self.u64()?;
+        // A pair is a key length, a key and a type: at least 12 bytes.
+        (pairs.checked_mul(12)? <= self.len).then_some(pairs)
     }
 
     /// A string whose bytes are wanted. Short ones only.
@@ -240,20 +291,7 @@ fn fixed_size(ty: u32) -> Option<u64> {
 /// Parse a header out of any reader. `len` is the size of the whole file.
 fn parse<R: Read + Seek>(r: BufReader<R>, len: u64) -> Option<GgufMeta> {
     let mut c = Reader { r, pos: 0, len };
-    if c.bytes::<4>()? != MAGIC {
-        return None;
-    }
-    // Version 3 only added big-endian files over version 2, so the layout is the
-    // same. A byte-swapped file reads its version as 0x03000000 and is refused.
-    if !matches!(c.u32()?, 2 | 3) {
-        return None;
-    }
-    let _tensors = c.u64()?;
-    let pairs = c.u64()?;
-    // A pair is a key length, a key and a type: at least 12 bytes.
-    if pairs.checked_mul(12)? > len {
-        return None;
-    }
+    let pairs = c.preamble()?;
 
     let mut arch: Option<String> = None;
     let mut found: HashMap<String, Found> = HashMap::new();
@@ -352,6 +390,7 @@ pub(crate) mod fixture {
     //! A GGUF header written by hand, so no model file is needed.
 
     pub enum V {
+        Bool(bool),
         U32(u32),
         U64(u64),
         Str(&'static str),
@@ -373,6 +412,10 @@ pub(crate) mod fixture {
         for (key, value) in pairs {
             string(&mut out, key);
             match value {
+                V::Bool(b) => {
+                    out.extend(7u32.to_le_bytes());
+                    out.push(u8::from(*b));
+                }
                 V::U32(n) => {
                     out.extend(4u32.to_le_bytes());
                     out.extend(n.to_le_bytes());
@@ -410,6 +453,11 @@ pub(crate) mod fixture {
         out
     }
 
+    /// The header of a vision file, as the converter writes it.
+    pub fn vision_file() -> Vec<u8> {
+        file(3, &[("general.architecture", V::Str("clip")), ("clip.has_vision_encoder", V::Bool(true))])
+    }
+
     /// A typical small model: 4 layers, 8 heads, 2 KV heads, 512 wide.
     pub fn llama() -> Vec<(&'static str, V)> {
         vec![
@@ -431,6 +479,23 @@ mod tests {
     fn read(bytes: Vec<u8>) -> Option<GgufMeta> {
         let len = bytes.len() as u64;
         parse(BufReader::new(std::io::Cursor::new(bytes)), len)
+    }
+
+    /// `EYE-10`: only a `clip` file with a vision encoder is a vision file.
+    #[test]
+    fn a_vision_file_is_told_apart_from_a_model() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sees = |name: &str, bytes: Vec<u8>| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            is_vision_file(&path)
+        };
+        assert!(sees("eyes.gguf", vision_file()));
+        assert!(!sees("model.gguf", file(3, &llama())));
+        let ears = [("general.architecture", V::Str("clip")), ("clip.has_audio_encoder", V::Bool(true))];
+        assert!(!sees("ears.gguf", file(3, &ears)), "audio only");
+        assert!(!sees("page.gguf", b"<html>not found</html>".to_vec()));
+        assert!(!is_vision_file(&tmp.path().join("gone.gguf")));
     }
 
     #[test]

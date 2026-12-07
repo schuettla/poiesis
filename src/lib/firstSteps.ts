@@ -36,6 +36,17 @@ export function sizeLabel(mb: number): string {
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`;
 }
 
+/** What a download takes in all: the model and, if it can see, its vision file (`EYE-10`). */
+export function downloadMb(entry: Pick<CatalogEntry, "size_mb" | "mmproj_mb">): number {
+  return entry.size_mb + (entry.mmproj_mb ?? 0);
+}
+
+/** The size on a catalog card, saying how much of it is for images. */
+export function cardSize(entry: Pick<CatalogEntry, "size_mb" | "mmproj_mb">): string {
+  const total = sizeLabel(downloadMb(entry));
+  return entry.mmproj_mb ? `${total} · ${sizeLabel(entry.mmproj_mb)} of it to see images` : total;
+}
+
 /** One plain line about this PC: graphics card (if any) and memory. */
 export function computerLine(hw: HardwareProfile): string {
   const gpu = hw.gpus.find((g) => g.vram_mb) ?? hw.gpus[0];

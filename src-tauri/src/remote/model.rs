@@ -149,6 +149,7 @@ mod tests {
             quant: None,
             size_bytes: None,
             vision,
+            mmproj_path: None,
             role: role.into(),
             is_default: false,
             added_at: 0,
@@ -247,7 +248,6 @@ mod tests {
                 path: "C:/models/small.gguf".into(),
                 quant: None,
                 size_bytes: None,
-                vision: false,
             })
             .unwrap();
         db.set_setting(DEFAULT_CHAT_KEY, &added.id).unwrap();

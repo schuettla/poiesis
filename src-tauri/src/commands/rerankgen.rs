@@ -103,7 +103,6 @@ pub async fn install_rerank_engine_cmd(
                 path: dest.to_string_lossy().to_string(),
                 quant: Some("F16".into()),
                 size_bytes,
-                vision: false,
             },
             "rerank",
         )
@@ -239,7 +238,6 @@ pub async fn download_rerank_model_cmd(
             path: dest.to_string_lossy().to_string(),
             quant: Some("F16".into()),
             size_bytes,
-            vision: false,
         },
         "rerank",
     )

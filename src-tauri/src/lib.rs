@@ -385,6 +385,8 @@ pub fn run() {
             commands::models::list_github_models_cmd,
             commands::models::download_model_cmd,
             commands::models::add_local_model_cmd,
+            commands::models::set_model_vision_file_cmd,
+            commands::models::fetch_vision_file_cmd,
             commands::models::list_models_cmd,
             commands::models::delete_model_cmd,
             commands::models::set_default_model_cmd,

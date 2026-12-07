@@ -1652,6 +1652,7 @@ pub async fn run_delegation(
                     context_window: del.context_window,
                     read_only: del.read_only,
                     remote: del.remote,
+                    vision: del.vision,
                     max_steps,
                     timeout_secs: timeout_secs as u64,
                     engine: child.engine.map(|(offered, task)| crate::agent::background::EngineSpawn {
@@ -1750,6 +1751,7 @@ pub async fn run_delegation(
                 tier: crate::agent::tier::ModelTier::Full,
                 // `REM-4`: below a remote run, everything is remote.
                 remote: del.remote,
+                vision: del.vision,
             };
             // `TEAM-15`: nobody can answer a member's question while the coordinator waits for it here.
             let _in_foreground = child.seat.as_ref().map(|_| team::in_foreground(&child.run.id));

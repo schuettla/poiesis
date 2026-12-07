@@ -983,7 +983,6 @@ mod tests {
                     path: dir.path().join("gone.gguf").to_string_lossy().to_string(),
                     quant: None,
                     size_bytes: None,
-                    vision: true,
                 },
                 "decide",
             )
@@ -1006,7 +1005,6 @@ mod tests {
                     path: file.to_string_lossy().to_string(),
                     quant: None,
                     size_bytes: None,
-                    vision: true,
                 },
                 "decide",
             )
@@ -1065,7 +1063,6 @@ mod tests {
                 path: model.clone(),
                 quant: Some("Q4_K_M".into()),
                 size_bytes: None,
-                vision: true,
             },
             "decide",
         )

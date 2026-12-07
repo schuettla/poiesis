@@ -1,6 +1,6 @@
 //! Marketplace + library commands (Phase 3, MKT-1..6).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tauri::ipc::Channel;
 use tauri::State;
@@ -40,7 +40,8 @@ async fn with_fit(models: Vec<CatalogModel>) -> Cmd<Vec<CatalogEntry>> {
     Ok(models
         .into_iter()
         .map(|m| {
-            let fit = classify_fit(m.size_mb, &hw);
+            // `EYE-9`: the vision file sits in memory next to the weights.
+            let fit = classify_fit(m.size_mb + m.mmproj_mb, &hw);
             let speed = estimate_speed(m.size_mb, fit);
             CatalogEntry { model: m, fit, speed }
         })
@@ -99,6 +100,7 @@ fn filename_from_url(url: &str, fallback: &str) -> String {
 
 /// Download a GGUF (from the catalog or a user-supplied URL) into the local
 /// library with resume support + progress, then register it (MKT-3, MKT-5, MKT-6).
+/// `EYE-10`: a model that can see gets its vision file with it.
 #[tauri::command]
 pub async fn download_model_cmd(
     mgr: State<'_, RuntimeManager>,
@@ -106,24 +108,41 @@ pub async fn download_model_cmd(
     url: String,
     name: String,
     quant: Option<String>,
-    vision: Option<bool>,
+    mmproj_url: Option<String>,
     on_progress: Channel<DownloadProgress>,
 ) -> Cmd<ModelEntry> {
     let filename = filename_from_url(&url, &name.replace(' ', "-"));
     let dest = mgr.models_dir().join(&filename);
-    let dest_str = dest.to_string_lossy().to_string();
 
     // Serialize concurrent requests for the same destination (e.g. the model
     // view is left mid-download, the user comes back and clicks "Download"
     // again) so two streams never write to the same file at once.
     let _guard = mgr.lock_download(&dest).await;
 
+    let entry = fetch_model(&mgr, &db, &url, &dest, name, quant, &on_progress).await?;
+    match mmproj_url {
+        Some(eyes) if !entry.vision => Ok(add_eyes(&mgr, &db, entry, &eyes, &on_progress).await),
+        _ => Ok(entry),
+    }
+}
+
+async fn fetch_model(
+    mgr: &RuntimeManager,
+    db: &Db,
+    url: &str,
+    dest: &Path,
+    name: String,
+    quant: Option<String>,
+    on_progress: &Channel<DownloadProgress>,
+) -> Cmd<ModelEntry> {
+    let dest_str = dest.to_string_lossy().to_string();
+
     // Already registered by an earlier call — the common case for a repeat
     // click once the first request finished in the background. Registering it
     // again would add a duplicate row for the same file.
     let existing = db.find_model_by_path(&dest_str).map_err(err)?;
     if let Some(entry) = &existing {
-        let on_disk = std::fs::metadata(&dest).map(|m| m.len() as i64).ok();
+        let on_disk = std::fs::metadata(dest).map(|m| m.len() as i64).ok();
         match (on_disk, entry.size_bytes) {
             // Registered and the bytes match what was recorded — nothing to do.
             (Some(a), Some(b)) if a == b => return Ok(entry.clone()),
@@ -135,34 +154,92 @@ pub async fn download_model_cmd(
             // very concurrent-download bug this guard exists to prevent.
             // Resuming would append onto bytes we can't vouch for.
             (Some(_), Some(_)) => {
-                let _ = std::fs::remove_file(&dest);
+                let _ = std::fs::remove_file(dest);
             }
             // Gone from disk entirely — just fetch it again.
             (None, _) => {}
         }
     }
 
-    download_with_resume(&mgr.client, &url, &dest, "Getting your model ready", |p| {
+    download_with_resume(&mgr.client, url, dest, "Getting your model ready", |p| {
         let _ = on_progress.send(p);
     })
     .await
     .map_err(err)?;
 
-    let size_bytes = std::fs::metadata(&dest).map(|m| m.len() as i64).ok();
+    let size_bytes = std::fs::metadata(dest).map(|m| m.len() as i64).ok();
     if let Some(entry) = existing {
         // Repairing a row that already names this file — update it in place
         // rather than adding a second one beside it.
         db.set_model_size(&entry.id, size_bytes).map_err(err)?;
         return Ok(ModelEntry { size_bytes, ..entry });
     }
-    db.add_model(&NewModelEntry {
-        name,
-        path: dest_str,
-        quant,
-        size_bytes,
-        vision: vision.unwrap_or(false),
-    })
-    .map_err(err)
+    db.add_model(&NewModelEntry { name, path: dest_str, quant, size_bytes }).map_err(err)
+}
+
+/// The name a downloaded vision file is kept under. Many repos call theirs
+/// `mmproj-F16.gguf`, so a Hugging Face one carries its repo's name.
+fn vision_filename(url: &str) -> String {
+    let file = filename_from_url(url, "mmproj");
+    let repo = url
+        .strip_prefix("https://huggingface.co/")
+        .and_then(|rest| rest.split_once("/resolve/"))
+        .map(|(repo, _)| repo.replace('/', "-"));
+    match repo {
+        Some(repo) => format!("{repo}-{file}"),
+        None => file,
+    }
+}
+
+/// `EYE-10`: fetch the model's vision file and write it on the row. A failure here
+/// leaves a model that works and cannot see, so it is not an error of the download.
+async fn add_eyes(
+    mgr: &RuntimeManager,
+    db: &Db,
+    entry: ModelEntry,
+    url: &str,
+    on_progress: &Channel<DownloadProgress>,
+) -> ModelEntry {
+    let dest = mgr.models_dir().join(vision_filename(url));
+    let _guard = mgr.lock_download(&dest).await;
+    // Fetched under another name first, so a file under `dest` is always a whole one:
+    // asking the server to resume a finished file is an error.
+    if !dest.is_file() {
+        let part = dest.with_extension("gguf.part");
+        let fetched = download_with_resume(&mgr.client, url, &part, "Getting its eyes ready", |p| {
+            let _ = on_progress.send(p);
+        })
+        .await;
+        if let Err(why) = fetched.map_err(|e| e.to_string()).and_then(|_| std::fs::rename(&part, &dest).map_err(|e| e.to_string())) {
+            eprintln!("[models] the vision file of {} did not arrive: {why}", entry.name);
+            return entry;
+        }
+    }
+    if !gguf::is_vision_file(&dest) {
+        eprintln!("[models] the vision file of {} is not one", entry.name);
+        let _ = std::fs::remove_file(&dest);
+        return entry;
+    }
+    if db.set_model_vision_file(&entry.id, Some(&dest.to_string_lossy())).is_err() {
+        return entry;
+    }
+    db.get_model(&entry.id).ok().flatten().unwrap_or(entry)
+}
+
+/// The vision file that came with an imported model: the only `mmproj*.gguf` in its
+/// folder, which is how LM Studio and others lay them out. Two or more is a guess,
+/// so none is taken.
+fn vision_file_beside(model: &Path) -> Option<PathBuf> {
+    let mut found = std::fs::read_dir(model.parent()?)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+            name.starts_with("mmproj") && name.ends_with(".gguf") && p != model
+        });
+    let first = found.next()?;
+    (found.next().is_none() && gguf::is_vision_file(&first)).then_some(first)
 }
 
 /// Add a model already on disk by its file path (MKT-6 local import).
@@ -172,17 +249,59 @@ pub fn add_local_model_cmd(
     path: String,
     name: String,
     quant: Option<String>,
-    vision: Option<bool>,
 ) -> Cmd<ModelEntry> {
     let size_bytes = std::fs::metadata(&path).map(|m| m.len() as i64).ok();
-    db.add_model(&NewModelEntry {
-        name,
-        path,
-        quant,
-        size_bytes,
-        vision: vision.unwrap_or(false),
-    })
-    .map_err(err)
+    let eyes = vision_file_beside(Path::new(&path));
+    let entry = db.add_model(&NewModelEntry { name, path, quant, size_bytes }).map_err(err)?;
+    let Some(eyes) = eyes else { return Ok(entry) };
+    db.set_model_vision_file(&entry.id, Some(&eyes.to_string_lossy())).map_err(err)?;
+    Ok(db.get_model(&entry.id).map_err(err)?.unwrap_or(entry))
+}
+
+/// `EYE-10`: give a library model a vision file the person picked, or unlink it
+/// (`None`; the file stays). It takes effect the next time the model loads.
+#[tauri::command]
+pub fn set_model_vision_file_cmd(
+    mgr: State<'_, RuntimeManager>,
+    db: State<'_, Db>,
+    id: String,
+    path: Option<String>,
+) -> Cmd<ModelEntry> {
+    let gone = || PoiesisError::Message("That model is no longer in your library.".into());
+    let entry = db.get_model(&id).map_err(err)?.ok_or_else(gone)?;
+    if path.as_deref().is_some_and(|p| !gguf::is_vision_file(Path::new(p))) {
+        return Err(PoiesisError::Message(
+            "That isn't a vision file. Look for a .gguf with \"mmproj\" in its name.".into(),
+        ));
+    }
+    db.set_model_vision_file(&id, path.as_deref()).map_err(err)?;
+    mgr.note_vision_failed(Path::new(&entry.path), false);
+    db.get_model(&id).map_err(err)?.ok_or_else(gone)
+}
+
+/// `EYE-10`: a curated model downloaded before vision files came with it gets its
+/// own now, as a fresh download would. The window starts this by itself.
+#[tauri::command]
+pub async fn fetch_vision_file_cmd(
+    mgr: State<'_, RuntimeManager>,
+    db: State<'_, Db>,
+    id: String,
+    on_progress: Channel<DownloadProgress>,
+) -> Cmd<ModelEntry> {
+    let entry = db
+        .get_model(&id)
+        .map_err(err)?
+        .ok_or_else(|| PoiesisError::Message("That model is no longer in your library.".into()))?;
+    if entry.vision {
+        return Ok(entry);
+    }
+    let (url, _) = curated_vision_file(&recommended_catalog(), &entry)
+        .ok_or_else(|| PoiesisError::Message("I don't know a vision file for this model.".into()))?;
+    let after = add_eyes(&mgr, &db, entry, &url, &on_progress).await;
+    if !after.vision {
+        return Err(PoiesisError::Message("Its vision file didn't download. I'll try again next time.".into()));
+    }
+    Ok(after)
 }
 
 /// The other local servers' models that are in memory right now, which a chat
@@ -220,6 +339,9 @@ pub(crate) fn local_window(
     let path = std::path::Path::new(&entry.path);
     let meta = gguf::read_header(path);
     let bytes = std::fs::metadata(path).map(|m| m.len()).ok().or(entry.size_bytes.map(|n| n.max(0) as u64)).unwrap_or(0);
+    // `EYE-9`: the vision file takes memory like more weights.
+    let eyes = entry.mmproj_path.as_deref().and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len());
+    let bytes = bytes + eyes;
     let auto = choose_window(meta.as_ref(), hw, bytes, others, None);
     let set = tier::ctx_override(db, &entry.id);
     let window = set.map_or(auto, |_| choose_window(meta.as_ref(), hw, bytes, others, set));
@@ -246,6 +368,22 @@ pub struct ModelListing {
     tier: ModelTier,
     auto_tier: ModelTier,
     tier_set: Option<ModelTier>,
+    /// `EYE-9`: the engine could not start with its vision file, so it runs without.
+    vision_failed: bool,
+    /// `EYE-10`: a model downloaded before vision files came with it, whose vision file
+    /// can be fetched now: its size in MB.
+    vision_download_mb: Option<u64>,
+}
+
+/// `EYE-10`: the vision file of the curated model this library file was downloaded as,
+/// and its size. A model from before vision files came with the download is known by
+/// its file name, which is the curated download's own.
+fn curated_vision_file(catalog: &[CatalogModel], entry: &ModelEntry) -> Option<(String, u64)> {
+    let file = Path::new(&entry.path).file_name()?.to_str()?;
+    catalog.iter().find_map(|m| {
+        let url = m.mmproj_url.clone()?;
+        (filename_from_url(&m.url, "") == file).then_some((url, m.mmproj_mb))
+    })
 }
 
 #[tauri::command]
@@ -265,9 +403,16 @@ pub async fn list_models_cmd(
     // The first survey shells out, so it is taken off the reactor. Reading a
     // header is a small read, and is cached by file time.
     let hw = tauri::async_runtime::spawn_blocking(detect_hardware_cached).await.map_err(err)?;
+    let catalog = recommended_catalog();
     Ok(entries
         .into_iter()
-        .map(|entry| {
+        .map(|mut entry| {
+            let vision_failed = mgr.vision_failed(Path::new(&entry.path));
+            // A vision file the engine turned down is not fetched again.
+            let vision_download_mb = (entry.role == "chat" && !entry.vision && !vision_failed)
+                .then(|| curated_vision_file(&catalog, &entry).map(|(_, mb)| mb))
+                .flatten();
+            entry.vision &= !vision_failed;
             let w = local_window(&db, &hw, &entry, &others);
             let tools = gguf::takes_tools(w.meta.as_ref());
             let tier_set = tier::tier_override(&db, &entry.id);
@@ -284,6 +429,8 @@ pub async fn list_models_cmd(
                 tier: tier::tier_for(tools, Some(tier_window as usize), tier_set),
                 auto_tier: tier::tier_for(tools, Some(auto_tier_window as usize), None),
                 tier_set,
+                vision_failed,
+                vision_download_mb,
                 entry,
             }
         })
@@ -292,9 +439,17 @@ pub async fn list_models_cmd(
 
 /// Remove a model from the library and delete its file to reclaim space (MKT-5).
 #[tauri::command]
-pub fn delete_model_cmd(db: State<'_, Db>, id: String) -> Cmd<()> {
+pub fn delete_model_cmd(mgr: State<'_, RuntimeManager>, db: State<'_, Db>, id: String) -> Cmd<()> {
+    let eyes = db.get_model(&id).map_err(err)?.and_then(|m| m.mmproj_path);
     if let Some(path) = db.delete_model(&id).map_err(err)? {
         let _ = std::fs::remove_file(PathBuf::from(path));
+    }
+    // A vision file we fetched goes with the last model that uses it. One the person
+    // pointed us to, somewhere else, is theirs.
+    if let Some(eyes) = eyes {
+        if Path::new(&eyes).starts_with(mgr.models_dir()) && !db.vision_file_in_use(&eyes).map_err(err)? {
+            let _ = std::fs::remove_file(eyes);
+        }
     }
     Ok(())
 }
@@ -302,4 +457,62 @@ pub fn delete_model_cmd(db: State<'_, Db>, id: String) -> Cmd<()> {
 #[tauri::command]
 pub fn set_default_model_cmd(db: State<'_, Db>, id: String) -> Cmd<()> {
     db.set_default_model(&id).map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::gguf::fixture;
+
+    /// `EYE-10`: an imported model takes the one vision file next to it, and none when
+    /// there is a choice to make.
+    #[test]
+    fn an_imported_model_takes_the_vision_file_beside_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let model = tmp.path().join("gemma-Q4.gguf");
+        std::fs::write(&model, b"weights").unwrap();
+        assert_eq!(vision_file_beside(&model), None);
+
+        let eyes = tmp.path().join("mmproj-gemma-f16.gguf");
+        std::fs::write(&eyes, fixture::vision_file()).unwrap();
+        assert_eq!(vision_file_beside(&model), Some(eyes));
+
+        std::fs::write(tmp.path().join("mmproj-other.gguf"), fixture::vision_file()).unwrap();
+        assert_eq!(vision_file_beside(&model), None, "two: not ours to pick");
+    }
+
+    /// `EYE-10`: a curated model downloaded before vision files came with it is known by
+    /// its file name, wherever it is kept; a text model or a file of another name is not.
+    #[test]
+    fn an_older_download_finds_its_vision_file() {
+        let catalog = recommended_catalog();
+        let entry = |path: &str| ModelEntry {
+            id: "m".into(),
+            name: "m".into(),
+            path: path.into(),
+            quant: None,
+            size_bytes: None,
+            vision: false,
+            mmproj_path: None,
+            role: "chat".into(),
+            is_default: false,
+            added_at: 0,
+        };
+        let gemma = catalog.iter().find(|m| m.id.contains("gemma-3-4b")).expect("Gemma 3 4B is curated");
+        let file = filename_from_url(&gemma.url, "");
+        let found = curated_vision_file(&catalog, &entry(&format!("/models/{file}")));
+        assert_eq!(found, Some((gemma.mmproj_url.clone().unwrap(), gemma.mmproj_mb)));
+
+        let qwen = catalog.iter().find(|m| m.mmproj_url.is_none()).unwrap();
+        assert_eq!(curated_vision_file(&catalog, &entry(&filename_from_url(&qwen.url, ""))), None);
+        assert_eq!(curated_vision_file(&catalog, &entry("/models/my-own.gguf")), None);
+    }
+
+    #[test]
+    fn two_repos_vision_files_do_not_share_a_name() {
+        let url = |repo: &str| format!("https://huggingface.co/{repo}/resolve/main/mmproj-F16.gguf?download=true");
+        assert_eq!(vision_filename(&url("a/one-GGUF")), "a-one-GGUF-mmproj-F16.gguf");
+        assert_ne!(vision_filename(&url("a/one-GGUF")), vision_filename(&url("b/one-GGUF")));
+        assert_eq!(vision_filename("https://example.com/x/mmproj.gguf"), "mmproj.gguf");
+    }
 }

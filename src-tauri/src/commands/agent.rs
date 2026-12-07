@@ -39,6 +39,9 @@ pub(crate) struct TurnSetup {
     /// `TIER-3`: what this model can carry. Decided once here, so a typed turn, a
     /// resume and a scheduled run cannot disagree about it.
     pub(crate) tier: ModelTier,
+    /// `EYE-1`: whether this model can see images, decided here for the same
+    /// reason. `None` for a cloud model whose catalog has not been read yet.
+    pub(crate) vision: Option<bool>,
 }
 
 /// The long-lived handles a turn runs with, borrowed once. `execute_turn` and
@@ -119,7 +122,28 @@ pub(crate) async fn resolve_turn(
     };
 
     let tier = tier_of(mgr, db, target).await;
-    Ok(TurnSetup { endpoint, local_endpoint, model_name, context_window, tier })
+    let vision = vision_of(mgr, target).await;
+    Ok(TurnSetup { endpoint, local_endpoint, model_name, context_window, tier, vision })
+}
+
+/// `EYE-1`: can the model of this target see images?
+///
+/// - local: the running engine was started with a vision file;
+/// - cloud: what the provider's catalog said; before it has been read, what the
+///   model's name says (Anthropic, OpenAI), else `None`;
+/// - endpoint: the same guess from the name that the model list showed.
+pub(crate) async fn vision_of(mgr: &RuntimeManager, target: &ChatTarget) -> Option<bool> {
+    let model = target.model.as_deref().unwrap_or_default();
+    match target.provenance.as_deref() {
+        Some("cloud") => {
+            let provider = target.provider.as_deref().unwrap_or_default();
+            cloud::tier_facts(provider, model)
+                .and_then(|f| f.vision)
+                .or_else(|| cloud::sees_by_name(provider, model))
+        }
+        Some("endpoint") => Some(cloud::endpoints::guess_vision(model)),
+        _ => Some(mgr.engine_sees().await),
+    }
 }
 
 /// The window a cloud model's catalog entry or the person's own server declares.
@@ -228,7 +252,8 @@ pub(crate) async fn execute_turn(
         .resuming(plan)
         .with_options(options)
         .with_tier(setup.tier)
-        .with_remote(remote);
+        .with_remote(remote)
+        .with_vision(setup.vision.unwrap_or(false));
     let outcome = run_agent(
         &env.mgr.client,
         &setup.endpoint,

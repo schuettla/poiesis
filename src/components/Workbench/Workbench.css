@@ -1609,6 +1609,7 @@
 .wb-browser-offer-error {
   color: var(--danger);
 }
+.wb-browser-seen,
 .wb-browser-trail {
   margin: 8px 14px 0;
   font-family: var(--font-sans);

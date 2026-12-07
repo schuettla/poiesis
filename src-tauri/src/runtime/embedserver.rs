@@ -239,6 +239,7 @@ impl EmbedManager {
             ctx_size: EMBED_CTX_SIZE,
             n_gpu_layers: 0, // CPU-only, deliberate (EMB-1): never touches VRAM
             extra_args: embed_extra_args(),
+            mmproj: None,
         };
         let mut engine = spawn_engine(&config)?;
         wait_until_healthy(client, &mut engine, Duration::from_secs(60)).await?;

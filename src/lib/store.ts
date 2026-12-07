@@ -331,6 +331,8 @@ export interface AppState {
   focusedModelId: string | null;
   showModel: (id: string | null) => void;
   loadModelById: (id: string) => Promise<void>;
+  /** `EYE-UI-3`: give a local model a vision file, or take it away (`null`). */
+  setModelVisionFile: (id: string, path: string | null) => Promise<void>;
   stopEngine: () => Promise<void>;
 
   /** `MOD-3`/`MOD-4`: defaults across sources and the ordered favorites. */
@@ -428,6 +430,12 @@ export interface AppState {
    * library a second time). */
   modelDownloads: Record<string, number | "done">;
   downloadCatalogModel: (entry: api.CatalogEntry) => Promise<void>;
+  /** `EYE-10`: fetch the vision file of a model downloaded before it came with the
+   *  download. Its progress is `modelDownloads["eyes:" + id]`. */
+  fetchVisionFile: (id: string) => Promise<void>;
+  /** The same for every such model, once per app session, without asking: a model
+   *  that can see gets its eyes as a fresh download would. */
+  fetchVisionFiles: () => void;
 
   // conversations
   conversations: Conversation[];
@@ -1773,6 +1781,18 @@ const CLOUD_CTX: Record<string, number> = {
 /** Used before the engine reports its real window, and in browser preview. */
 const DEFAULT_LOCAL_CTX = 4096;
 
+/** `EYE-10`: models whose vision file was already fetched, or tried, this session. */
+const visionFetchTried = new Set<string>();
+
+/** `EYE-UI-3`: the running engine was started with what the model had then. Load it
+ *  again, and leave the chat on the model it was on. */
+async function reloadWithItsEyes(get: () => AppState, set: (s: Partial<AppState>) => void, id: string) {
+  const { loadedModelId, selectedModelId } = get();
+  if (loadedModelId !== id) return;
+  await get().loadModelById(id);
+  set({ selectedModelId });
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   bootstrapped: false,
   modelsLoaded: false,
@@ -1864,6 +1884,36 @@ export const useAppStore = create<AppState>((set, get) => ({
         persistPrefs(prefs);
       }
     }
+    get().fetchVisionFiles();
+  },
+
+  fetchVisionFile: async (id) => {
+    const key = `eyes:${id}`;
+    if (get().modelDownloads[key] !== undefined) return;
+    set((s) => ({ modelDownloads: { ...s.modelDownloads, [key]: 0 } }));
+    try {
+      await api.fetchVisionFile(id, (p) => {
+        const pct = p.total ? Math.round((p.received / p.total) * 100) : 0;
+        set((s) => ({ modelDownloads: { ...s.modelDownloads, [key]: pct } }));
+      });
+    } finally {
+      set((s) => {
+        const { [key]: _, ...rest } = s.modelDownloads;
+        return { modelDownloads: rest };
+      });
+    }
+    await get().refreshLibrary();
+    await reloadWithItsEyes(get, set, id);
+  },
+
+  fetchVisionFiles: () => {
+    for (const m of get().libraryModels) {
+      if (!m.vision_download_mb || visionFetchTried.has(m.id)) continue;
+      visionFetchTried.add(m.id);
+      get()
+        .fetchVisionFile(m.id)
+        .catch((e) => console.warn(`[models] the vision file of ${m.name} did not arrive:`, e));
+    }
   },
 
   modelDownloads: {},
@@ -1876,9 +1926,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({ modelDownloads: { ...s.modelDownloads, [entry.id]: 0 } }));
     try {
       await api.downloadModel(
-        { url: entry.url, name: entry.name, quant: entry.quant, vision: entry.vision },
+        { url: entry.url, name: entry.name, quant: entry.quant, mmprojUrl: entry.mmproj_url ?? undefined },
         (p) => {
-          const pct = p.total ? Math.round((p.received / p.total) * 100) : 0;
+          const part = p.total ? p.received / p.total : 0;
+          // `EYE-10`: a model and its vision file share one bar, so it fills once.
+          const eyes = entry.mmproj_mb ?? 0;
+          const done = p.label === "Getting its eyes ready" ? entry.size_mb + eyes * part : entry.size_mb * part;
+          const pct = Math.round(eyes ? (done / (entry.size_mb + eyes)) * 100 : part * 100);
           set((s) => ({ modelDownloads: { ...s.modelDownloads, [entry.id]: pct } }));
         }
       );
@@ -2021,6 +2075,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     })();
     inflightLoad = { id, promise };
     return promise;
+  },
+
+  setModelVisionFile: async (id, path) => {
+    await api.setModelVisionFile(id, path);
+    await get().refreshLibrary();
+    await reloadWithItsEyes(get, set, id);
   },
 
   stopEngine: async () => {

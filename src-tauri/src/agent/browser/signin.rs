@@ -489,7 +489,7 @@ mod tests {
         fill(page, "password", "hunter2!Pass").await.unwrap();
 
         // The picture has the two fields painted over, and the rest of the page is left alone.
-        let shot = shoot(&session, dir.path(), false).await.unwrap();
+        let shot = shoot(page, dir.path(), false).await.unwrap();
         let img = image::open(&shot).unwrap().to_rgba8();
         let (x, y) = {
             let b = page.find_element("[data-poiesis-fill=password]").await.unwrap().bounding_box().await.unwrap();
@@ -497,6 +497,14 @@ mod tests {
         };
         assert_eq!(img.get_pixel(x, y).0, [40, 40, 40, 255], "the password field is covered");
         assert_ne!(img.get_pixel(img.width() - 5, img.height() - 5).0, [40, 40, 40, 255], "the rest is not");
+
+        // `EYE-7`: on a long page with a filled field, "the whole page" is what is on screen,
+        // where the painting-over is known to land.
+        page.evaluate("document.body.style.height = '4000px'").await.unwrap();
+        let long = shoot(page, dir.path(), true).await.unwrap();
+        let long = image::open(&long).unwrap().to_rgba8();
+        assert_eq!(long.dimensions(), img.dimensions());
+        assert_eq!(long.get_pixel(x, y).0, [40, 40, 40, 255], "the password field is still covered");
 
         enter_in(page, "password").await.unwrap();
         wait_for(Duration::from_secs(5), || async move { !password_field_shown(page).await }).await;

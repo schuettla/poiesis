@@ -15,7 +15,7 @@ use crate::runtime::hardware::{detect_hardware, detect_hardware_cached, Hardware
 use crate::runtime::manifest::{select_runtime, Backend, RuntimeSelection, PINNED_BUILD_TAG};
 use crate::runtime::process::{EngineConfig, EngineStatus};
 use crate::runtime::proxy::{stream_completion, StreamEvent};
-use crate::runtime::window::load_shrinking;
+use crate::runtime::window::load_seeing;
 use crate::runtime::{DecideManager, EmbedManager, RerankManager, RuntimeManager};
 use crate::PoiesisError;
 
@@ -182,6 +182,8 @@ async fn load_with_window(
 ) -> Cmd<EngineStatus> {
     let hw = tauri::async_runtime::spawn_blocking(detect_hardware_cached).await.map_err(err)?;
     let entry = db.find_model_by_path(&model_path.to_string_lossy()).map_err(err)?;
+    // `EYE-9`: the model's vision file, if it has one that is still there.
+    let eyes = entry.as_ref().filter(|e| e.vision).and_then(|e| e.mmproj_path.as_ref()).map(PathBuf::from);
     let (window, shrink) = match (asked, entry) {
         (Some(n), _) => (n, false),
         (None, Some(entry)) => {
@@ -192,18 +194,20 @@ async fn load_with_window(
         // Not in the library (loaded by path): nothing to read it against.
         (None, None) => (crate::runtime::window::DEFAULT_WINDOW, false),
     };
-    let (status, _) = load_shrinking(window, shrink, |ctx_size| {
+    let (status, without_eyes) = load_seeing(eyes, window, shrink, |ctx_size, mmproj| {
         let config = EngineConfig {
             server_binary: server_binary.clone(),
             model_path: model_path.clone(),
             ctx_size,
             n_gpu_layers,
             extra_args: Vec::new(),
+            mmproj,
         };
         async move { mgr.load_model(config).await }
     })
     .await
     .map_err(err)?;
+    mgr.note_vision_failed(&model_path, without_eyes);
     // From here the engine keeps itself alive (HEAL-1).
     crate::runtime::watchdog::spawn(app, mgr.generation());
     Ok(status)

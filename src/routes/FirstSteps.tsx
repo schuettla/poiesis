@@ -8,7 +8,7 @@ import {
   type HardwareProfile,
 } from "../lib/api";
 import { useAppStore } from "../lib/store";
-import { canChatNow, computerLine, filenameOf, pickFirstModel, sizeLabel } from "../lib/firstSteps";
+import { canChatNow, computerLine, downloadMb, filenameOf, pickFirstModel, sizeLabel } from "../lib/firstSteps";
 import VoiceStep from "../components/Onboarding/VoiceStep";
 import "./Surface.css";
 import "./Models.css";
@@ -141,7 +141,7 @@ export default function FirstSteps() {
               <h3 className="fs-sub">What you need</h3>
               <ul className="fs-needs">
                 <li>An internet connection, only for the download.</li>
-                <li>{pick ? `About ${sizeLabel(pick.size_mb)} of free disk space.` : "Some free disk space."}</li>
+                <li>{pick ? `About ${sizeLabel(downloadMb(pick))} of free disk space.` : "Some free disk space."}</li>
                 <li>A few minutes. It depends on your connection.</li>
                 <li>Nothing else. No account, no key, no payment.</li>
               </ul>
@@ -165,7 +165,7 @@ export default function FirstSteps() {
                     <strong>Download a model that fits</strong>
                     <span>
                       {pick
-                        ? `${pick.name}, ${sizeLabel(pick.size_mb)}. Free, private, stays on this computer.`
+                        ? `${pick.name}, ${sizeLabel(downloadMb(pick))}. Free, private, stays on this computer.`
                         : catalog
                           ? "Nothing in the free list fits this computer."
                           : "Looking for the best one…"}

@@ -74,6 +74,12 @@ pub struct ToolContext<'a> {
     /// `REM-4`: the turn came from a phone or a chat. Tools that change something ask even where
     /// the person's settings would let them run.
     pub remote: bool,
+    /// `EYE-1`: the model can be shown a picture this call takes.
+    pub vision: bool,
+    /// `EYE-6`: it was shown one earlier in this run and turned it down.
+    pub pictures_refused: bool,
+    /// `EYE-2`: the picture this call has for the model. Set with [`set_view`].
+    pub view: Mutex<Option<std::path::PathBuf>>,
     /// Whether this call has already emitted a render (RND-3). One context is
     /// built per tool call, so this enforces "one render per tool call" here
     /// rather than trusting every toolset to remember it.
@@ -121,6 +127,14 @@ pub struct ToolContext<'a> {
     /// When the run began, in epoch milliseconds: what "this run" means for
     /// `changes` (`COD-11`).
     pub run_started_at: i64,
+}
+
+/// `EYE-2`: show the model this picture with the call's result. Does nothing for a
+/// model that cannot see, so a tool does not have to ask twice.
+pub fn set_view(ctx: &ToolContext<'_>, path: &std::path::Path) {
+    if ctx.vision {
+        *ctx.view.lock().unwrap() = Some(path.to_path_buf());
+    }
 }
 
 /// Set this call's timeline result line (see `ToolContext::step_note`). Last
@@ -823,7 +837,6 @@ mod tests {
                 path: file.to_string_lossy().to_string(),
                 quant: None,
                 size_bytes: None,
-                vision: true,
             },
             "decide",
         )

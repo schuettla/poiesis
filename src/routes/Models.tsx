@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { open as openFile } from "@tauri-apps/plugin-dialog";
 import {
   detectHardware,
   recommendedCatalog,
@@ -18,6 +19,7 @@ import { useAppStore } from "../lib/store";
 import type { Model } from "../lib/types";
 import { isMediaModel, isChatModel, favoriteTabOf, defaultFor, type FavoriteTab } from "../lib/modelPrefs";
 import { classifyModelLink, noGgufMessage } from "../lib/addLink";
+import { cardSize, downloadMb } from "../lib/firstSteps";
 import {
   CatalogRow,
   FavoritesSection,
@@ -453,7 +455,10 @@ function LocalRow({
   useDisabled,
   onDelete,
   onMadeDefault,
+  entry,
 }: {
+  /** The library row, for a chat model: what it has to see with (`EYE-UI-3`). */
+  entry?: ModelEntry;
   model: Model;
   details: string;
   path: string;
@@ -473,6 +478,35 @@ function LocalRow({
   const { focused, ref } = useFocusedRow(model, setOpen);
   const isDefault = defaultFor(prefs, favoriteTabOf(model)) === model.id;
   const active = model.id === selectedModelId;
+  const setVisionFile = useAppStore((s) => s.setModelVisionFile);
+  const fetchVisionFile = useAppStore((s) => s.fetchVisionFile);
+  // `EYE-10`: a model from before vision files came with the download gets its own.
+  const eyes = useAppStore((s) => (entry ? s.modelDownloads[`eyes:${entry.id}`] : undefined));
+  const [visionError, setVisionError] = useState<string | null>(null);
+
+  const downloadVisionFile = async (id: string) => {
+    setVisionError(null);
+    try {
+      await fetchVisionFile(id);
+    } catch (e) {
+      setVisionError(String(e).replace(/^Error: /, ""));
+    }
+  };
+
+  const changeVisionFile = async (id: string, pick: boolean) => {
+    setVisionError(null);
+    try {
+      let file: string | null = null;
+      if (pick) {
+        const picked = await openFile({ multiple: false, filters: [{ name: "Vision file", extensions: ["gguf"] }] });
+        if (typeof picked !== "string") return;
+        file = picked;
+      }
+      await setVisionFile(id, file);
+    } catch (e) {
+      setVisionError(String(e).replace(/^Error: /, ""));
+    }
+  };
 
   return (
     <div className={`model-row-wrap ${highlight || focused ? "just-added" : ""}`} ref={ref}>
@@ -516,14 +550,46 @@ function LocalRow({
           </button>
         </span>
       </div>
+      {entry?.vision_failed && <p className="model-row-note">Couldn't load its vision file; it runs without images.</p>}
+      {typeof eyes === "number" && (
+        <p className="model-row-note" role="status">
+          Downloading its vision file so it can see images… {eyes}%
+        </p>
+      )}
+      {visionError && (
+        <p className="model-row-note error" role="alert">
+          {visionError}
+        </p>
+      )}
       {open && (
         <div className="model-row-details">
           {hasTierControls(model) && <TierControls model={model} />}
           <span>{details}</span>
           <span className="model-row-path">{path}</span>
-          <button className="btn-text danger" onClick={onDelete}>
-            Delete from this PC
-          </button>
+          <span className="model-row-tools">
+            {entry?.vision_download_mb && eyes === undefined && (
+              <button className="btn-text" onClick={() => void downloadVisionFile(entry.id)}>
+                Download its vision file ({formatSize(entry.vision_download_mb)})
+              </button>
+            )}
+            {entry && !entry.vision && (
+              <button className="btn-text" onClick={() => void changeVisionFile(entry.id, true)}>
+                Add a vision file…
+              </button>
+            )}
+            {entry?.mmproj_path && (
+              <button
+                className="btn-text"
+                title="The file stays on this PC."
+                onClick={() => void changeVisionFile(entry.id, false)}
+              >
+                Remove the vision file
+              </button>
+            )}
+            <button className="btn-text danger" onClick={onDelete}>
+              Delete from this PC
+            </button>
+          </span>
         </div>
       )}
     </div>
@@ -599,6 +665,7 @@ function LocalChatGroup({
                 .filter(Boolean)
                 .join(" · ")}
               path={e.path}
+              entry={e}
               inStore
               highlight={added?.id === e.id}
               useLabel={loading ? loadingModel?.label : undefined}
@@ -792,7 +859,7 @@ function FirstRun({
         {firstPick ? (
           <>
             <p className="first-run-body">
-              For this PC we recommend <strong>{firstPick.name}</strong> ({formatSize(firstPick.size_mb)}
+              For this PC we recommend <strong>{firstPick.name}</strong> ({formatSize(downloadMb(firstPick))}
               ). {FIT_LABEL[firstPick.fit]}. Free, private, and it works offline.
             </p>
             {progress[firstPick.id] !== undefined && progress[firstPick.id] !== "done" ? (
@@ -867,7 +934,7 @@ function RecommendedChat({
             chips={entry.vision ? ["Sees images"] : []}
             fit={entry.fit}
             fitLabel={FIT_LABEL[entry.fit]}
-            size={formatSize(entry.size_mb)}
+            size={cardSize(entry)}
             details={[entry.quant, entry.speed, entry.license ?? ""]}
             state={state}
             onDownload={() => download(entry)}
@@ -1015,7 +1082,7 @@ function LinkChat({
             </div>
             <div className="quant-detail">
               <span className={`fit-badge fit-${file.fit}`}>{FIT_LABEL[file.fit]}</span>
-              <span className="model-size">{formatSize(file.size_mb)}</span>
+              <span className="model-size">{cardSize(file)}</span>
               <details className="model-details inline">
                 <summary>Details</summary>
                 <span className="model-speed">
