@@ -12,7 +12,8 @@
 use serde::Serialize;
 use tauri::State;
 
-use crate::commands::embedgen::embed_texts_or_none;
+use crate::commands::embedgen::{current_space_id, embed_texts_or_none};
+use crate::runtime::embedserver::EmbedInput;
 use crate::db::episodes::{Episode, EPISODE_SCOPE};
 use crate::db::vectors::{NewVector, ScopeSearch};
 use crate::db::Db;
@@ -119,14 +120,14 @@ pub async fn last_time_cmd(
     if !db.list_messages_window(&conversation_id, 1).unwrap_or_default().is_empty() {
         return Ok(None);
     }
-    let Ok(Some(model)) = db.default_model_by_role("embed") else { return Ok(None) };
+    let Some(space_id) = current_space_id(&db) else { return Ok(None) };
 
     // The same round trip embeds the query and whatever episodes have no vector
-    // yet, as recall does for memory.
+    // yet, as recall does for memory. `EMR-3`: the message is the question.
     let missing: Vec<(String, String)> =
-        db.episodes_missing_vector(&model.name).unwrap_or_default().into_iter().take(BACKFILL).collect();
-    let mut texts = vec![text];
-    texts.extend(missing.iter().map(|(_, t)| t.clone()));
+        db.episodes_missing_vector(&space_id).unwrap_or_default().into_iter().take(BACKFILL).collect();
+    let mut texts = vec![EmbedInput::query(text)];
+    texts.extend(missing.iter().map(|(_, t)| EmbedInput::document(None, t.clone())));
     let Some((vectors, model_name, dim)) = embed_texts_or_none(&mgr, &embed_mgr, &db, &texts).await else {
         return Ok(None);
     };

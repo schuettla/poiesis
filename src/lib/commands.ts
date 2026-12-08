@@ -1005,7 +1005,7 @@ export const HANDLERS: Record<string, Handler> = {
     });
     await s.refreshMemoryContext();
     s.noteGlobalFactChange();
-    void s.maybeOfferRecall();
+    void s.maybeOfferEmbed();
     return done(`remembered “${saved.description}”`);
   },
   forget: async (args, s) => {

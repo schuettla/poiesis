@@ -33,14 +33,20 @@ const TABLE: &[(&str, ModelFacts)] = &[
     ("gpt-4o", ModelFacts { prompt_per_mtok: 2.5, output_per_mtok: 10.0, context_window: 128_000 }),
     ("gpt-4.1-mini", ModelFacts { prompt_per_mtok: 0.4, output_per_mtok: 1.6, context_window: 1_000_000 }),
     ("gpt-4.1", ModelFacts { prompt_per_mtok: 2.0, output_per_mtok: 8.0, context_window: 1_000_000 }),
+    // OpenAI embedding models (`EMR-2`), developers.openai.com 2026-12-07.
+    ("text-embedding-3-small", ModelFacts { prompt_per_mtok: 0.02, output_per_mtok: 0.0, context_window: 8192 }),
+    ("text-embedding-3-large", ModelFacts { prompt_per_mtok: 0.13, output_per_mtok: 0.0, context_window: 8192 }),
 ];
 
 /// The facts for a model id, matched on the longest prefix that fits. `None`
 /// means we do not know — never "it is free".
 pub fn facts_for(model: &str) -> Option<ModelFacts> {
     // The id may be namespaced (`anthropic/claude-sonnet-4-5`), so match on any
-    // segment boundary rather than only the start of the string.
-    let needle = model.rsplit('/').next().unwrap_or(model).to_lowercase();
+    // segment boundary rather than only the start of the string. An embedding
+    // space id (`openai:text-embedding-3-small@768`) loses its source first; a
+    // colon anywhere else is a variant (`…:thinking`) of the model before it.
+    let bare = ["openai:", "openrouter:"].iter().find_map(|p| model.strip_prefix(p)).unwrap_or(model);
+    let needle = bare.rsplit('/').next().unwrap_or(bare).to_lowercase();
     TABLE
         .iter()
         .filter(|(prefix, _)| needle.starts_with(prefix))
@@ -68,6 +74,17 @@ mod tests {
         let a = facts_for("anthropic/claude-sonnet-4-5-20250929").unwrap();
         let b = facts_for("claude-sonnet-4-5").unwrap();
         assert_eq!(a.prompt_per_mtok, b.prompt_per_mtok);
+    }
+
+    /// A variant suffix keeps its model's row, and an embedding space id finds
+    /// its model's row through its source and size.
+    #[test]
+    fn variants_and_embedding_space_ids_find_their_model() {
+        let base = facts_for("claude-sonnet-4-5").unwrap().prompt_per_mtok;
+        assert_eq!(facts_for("anthropic/claude-sonnet-4-5:thinking").unwrap().prompt_per_mtok, base);
+        for space in ["openai:text-embedding-3-small@768", "openrouter:openai/text-embedding-3-small@1536"] {
+            assert_eq!(facts_for(space).unwrap().prompt_per_mtok, 0.02, "{space}");
+        }
     }
 
     /// The longest prefix wins, or every `gpt-4o-mini` would be billed as a

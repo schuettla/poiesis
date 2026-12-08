@@ -11,7 +11,8 @@ use tauri::State;
 use crate::autonomy::{autonomy_gate, Rung};
 use crate::cloud::{drive_turn, ChatEndpoint};
 use crate::commands::agent::{build_remote_endpoint, ChatTarget};
-use crate::commands::embedgen::embed_texts_or_none;
+use crate::commands::embedgen::{current_space_id, embed_texts_or_none};
+use crate::runtime::embedserver::EmbedInput;
 use crate::db::vectors::NewVector;
 use crate::db::{ChangeProposal, Db, SearchHit};
 use crate::memory::belief::Outcome;
@@ -113,7 +114,7 @@ fn wholesale(db: &Db, mem: &MemoryStore, project: Option<&str>, persona: Option<
 }
 
 /// Embed `query`, backfill any fact/lesson missing a vector under the
-/// current recall model in the same round trip (SEM-1/SEM-2), then retrieve.
+/// current embedding model in the same round trip (SEM-1/SEM-2), then retrieve.
 /// Degrades to `index_markdown` unchanged whenever an embedder isn't ready —
 /// no model, no engine, or a failed request (EMB-5, SEM-4).
 ///
@@ -215,14 +216,15 @@ async fn recalled(
 ) -> RecallResult {
     backfill_scope(mgr, db, mem).await;
 
-    let Ok(Some(model)) = db.default_model_by_role("embed") else {
+    let Some(space_id) = current_space_id(db) else {
         return wholesale(db, mem, project, persona);
     };
     let query = query.to_string();
 
-    let missing = mem.missing_vector_texts(db, &model.name);
-    let mut texts = vec![query.clone()];
-    texts.extend(missing.iter().map(|(_, _, t)| t.clone()));
+    // `EMR-3`: the turn is the question, the notes are what it should find.
+    let missing = mem.missing_vector_texts(db, &space_id);
+    let mut texts = vec![EmbedInput::query(query.clone())];
+    texts.extend(missing.iter().map(|(_, name, t)| EmbedInput::document(Some(name), t.clone())));
 
     let Some((vectors, model_name, dim)) = embed_texts_or_none(mgr, embed_mgr, db, &texts).await
     else {

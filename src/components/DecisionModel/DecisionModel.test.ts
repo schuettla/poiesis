@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CalibrationReport, DecideStatus } from "../../lib/api";
-import { barText, calibrationSummary, calibrationText, fitText, panelState, statusLine } from "./DecisionModel";
+import { calibrationSummary, calibrationText, fitText, panelState, statusLine } from "./DecisionModel";
 
 const status = (over: Partial<DecideStatus> = {}): DecideStatus => ({
   state: "idle",
@@ -109,12 +109,5 @@ describe("calibrationSummary (CTL-4)", () => {
       "Measured for 1 of 2 questions. For the rest a quick decision can only make me more careful."
     );
     expect(calibrationSummary([fitted(true), fitted(true)])).toContain("every question");
-  });
-});
-
-describe("barText (CTL-1)", () => {
-  it("shows one number when the two bars are the same, both when they are not", () => {
-    expect(barText({ act_at_calibrated: 0.5, act_at_uncalibrated: 0.5 })).toBe("0.50");
-    expect(barText({ act_at_calibrated: 0.15, act_at_uncalibrated: 0.05 })).toBe("0.15 (0.05 until measured)");
   });
 });

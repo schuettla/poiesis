@@ -1,13 +1,77 @@
 # Poiesis Agent
 
-A **local-first, agentic desktop LLM application** for Windows, macOS (Apple
-Silicon) and Linux. Chat with local
-models that run entirely on your machine, give the assistant real capabilities
-(files, folder reading, web search, code execution, image generation, your
-connected apps, the coding agents you already have installed), talk to it out
-loud, reach it from your phone or from Telegram when you are away from the
-desk, and optionally bring your own cloud API keys — all in a calm, editorial
-"Paper / Slate" interface.
+**The agent that tends to itself.** Poiesis Agent is a local-first desktop agent
+for Windows, macOS (Apple Silicon) and Linux. It runs models on your own
+computer, works with your files, your browser and your apps, remembers what it
+learns about you, and shows you every change it makes to itself. Add your own
+cloud key if you want a hosted model too. Free, under the MIT license.
+
+**[Download](#download)** · **[Features](#features)** · **[Privacy](#privacy--security)** · **[Build it yourself](#quick-start)**
+
+<p align="center">
+  <img src="public/screenshots/4-desktop-answer.png" width="100%" alt="The Poiesis window: a question about an invoice, the answer found in the attached folder, and a note that the agent will remember where invoices are, with Undo." />
+</p>
+<p align="center"><em>Ask about your own files. When it learns something, it says so, and you can undo it.</em></p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="public/screenshots/2-chat-running.png" alt="A chat where the agent searches, reads and edits files, one step per line." />
+      <p><strong>Watch it work.</strong> Every step is shown. Local and cloud models share one chat.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="public/screenshots/11-vault.png" alt="The Vault page: saved website logins on the left, one login and its history on the right." />
+      <p><strong>It signs in for you.</strong> The model never sees your password.</p>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="public/screenshots/5-phone-home.png" width="260" alt="Phone app home screen: one step waiting for your yes, then your chats." />
+  &nbsp;
+  <img src="public/screenshots/6-phone-ask.png" width="260" alt="Phone app: Poiesis asks before it moves a file." />
+  &nbsp;
+  <img src="public/screenshots/7-phone-voice.png" width="260" alt="Phone app: voice input is listening." />
+</p>
+<p align="center"><em>Your desktop agent on your phone: answer its questions, or just talk to it. The Android app is built from source for now.</em></p>
+
+## Why Poiesis
+
+- **Your computer, your data.** Chat with local models. Your memory is plain
+  markdown files you can open, edit and delete.
+- **It looks after itself.** It learns from its mistakes, sets damaged files
+  aside, and puts back a change to itself that made it worse. You decide what it
+  may change.
+- **It does real work.** Files and folders, code and tests, web search, a
+  [browser with a password Vault](#the-browser-and-the-vault), mail, connected
+  apps and [your own MCP servers](#your-own-mcp-servers-settings--apps--mcp-servers).
+- **A whole team if you need one.** Helper agents, [personas and teams](#personas-and-teams-settings--personas--teams),
+  and handover to [Claude Code, Codex and OpenCode](#handing-work-to-agent-apps-you-already-have).
+- **It asks before it matters.** By default it asks before it changes a file,
+  sends, buys or opens a new website. Folders stay closed until you open them.
+- **With you when you are away.** [Scheduled tasks](#tasks-scheduled-work), a
+  [phone app or Telegram bot](#reach-it-from-your-phone-settings--remote), and
+  [voice](#talking-to-it) that runs on your own processor.
+
+## Download
+
+**[Download the latest release](https://github.com/schuettla/poiesis/releases/latest)**
+and pick the file for your system:
+
+| System | File | Notes |
+|---|---|---|
+| **Windows** 10 or 11, 64-bit | `…_x64-setup.exe` (or `…_x64_en-US.msi`) | The installer isn't code-signed yet, so Windows may show "Windows protected your PC". Choose **More info → Run anyway**. |
+| **macOS** on Apple Silicon (M1 or newer) | `…_aarch64.dmg` | Not notarised by Apple. The first time, open it from **System Settings → Privacy & Security → Open Anyway** (or `xattr -dr com.apple.quarantine "/Applications/Poiesis Agent.app"`). Intel Macs aren't supported. |
+| **Linux**, 64-bit, glibc 2.39 or newer (Ubuntu 24.04 or newer) | `…_amd64.AppImage` or `…_amd64.deb` | Make the AppImage executable (`chmod +x`) first. Saving keys needs a Secret Service (GNOME Keyring or KWallet). |
+
+Installed copies check for newer releases themselves and always ask before
+installing one. The AppImage replaces itself without a password; the `.deb`
+installs through `pkexec`, so Linux asks for your password on each update. The
+macOS and Linux builds are new and have had less testing than Windows.
+
+To build it yourself instead, see Quick start below.
+
+## Where the name comes from
 
 **Poiesis Agent** takes its name from *autopoiesis* (Maturana & Varela): a
 system that continuously produces and repairs the components that constitute
@@ -60,45 +124,6 @@ looking for. What it may change without asking is set per class in
 
 ---
 
-## Tech
-
-- **Shell:** Tauri v2 (Rust backend + system WebView)
-- **Frontend:** React 18 + TypeScript + Vite + Zustand
-- **Local engine:** externally-managed, prebuilt `llama-server` (llama.cpp) over loopback HTTP
-- **Embedding + reranking engines:** prebuilt, CPU-only, lazily started and idle-stopped
-- **Decision engine:** a small "decision model" (Clef-flash, 9B) on the same `llama-server` binary, or OpenRouter's decision models in the cloud — answers yes/no/pick-one questions in tens of milliseconds
-- **Image engine:** prebuilt `stable-diffusion.cpp` (downloaded on demand)
-- **Voice:** `sherpa-onnx` in-process — speech recognition and synthesis on your CPU, no cloud model
-- **Remote:** an Android companion app (Tauri 2) linked to the desktop over [iroh](https://iroh.computer) (end-to-end encrypted, through n0's free relays), and a Telegram bot over the plain Bot API (an outgoing long poll, no server, no open port)
-- **Agent apps:** Claude Code, Codex and OpenCode, driven headless over their own stdio protocols (stream-JSON, `app-server`, ACP)
-- **Connected apps:** Composio Connect (one hosted MCP endpoint, your own `ck_` key) beside any MCP server you add yourself
-- **Storage:** embedded SQLite (FTS5 full-text search + a vector store), plus markdown for the agent's memory
-- **Secrets:** OS credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service) — never in files or the database
-
-**How the agent actually works** — the loop, the toolsets, prompt assembly,
-consent, agent apps, connected apps, the decision engine and the event
-protocol — is written up in [docs/AGENT_HARNESS.md](docs/AGENT_HARNESS.md).
-
----
-
-## Download
-
-**[Download the latest release](https://github.com/schuettla/poiesis/releases/latest)**
-and pick the file for your system:
-
-| System | File | Notes |
-|---|---|---|
-| **Windows** 10 or 11, 64-bit | `…_x64-setup.exe` (or `…_x64_en-US.msi`) | The installer isn't code-signed yet, so Windows may show "Windows protected your PC". Choose **More info → Run anyway**. |
-| **macOS** on Apple Silicon (M1 or newer) | `…_aarch64.dmg` | Not notarised by Apple. The first time, open it from **System Settings → Privacy & Security → Open Anyway** (or `xattr -dr com.apple.quarantine "/Applications/Poiesis Agent.app"`). Intel Macs aren't supported. |
-| **Linux**, 64-bit, glibc 2.39 or newer (Ubuntu 24.04 or newer) | `…_amd64.AppImage` or `…_amd64.deb` | Make the AppImage executable (`chmod +x`) first. Saving keys needs a Secret Service (GNOME Keyring or KWallet). |
-
-Installed copies check for newer releases themselves and always ask before
-installing one. The AppImage replaces itself without a password; the `.deb`
-installs through `pkexec`, so Linux asks for your password on each update. The
-macOS and Linux builds are new and have had less testing than Windows.
-
-To build it yourself instead, see Quick start below.
-
 ## Quick start
 
 ```sh
@@ -125,7 +150,7 @@ window. From there:
 6. Everything else lives behind the **cog** at the bottom of the left rail:
    General, **Models** (what you can use), **Providers** (where it comes from),
    **Runtime** (what runs on this PC), **External agents**, Tools, **Skills**,
-   **Apps**, **Remote** (your phone and Telegram), **Self** (memory, lessons,
+   **Apps**, **Vault** (website logins), **Remote** (your phone and Telegram), **Self** (memory, lessons,
    health, autonomy), **Tasks** (scheduled work), Mail, Activity, Usage,
    **Experiments**, Working dir and About.
 
@@ -554,8 +579,13 @@ When the best it can find is weak, it says so instead of dressing a guess up as
 an answer. It can also **group duplicates and near-duplicates** (images by how
 they look, documents by what they say) — grouping only; it never deletes
 anything. Optionally, a second local engine **re-reads the best candidates** more
-carefully before answering (Settings → Recall → *Sharper*). Nothing is uploaded
-— both engines run on your machine.
+carefully before answering (Settings → General → Embedding → *Sharper*, or
+Runtime → Embedding in Everything mode). Nothing is uploaded: both engines run
+on your machine.
+
+The matching is done by the **embedding model** (called "Recall" in earlier
+versions). New installs get **EmbeddingGemma 2** (about 310 MB, more than 100
+languages). Qwen3-Embedding and two small English models are also offered.
 
 ### Tasks (scheduled work)
 Work the agent does on its own schedule, hourly through weekly:
@@ -598,7 +628,7 @@ that leaves your device or runs code defaults **off**:
 | **Run project tasks** | off | Runs a project's declared build, check, test and lint tasks in its folder, with a time limit, memory and process caps, and secret-looking environment variables left out. Not a full sandbox: a task can reach the network and write where your account can. See [Working on code](#working-on-code) |
 | **Scripts calling tools** | off | Lets a snippet the agent wrote call the same tools it has, so a job over many items is one script instead of one model turn each. Every call it makes appears in the timeline, indented under the script, and still asks whatever it would normally ask |
 | **Mail** | off | Reads, searches and sends over an account you connect directly (IMAP/SMTP, no relay). Sending always asks first |
-| **Browser** | off | Opens pages and clicks around in your *installed* Chrome or Edge, in its own profile. The first visit to a new site asks first |
+| **Browser** | off | Opens pages and clicks around in your *installed* Chrome or Edge, in its own profile. The first visit to a new site asks first, and so does a step that sends, buys or deletes. See [The browser and the Vault](#the-browser-and-the-vault) |
 | **Screen & apps** | off | A screenshot, or launching an app by name. Both ask first. Deliberately not GUI automation |
 
 Connected apps and your own MCP servers are not toolsets: their tools join the
@@ -618,6 +648,39 @@ you can expand to read the raw source. Nothing is refused on a suspicion score �
 a heuristic isn't precise enough to silently drop your legitimate mail. The one
 place a score does block is durable memory: risky text can't become a saved fact
 or lesson, because that would re-enter every future conversation.
+
+### The browser and the Vault
+With the **Browser** tool on, Poiesis works on websites and signs in to them for
+you.
+
+- **It asks before it commits.** A click or Enter that sends, submits, buys or
+  deletes needs your yes, and a payment always asks. Code decides this from the
+  button and its form, with any model. A page can still hide what its scripts
+  do.
+- **Settings → Vault** keeps website logins and authenticator keys. Add them by
+  hand, import a CSV export from Chrome, 1Password or Bitwarden, or sign in
+  yourself while Poiesis browses and save the login then.
+- **The model never sees a password or a code.** It sees the login's name, its
+  website and the first two letters of the username. Poiesis types the values
+  itself, makes the authenticator code itself, and removes saved passwords from
+  what tools hand back.
+- **A login works only on its own site**: the address it was saved for, with or
+  without `www`. Signing in asks first (once, this chat or always).
+- **Login pages stop the model.** With no saved login that fits, the browser is
+  handed to you.
+- **Sign-ins carry across chats.** *Forget sign-ins* clears them and keeps the
+  saved logins.
+- **Seeing models look at the page.** A model that can see (local or cloud) and
+  can use tools may ask for a picture of the page. A curated local model that
+  can see downloads its vision file with it.
+- **Scheduled tasks can browse** sites you allowed with *Always*. A step that
+  needs your yes is not done, and the answer says so.
+- **Facts from outside are marked.** A memory saved while it was reading outside
+  content is saved with a mark, and you choose *Keep* or *Undo*.
+
+The Vault is encrypted (AES-256-GCM) and its key is in your system's credential
+store. There is no extra unlock: anyone who uses your computer account can open
+it through Poiesis.
 
 ### Agent Skills (Settings → Skills)
 Step-by-step procedures the agent reads before doing work it covers — a folder
@@ -802,15 +865,37 @@ tools join the assistant's toolbox, behind the same read/change/send gate as
 Three sections answer three questions:
 - **Models** — *what can I use?* One list of local models, cloud models and
   models on your own servers, with a default and favorites (a cloud model can
-  be the default), plus the decision model and the image, voice and recall
-  engines' models.
+  be the default), plus the decision model and the image and voice engines'
+  models.
 - **Providers** — *where does it come from?* Add an **OpenAI**, **OpenRouter**
   or **Anthropic** key (verified before it says "saved"), or your own model
   servers. Keys live in your system's credential store (Windows Credential
   Manager, macOS Keychain, Linux Secret Service), never in a file or your
   chats. A **Local-only** filter hides cloud models entirely.
 - **Runtime** — *what runs on this PC?* The llama.cpp engine and its backend,
-  the image, voice, recall and decision engines, and where each runs.
+  the image, voice, embedding and decision engines, the embedding model, and
+  where each runs.
+
+---
+
+## Tech
+
+- **Shell:** Tauri v2 (Rust backend + system WebView)
+- **Frontend:** React 18 + TypeScript + Vite + Zustand
+- **Local engine:** externally-managed, prebuilt `llama-server` (llama.cpp) over loopback HTTP
+- **Embedding + reranking engines:** prebuilt, CPU-only, lazily started and idle-stopped
+- **Decision engine:** a small "decision model" (Clef-flash, 9B) on the same `llama-server` binary, or OpenRouter's decision models in the cloud — answers yes/no/pick-one questions in tens of milliseconds
+- **Image engine:** prebuilt `stable-diffusion.cpp` (downloaded on demand)
+- **Voice:** `sherpa-onnx` in-process — speech recognition and synthesis on your CPU, no cloud model
+- **Remote:** an Android companion app (Tauri 2) linked to the desktop over [iroh](https://iroh.computer) (end-to-end encrypted, through n0's free relays), and a Telegram bot over the plain Bot API (an outgoing long poll, no server, no open port)
+- **Agent apps:** Claude Code, Codex and OpenCode, driven headless over their own stdio protocols (stream-JSON, `app-server`, ACP)
+- **Connected apps:** Composio Connect (one hosted MCP endpoint, your own `ck_` key) beside any MCP server you add yourself
+- **Storage:** embedded SQLite (FTS5 full-text search + a vector store), plus markdown for the agent's memory
+- **Secrets:** OS credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service) — never in files or the database. Website logins in the [Vault](#the-browser-and-the-vault) are the one exception: they are in SQLite, encrypted with a key that is in that store
+
+**How the agent actually works** — the loop, the toolsets, prompt assembly,
+consent, agent apps, connected apps, the decision engine and the event
+protocol — is written up in [docs/AGENT_HARNESS.md](docs/AGENT_HARNESS.md).
 
 ---
 
@@ -844,10 +929,12 @@ Three sections answer three questions:
   agent makes is shown as it happens, with an Undo.
 - **Secrets** (cloud keys, MCP tokens) are stored in the **OS credential store** —
   never in SQLite or plaintext.
+- **Website logins** are in the **Vault**: encrypted in SQLite, with the key in
+  the OS credential store. The model never sees a password.
 - The local engine binds **127.0.0.1 only** with a per-session random token.
 - The **browser** tool drives your installed Chrome/Edge in a dedicated profile
   under app-data — your real cookies and sessions are never touched — and the
-  first visit to a new domain asks. **Mail** connects your account directly over
+  first visit to a new domain asks. A step that sends, buys or deletes asks too. **Mail** connects your account directly over
   IMAP/SMTP with credentials in the OS credential store; there is no hosted
   relay, and sending always asks.
 - File access is **deny-by-default**: you whitelist folders per-chat or permanently,
@@ -943,6 +1030,8 @@ poiesis/
 │       ├── commands/         # Tauri command surface (the IPC API), incl. scheduler,
 │       │                     #   reflect and projects
 │       ├── permissions/      # file-access grants + guards
+│       ├── vault/            # website logins: sealing, origins, one-time codes,
+│       │                     #   redaction, CSV import
 │       ├── remote/           # the way in from outside: gateway, pairing, remote
 │       │                     #   approvals, the phone link (iroh_host, phone_api)
 │       │                     #   and the Telegram bot (telegram, render)
@@ -1078,9 +1167,10 @@ Some behaviour can only be checked by hand against real models — see **Status*
 - **Tools do nothing in chat.** Turn on the **⚒** toggle in the composer, and enable
   the specific group in **Settings → Tools** (web search, code execution, mail,
   browser, screen and image generation all default to off).
-- **It doesn't remember anything between chats.** Recall needs the embedding
-  engine; install it from **Settings → Recall** (or Engine → Recall in Everything
-  mode). Until then it falls back to keyword matching.
+- **It doesn't remember anything between chats.** Matching by meaning needs the
+  embedding model. Say yes when Poiesis offers to fetch it, or install it in
+  **Runtime → Embedding** (Everything mode). Until then it falls back to keyword
+  matching.
 - **A scheduled task never runs.** Tasks only run while the app is open — there is
   no background service. Check the task is enabled, and that another task isn't
   already running (only one runs at a time).

@@ -6,7 +6,7 @@
   <title>Poiesis features</title>
   <meta
     name="description"
-    content="Every Poiesis feature in detail: plain-text memory, self-repair, agents and teams, agent apps, proof before done, phone, connected apps, code, voice, local and cloud models, and privacy."
+    content="Every Poiesis feature in detail: plain-text memory, self-repair, agents and teams, agent apps, proof before done, phone, connected apps, a password vault, code, voice, local and cloud models, and privacy."
   />
   <meta name="theme-color" content="#f3f5f3" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0d100e" media="(prefers-color-scheme: dark)" />
@@ -102,6 +102,7 @@
         <a href="#folders">Folders and projects</a>
         <a href="#code">Code</a>
         <a href="#apps">Connected apps</a>
+        <a href="#vault">Browser and Vault</a>
         <a href="#tools">Tools</a>
         <a href="#commands">Commands and skills</a>
         <span class="toc-t">Using it</span>
@@ -155,6 +156,7 @@ ways/        <span class="k">styles and rules</span></pre>
             <div><dt>Freedom per kind</dt><dd>Under Self, then Autonomy, each kind of change is set to auto with undo, ask first, or off.</dd></div>
             <div><dt>Proposals</dt><dd>Anything on &ldquo;ask first&rdquo; waits until you accept or decline it.</dd></div>
             <div><dt>Outside text</dt><dd>Text from a web page, a mail or a file that looks risky can never become a saved fact or lesson.</dd></div>
+            <div><dt>Learned outside <span class="badge">New</span></dt><dd>A fact saved while it was reading outside content is marked. You keep it or undo it.</dd></div>
           </dl>
         </section>
 
@@ -453,7 +455,8 @@ ways/        <span class="k">styles and rules</span></pre>
             <div><dt>Tasks</dt><dd>Hourly to weekly. &ldquo;Schedule this&rdquo; turns the chat you are in into a task. Poiesis, a persona or a team does it.</dd></div>
             <div><dt>Open to read</dt><dd>Each run happens in its own chat, not in a summary you must take on faith.</dd></div>
             <div><dt>Waiting for you</dt><dd>File changes and questions wait in one list while the run goes on with other work. Approve a change and it is made exactly as asked, unless the file changed since.</dd></div>
-            <div><dt>Careful alone</dt><dd>An unattended run never writes, moves, deletes or sends on its own, and never hangs on a prompt nobody sees.</dd></div>
+            <div><dt>Careful alone</dt><dd>An unattended run never writes, moves, deletes or sends files or messages on its own, and never hangs on a prompt nobody sees.</dd></div>
+            <div><dt>Browsing alone <span class="badge">New</span></dt><dd>A scheduled task can use the browser on sites you allowed for good. A step that needs your yes is not done, and the answer says so.</dd></div>
             <div><dt>Told in time</dt><dd>A desktop notification says who is waiting. A paired Telegram account gets Yes and No buttons.</dd></div>
             <div><dt>Nightly reflection</dt><dd>Optional: it reads back over the day and leaves a short digest in the morning.</dd></div>
             <div><dt>Needs the app</dt><dd>Tasks run while Poiesis is running. It can stay in the tray when you close the window, and start when you sign in.</dd></div>
@@ -468,6 +471,7 @@ ways/        <span class="k">styles and rules</span></pre>
           <dl class="specs">
             <div><dt>Reads ahead</dt><dd>It reads the folder in the background and answers from it, citing the files, which you can open.</dd></div>
             <div><dt>By meaning</dt><dd>Your question does not need the file&rsquo;s words. When the best match is weak, it says so. A second local engine can re-read the best matches more carefully.</dd></div>
+            <div><dt>Embedding model</dt><dd>The small local model behind this, now called Embedding in the app. New installs get EmbeddingGemma 2, which reads more than 100 languages. Qwen3 and two small English models are there too.</dd></div>
             <div><dt>Duplicates</dt><dd>It groups copies and near copies: images by how they look, documents by what they say. It never deletes any.</dd></div>
             <div><dt>Access levels</dt><dd>Read-only, ask first or full, per chat or for good. Ask first is the default.</dd></div>
             <div><dt>Undo</dt><dd>Anything that destroys bytes is saved first and can be restored. Every file and tool action is in the Activity log.</dd></div>
@@ -535,6 +539,37 @@ ways/        <span class="k">styles and rules</span></pre>
           </dl>
         </section>
 
+        <!-- ================= VAULT ================= -->
+        <section class="doc" id="vault" aria-labelledby="vault-h">
+          <span class="eyebrow">Your things</span>
+          <h2 id="vault-h">Browser and Vault <span class="badge">New</span></h2>
+          <p class="prose">Poiesis signs in to websites for you. It types the password itself and never shows it to the model. Before a click that sends, buys or deletes, it asks.</p>
+          <figure class="fig screen">
+            <img src="img/vault.webp" width="1600" height="1075" alt="The Vault page in Poiesis: a list of saved logins, and for the selected one its username, a hidden password, an authenticator code, a switch to sign in without asking, and a log of each use." loading="lazy" decoding="async" />
+          </figure>
+          <div class="fig panel demo narrow" aria-label="The browser asks before it pays">
+            <div class="sec">
+              <div class="cap">The browser asks first</div>
+              <div class="said">I&rsquo;d like to click &ldquo;Place order&rdquo; on shop.example.com.<small>This looks like a payment.</small></div>
+              <div class="cta" style="margin: 10px 0 0; gap: 8px">
+                <button class="btn btn-secondary btn-sm" type="button">Click it</button>
+                <button class="btn btn-primary btn-sm" type="button">Don&rsquo;t</button>
+              </div>
+            </div>
+          </div>
+          <dl class="specs">
+            <div><dt>What the model sees</dt><dd>A login&rsquo;s name, its website and the first two letters of the username. Never a password or a code. Saved passwords are removed from what tools hand back.</dd></div>
+            <div><dt>Locked to the site</dt><dd>A login works only on the address it was saved for, with or without <code>www</code>. A look-alike page gets nothing.</dd></div>
+            <div><dt>Your yes</dt><dd>It asks before it signs in: once, for this chat or always. A switch per login lets it sign in without asking.</dd></div>
+            <div><dt>Authenticator codes</dt><dd>Keep the setup key with the login, and Poiesis makes the code itself.</dd></div>
+            <div><dt>Adding logins</dt><dd>Type one in, import a CSV export from Chrome, 1Password or Bitwarden, or sign in yourself while Poiesis browses and save it then.</dd></div>
+            <div><dt>Stays signed in</dt><dd>A sign-in carries to your other chats. &ldquo;Forget sign-ins&rdquo; clears them and keeps the saved logins.</dd></div>
+            <div><dt>Asks before it commits</dt><dd>A click or Enter that sends, submits, buys or deletes needs your yes, and a payment always asks. Poiesis judges this from the button and its form, not with a model. A page can still hide what a script does.</dd></div>
+            <div><dt>Login pages</dt><dd>With no saved login for the page, the browser is handed to you to sign in.</dd></div>
+            <div><dt>Where it is kept</dt><dd>Encrypted on your computer. The key is in Windows Credential Manager, the macOS Keychain or the Linux Secret Service. Anyone using your computer account can open the Vault through Poiesis.</dd></div>
+          </dl>
+        </section>
+
         <!-- ================= TOOLS ================= -->
         <section class="doc" id="tools" aria-labelledby="tools-h">
           <span class="eyebrow">Your things</span>
@@ -552,7 +587,7 @@ ways/        <span class="k">styles and rules</span></pre>
             <div><dt>Project tasks <span class="badge">Off</span></dt><dd>Your project&rsquo;s build and tests, with time and memory limits and secret-looking variables removed. It is not a full sandbox.</dd></div>
             <div><dt>Scripts calling tools <span class="badge">Off</span></dt><dd>A script the agent wrote can use its tools. Every call still asks what it would ask.</dd></div>
             <div><dt>Mail <span class="badge">Off</span></dt><dd>Your account directly over IMAP and SMTP. Sending always asks.</dd></div>
-            <div><dt>Browser <span class="badge">Off</span></dt><dd>Your installed Chrome or Edge, in its own profile. A new site asks first.</dd></div>
+            <div><dt>Browser <span class="badge">Off</span></dt><dd>Your installed Chrome or Edge, in its own profile. A new site asks first, and so does a step that sends, buys or deletes. A model that can see can also look at a picture of the page.</dd></div>
             <div><dt>Screen and apps <span class="badge">Off</span></dt><dd>A screenshot, or opening an app by name. Both ask.</dd></div>
             <div><dt>Image generation <span class="badge">Off</span></dt><dd>The on-device engine as a tool. Asking for a picture in chat works without it.</dd></div>
           </dl>
@@ -730,6 +765,7 @@ https://example.com/mcp</pre>
             <div><dt>Right engine</dt><dd>It checks your hardware and downloads a prebuilt llama.cpp engine: CUDA, Vulkan, ROCm, SYCL, Metal or CPU. No toolkit to install.</dd></div>
             <div><dt>Finding models</dt><dd>Recommendations and discovery on Hugging Face and GitHub, with fit badges, quality levels and one-click download.</dd></div>
             <div><dt>Small models</dt><dd>Each model gets what it can carry: all features, basic tools or chat only. Its context size is chosen for your hardware. You can change both.</dd></div>
+            <div><dt>Seeing models</dt><dd>A model that can see reads attached pictures. If it can use tools, it can also look at the page in the browser. A recommended local model that can see downloads its vision file with it.</dd></div>
             <div><dt>Providers</dt><dd>OpenAI, OpenRouter, Anthropic or your own model servers. A key is checked before it says saved. A local-only filter hides cloud models.</dd></div>
             <div><dt>Thinking</dt><dd>Set how hard a model thinks next to the model. It starts at &ldquo;think briefly&rdquo;.</dd></div>
             <div><dt>Cost in the open</dt><dd>Usage by day, model and chat, plus agent apps and connected apps. Local runs cost nothing. A model with no known price says so.</dd></div>
@@ -768,7 +804,7 @@ https://example.com/mcp</pre>
               <div class="offrow"><b>Web search</b><span class="badge">Off</span><p>Your query leaves the device, so it asks to be switched on.</p></div>
               <div class="offrow"><b>Code execution</b><span class="badge">Off</span><p>A sandbox with time and memory limits.</p></div>
               <div class="offrow"><b>Mail</b><span class="badge">Off</span><p>A direct connection. Sending always asks.</p></div>
-              <div class="offrow"><b>Browser</b><span class="badge">Off</span><p>Its own profile. Your cookies are never touched.</p></div>
+              <div class="offrow"><b>Browser</b><span class="badge">Off</span><p>Its own profile. Your everyday browser is never touched.</p></div>
               <div class="offrow"><b>Screen and apps</b><span class="badge">Off</span><p>A screenshot or opening an app both ask first.</p></div>
               <div class="offrow"><b>Project tasks</b><span class="badge">Off</span><p>Your build and tests, with caps on time and memory.</p></div>
               <div class="offrow"><b>Connected apps</b><span class="badge">Off</span><p>Needs your own key. A send asks.</p></div>
@@ -780,6 +816,7 @@ https://example.com/mcp</pre>
           <dl class="specs">
             <div><dt>What leaves</dt><dd>Nothing, unless you use something that needs the network: web search, browser, mail, a connected app, an agent app, a cloud model, your phone, or a download.</dd></div>
             <div><dt>Your keys</dt><dd>Kept in Windows Credential Manager, the macOS Keychain or the Linux Secret Service. Never in a file or in your chats.</dd></div>
+            <div><dt>Website logins</dt><dd>Kept encrypted in the <a href="#vault">Vault</a>. The model never sees a password.</dd></div>
             <div><dt>Outside text</dt><dd>Web pages, mail, fetched files and skills are marked as data from outside. You can open each to read the raw source.</dd></div>
             <div><dt>Folders</dt><dd>Deny by default, with protection against path tricks and links that lead outside.</dd></div>
             <div><dt>Local engine</dt><dd>It listens on your machine only, with a new secret token each session.</dd></div>

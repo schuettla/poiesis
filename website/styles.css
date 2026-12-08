@@ -1940,6 +1940,14 @@ kbd {
   color: var(--ink-muted);
 }
 
+.outline a.full {
+  grid-column: 1 / -1;
+}
+.outline h3 .badge {
+  vertical-align: middle;
+  font-family: var(--font-sans);
+}
+
 /* ---------- features page ---------- */
 .page-head {
   padding: 64px 0 48px;
@@ -2028,6 +2036,16 @@ kbd {
 .doc .plate {
   max-width: 420px;
   justify-self: start;
+}
+.doc .screen {
+  margin-inline: 0;
+}
+.screen img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--paper-edge-2);
+  border-radius: var(--radius-lg);
 }
 .trio.two-up {
   grid-template-columns: repeat(2, minmax(0, 1fr));

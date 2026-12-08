@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use crate::cloud::ChatEndpoint;
 use crate::db::vectors::{similarity, ScopeSearch, VecHit};
 use crate::db::SearchHit;
+use crate::runtime::embedserver::EmbedInput;
 use crate::runtime::proxy::{CancelFlag, TurnOutcome};
 
 use super::index::display_path;
@@ -397,24 +398,28 @@ async fn search_folder(ctx: &ToolContext<'_>, args: &serde_json::Value) -> Resul
         return Ok(format!("I've read {folder_name}, but found nothing searchable in it."));
     }
 
-    // RET-UI-3: an honest "N files changed" note piggybacks on the same
-    // stat-only walk IDX-UI-3 already uses, only paid for on a stale root.
-    let stale_note = if index_root.state == "stale" {
-        let changed = super::index::count_changed(ctx.db, &root, &scope_key);
-        if changed > 0 {
-            format!(" — {} changed since I read it", plural(changed, "file"))
-        } else {
-            String::new()
-        }
+    // A model switch dropped what was read (`EMR-6b`): say so, rather than
+    // search nothing and report that nothing matched.
+    if ctx.db.scope_size_bytes("file", &scope_key).map_err(|e| e.to_string())? == 0 {
+        return Ok(format!(
+            "{folder_name} needs to be read again before I can search it — the way I read files has changed."
+        ));
+    }
+
+    // RET-UI-3: an honest "N files changed" note, from the same walk the
+    // folder's status uses (IDX-UI-3).
+    let changed = super::index::count_changed(ctx.db, &root, &scope_key);
+    let stale_note = if changed > 0 {
+        format!(" — {} changed since I read it", plural(changed, "file"))
     } else {
         String::new()
     };
 
     let Some((mut vectors, model_name, dim)) =
-        crate::commands::embedgen::embed_texts_or_none(ctx.mgr, ctx.embed_mgr, ctx.db, &[query.to_string()]).await
+        crate::commands::embedgen::embed_texts_or_none(ctx.mgr, ctx.embed_mgr, ctx.db, &[EmbedInput::query(query)]).await
     else {
         return Ok(format!(
-            "I can't search {folder_name} by meaning right now — the recall engine isn't ready."
+            "I can't search {folder_name} by meaning right now — the embedding model isn't ready."
         ));
     };
     let query_vec = vectors.pop().unwrap_or_default();
@@ -451,7 +456,7 @@ async fn search_folder(ctx: &ToolContext<'_>, args: &serde_json::Value) -> Resul
         if let Some(endpoint) = ctx.local_endpoint {
             if let Some(rephrased) = rephrase_query(ctx.client, endpoint, query).await {
                 if let Some((mut rvecs, rmodel, rdim)) =
-                    crate::commands::embedgen::embed_texts_or_none(ctx.mgr, ctx.embed_mgr, ctx.db, &[rephrased])
+                    crate::commands::embedgen::embed_texts_or_none(ctx.mgr, ctx.embed_mgr, ctx.db, &[EmbedInput::query(rephrased)])
                         .await
                 {
                     // The scope may have gone stale mid-call; only merge a

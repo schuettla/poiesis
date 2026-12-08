@@ -100,7 +100,7 @@ const button = (label: string, aria?: string) =>
 const click = (b: HTMLButtonElement | undefined) => act(async () => b?.click());
 
 const rowNames = () =>
-  Array.from(container.querySelectorAll(".voice-rt-row .backend-name")).map((n) => n.textContent);
+  Array.from(container.querySelectorAll(".voice-rt-row .rt-name")).map((n) => n.textContent);
 
 describe("the Voice tab", () => {
   it("keeps every voice in one box, starting with the language of the voice in use", async () => {
@@ -108,7 +108,7 @@ describe("the Voice tab", () => {
     expect(Array.from(container.querySelectorAll("h2")).filter((h) => h.textContent === "Voices")).toHaveLength(1);
     // The active voice is German, so German is shown first.
     expect(rowNames()).toEqual(["Thorsten", "Kerstin"]);
-    expect(container.querySelector(".voice-rt-row.active .backend-name")?.textContent).toBe("Thorsten");
+    expect(container.querySelector(".voice-rt-row.active .rt-name")?.textContent).toBe("Thorsten");
     expect(container.querySelector(".select-value")?.textContent).toContain("German");
   });
 

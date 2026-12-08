@@ -17,7 +17,7 @@ import { hideVoiceSurface } from "../lib/voice/controller";
 import WorkspaceOffer from "../components/Workspace/WorkspaceOffer";
 import WorkspaceOffBanner from "../components/Workspace/WorkspaceOffBanner";
 import MemoryToast from "../components/Memory/MemoryToast";
-import RecallOffer from "../components/RecallRuntime/RecallOffer";
+import EmbeddingOffer from "../components/Embedding/EmbeddingOffer";
 import SessionStrip from "../components/Blocks/SessionStrip";
 import { AskedLine, LatestButton, useStreamNav } from "../components/Conversation/StreamNav";
 import Workspace from "./Workspace";
@@ -125,7 +125,7 @@ export default function Chat() {
         <Workspace />
         <Composer onSend={sendMessage} busy={busy} onStop={() => stopGenerating()} />
         <MemoryToast />
-        <RecallOffer />
+        <EmbeddingOffer />
       </>
     );
   }
@@ -233,7 +233,7 @@ export default function Chat() {
       {!voiceShown && <Composer onSend={sendMessage} busy={busy} onStop={() => stopGenerating()} inStream />}
       <RewindDialog />
       <MemoryToast />
-      <RecallOffer />
+      <EmbeddingOffer />
     </>
   );
 }

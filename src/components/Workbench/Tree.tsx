@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useAppStore } from "../../lib/store";
 import type { FileNode } from "../../lib/api";
-import { FileIcon, TreeFolderIcon } from "../Icons/Icons";
+import { ChevronIcon, FileIcon, KebabIcon, TreeFolderIcon } from "../Icons/Icons";
+import FileMenu, { menuUnder, type MenuAt } from "./FileMenu";
 
 /** "2m", "3h" — enough to place a change in time without a clock. */
 function ago(ts: number): string {
@@ -71,6 +72,7 @@ export default function Tree({ filter }: { filter: string }) {
     return conv?.folderPath ?? null;
   });
   const [ctxMenu, setCtxMenu] = useState<CtxMenu | null>(null);
+  const [fileMenu, setFileMenu] = useState<(MenuAt & { path: string }) | null>(null);
   if (!root) return null;
   return (
     <div className="wb-tree" role="tree" aria-label="Files">
@@ -79,8 +81,11 @@ export default function Tree({ filter }: { filter: string }) {
         depth={0}
         needle={filter.trim().toLowerCase()}
         onDirContextMenu={(path, x, y) => setCtxMenu({ path, x, y })}
+        menuPath={fileMenu?.path ?? null}
+        onFileMenu={(path, at) => setFileMenu({ path, ...at })}
       />
       {ctxMenu && <DirContextMenu menu={ctxMenu} onClose={() => setCtxMenu(null)} />}
+      {fileMenu && <FileMenu path={fileMenu.path} at={fileMenu} onClose={() => setFileMenu(null)} />}
     </div>
   );
 }
@@ -90,9 +95,12 @@ interface BranchProps {
   depth: number;
   needle: string;
   onDirContextMenu: (path: string, x: number, y: number) => void;
+  /** The file whose menu is open, so its ⋯ stays drawn while it is. */
+  menuPath: string | null;
+  onFileMenu: (path: string, at: MenuAt) => void;
 }
 
-function Branch({ path, depth, needle, onDirContextMenu }: BranchProps) {
+function Branch({ path, depth, needle, ...menus }: BranchProps) {
   const children = useAppStore((s) => s.folderTree[path]);
   if (!children) return depth === 0 ? <p className="wb-hint">Reading the folder…</p> : null;
 
@@ -106,7 +114,7 @@ function Branch({ path, depth, needle, onDirContextMenu }: BranchProps) {
   return (
     <>
       {visible.map((node) => (
-        <Row key={node.path} node={node} depth={depth} needle={needle} onDirContextMenu={onDirContextMenu} />
+        <Row key={node.path} node={node} depth={depth} needle={needle} {...menus} />
       ))}
     </>
   );
@@ -116,18 +124,12 @@ function Row({
   node,
   depth,
   needle,
-  onDirContextMenu,
-}: {
-  node: FileNode;
-  depth: number;
-  needle: string;
-  onDirContextMenu: (path: string, x: number, y: number) => void;
-}) {
+  ...menus
+}: Omit<BranchProps, "path"> & { node: FileNode }) {
   const expanded = useAppStore((s) => s.expandedDirs.includes(node.path));
   const toggleDir = useAppStore((s) => s.toggleDir);
   const selectNode = useAppStore((s) => s.selectNode);
   const openInSystem = useAppStore((s) => s.openInSystem);
-  const revealInSystem = useAppStore((s) => s.revealInSystem);
   const selected = useAppStore((s) => s.selected);
   const touched = useAppStore((s) => s.touchedFiles[node.path]);
   const isActive = selected?.kind === "file" && selected.id === node.path;
@@ -148,19 +150,18 @@ function Row({
         style={{ paddingLeft: 10 + depth * 13 }}
         onClick={activate}
         onDoubleClick={() => !node.is_dir && openInSystem(node.path)}
-        onKeyDown={(e) => e.key === "Enter" && activate()}
+        onKeyDown={(e) => e.target === e.currentTarget && e.key === "Enter" && activate()}
         onContextMenu={(e) => {
           e.preventDefault();
-          // A folder gets a small menu (reveal, or PHS-UI-1's "Find
-          // duplicates"); a file keeps the old one-click reveal, since it has
-          // no second action worth a menu.
-          if (node.is_dir) onDirContextMenu(node.path, e.clientX, e.clientY);
-          else revealInSystem(node.path);
+          // A folder gets reveal and PHS-UI-1's "Find duplicates"; a file gets
+          // the menu its ⋯ opens.
+          if (node.is_dir) menus.onDirContextMenu(node.path, e.clientX, e.clientY);
+          else menus.onFileMenu(node.path, { x: e.clientX, y: e.clientY });
         }}
         title={node.path}
       >
         <span className="wb-row-caret" aria-hidden="true">
-          {node.is_dir ? (expanded ? "▾" : "▸") : ""}
+          {node.is_dir && <ChevronIcon dir="right" size={12} strokeWidth={1.6} />}
         </span>
         <span className="wb-row-icon">{node.is_dir ? <TreeFolderIcon open={expanded} size={13} /> : <FileIcon size={13} />}</span>
         <span className="wb-row-name">{node.name}</span>
@@ -169,9 +170,25 @@ function Row({
             ● {ago(touched)}
           </span>
         )}
+        {!node.is_dir && (
+          <button
+            className="chat-more"
+            aria-label={`More actions for ${node.name}`}
+            aria-haspopup="menu"
+            aria-expanded={menus.menuPath === node.path}
+            title="More"
+            onClick={(e) => {
+              e.stopPropagation();
+              menus.onFileMenu(node.path, menuUnder(e.currentTarget));
+            }}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            <KebabIcon size={14} />
+          </button>
+        )}
       </div>
       {node.is_dir && expanded && (
-        <Branch path={node.path} depth={depth + 1} needle={needle} onDirContextMenu={onDirContextMenu} />
+        <Branch path={node.path} depth={depth + 1} needle={needle} {...menus} />
       )}
     </>
   );

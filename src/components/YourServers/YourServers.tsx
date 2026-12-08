@@ -9,7 +9,8 @@ import {
   type EndpointProbe,
 } from "../../lib/api";
 import { useAppStore } from "../../lib/store";
-import "../../routes/Settings.css";
+import Toggle from "../Toggle/Toggle";
+import { Rows, Section, State } from "../RuntimeParts/RuntimeParts";
 import "../../routes/Apps.css";
 
 /** Quick-fill presets for the two servers almost everyone means. */
@@ -187,85 +188,80 @@ export default function YourServers() {
   }
 
   return (
-    <section className="setting-block">
-      <h2 className="setting-title">Your own servers</h2>
-      <p className="setting-help">
-        Already running a model server such as Ollama or LM Studio? Point Poiesis at it and its
-        models appear under Models. Nothing is downloaded twice, and nothing leaves your machine.
-      </p>
-
+    <Section
+      title="Your own servers"
+      help="Already running a model server such as Ollama or LM Studio? Point Poiesis at it and its models appear under Models. Nothing is downloaded twice, and nothing leaves your machine."
+    >
       {error && <p className="hw-note error">{error}</p>}
 
-      {endpoints.map((ep) => {
-        const status = statuses[ep.id];
-        const count = modelCountFor(ep.id);
-        return (
-          <div className="provider-row" key={ep.id}>
-            <div className="provider-head">
-              <span className="provider-name">{ep.label}</span>
-              <span className={`provider-status ${ep.enabled && count > 0 ? "set" : ""}`}>
-                {!ep.enabled
-                  ? "Off"
-                  : count > 0
-                    ? `${count} ${count === 1 ? "model" : "models"}`
-                    : "Not reachable"}
-              </span>
-              {ep.key_set && <span className="provider-status">Key saved</span>}
-            </div>
-            <div className="connector-url">{ep.base_url}</div>
-            {status && (
-              <div className={`connector-status ${status.ok ? "ok" : "err"}`}>
-                {!status.ok
-                  ? `Couldn’t connect: ${status.error}`
-                  : status.model_count === 0
-                    ? "Reachable, but it isn’t serving any models yet — load one on the server first."
-                    : `Connected — ${status.model_count} ${status.model_count === 1 ? "model" : "models"} available`}
-              </div>
-            )}
-            <div className="provider-controls">
-              <button className="btn-secondary" onClick={() => testExisting(ep)} disabled={busyId === ep.id}>
-                {busyId === ep.id ? "Checking…" : "Test"}
-              </button>
-              <button
-                className="btn-secondary"
-                onClick={() => openEditForm(ep)}
-                disabled={busyId === ep.id}
-              >
-                Edit
-              </button>
-              <label className="toggle-line">
-                <input
-                  type="checkbox"
+      <Rows>
+        {endpoints.map((ep) => {
+          const status = statuses[ep.id];
+          const count = modelCountFor(ep.id);
+          const busy = busyId === ep.id;
+          return (
+            <div className="rt-server" key={ep.id}>
+              <div className="rt-row">
+                <Toggle
+                  label={`Use ${ep.label}`}
                   checked={ep.enabled}
-                  disabled={busyId === ep.id}
+                  disabled={busy}
                   onChange={() => toggleEnabled(ep)}
                 />
-                <span>{ep.enabled ? "On" : "Off"}</span>
-              </label>
-              <button
-                className="btn-text danger"
-                onClick={() => remove(ep)}
-                disabled={busyId === ep.id}
-              >
-                Remove
-              </button>
+                <span className="rt-server-text">
+                  <span className="rt-name">{ep.label}</span>
+                  <span className="rt-server-url">
+                    {ep.base_url}
+                    {ep.key_set ? " · key saved" : ""}
+                  </span>
+                </span>
+                <State tone={!ep.enabled ? "idle" : count > 0 ? "running" : "failed"}>
+                  {!ep.enabled
+                    ? "Off"
+                    : count > 0
+                      ? `${count} ${count === 1 ? "model" : "models"}`
+                      : "Not reachable"}
+                </State>
+                <span className="rt-action">
+                  {count > 0 && (
+                    <button
+                      className="btn-text"
+                      onClick={() => openModelsFiltered({ source: `endpoint:${ep.id}`, label: ep.label })}
+                    >
+                      See models
+                    </button>
+                  )}
+                  <button className="btn-text" onClick={() => testExisting(ep)} disabled={busy}>
+                    {busy ? "Checking…" : "Test"}
+                  </button>
+                  <button className="btn-text" onClick={() => openEditForm(ep)} disabled={busy}>
+                    Edit
+                  </button>
+                  <button className="btn-text danger" onClick={() => remove(ep)} disabled={busy}>
+                    Remove
+                  </button>
+                </span>
+              </div>
+              {status && (
+                <div className={`connector-status ${status.ok ? "ok" : "err"}`}>
+                  {!status.ok
+                    ? `Couldn’t connect: ${status.error}`
+                    : status.model_count === 0
+                      ? "Reachable, but it isn’t serving any models yet — load one on the server first."
+                      : `Connected — ${status.model_count} ${status.model_count === 1 ? "model" : "models"} available`}
+                </div>
+              )}
             </div>
-            {count > 0 && (
-              <button
-                className="link-button"
-                onClick={() => openModelsFiltered({ source: `endpoint:${ep.id}`, label: ep.label })}
-              >
-                See its models →
-              </button>
-            )}
-          </div>
-        );
-      })}
+          );
+        })}
+      </Rows>
 
       {!formOpen ? (
-        <button className="link-button" onClick={openAddForm}>
-          + Add a server
-        </button>
+        <div className="rt-actions">
+          <button className="btn-secondary" onClick={openAddForm}>
+            Add a server
+          </button>
+        </div>
       ) : (
         <div className="connect-card">
           {!editingId && (
@@ -368,6 +364,6 @@ export default function YourServers() {
           </div>
         </div>
       )}
-    </section>
+    </Section>
   );
 }

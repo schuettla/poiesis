@@ -334,22 +334,30 @@ describe("a checkup (CHK-UI-1)", () => {
       text: "browse has been failing for me lately (2 of 10).",
       action: { label: "Open Health", target: "health" },
     },
-    { area: "recall", state: "off", text: "I can't search inside folders.", action: { label: "Open Runtime", target: "recall" } },
+    {
+      area: "embedding",
+      state: "off",
+      text: "I can't search inside folders by meaning. No embedding model is set up.",
+      action: { label: "Open Models", target: "embedding" },
+    },
   ];
 
   it("says each line in words, never a colour, and links only where there is something to do", () => {
     render(<CheckupCard lines={lines} summary="I checked myself and one thing needs you." at="14:02" />);
     expect(texts(".checkup-card-state")).toEqual(["fine", "needs you", "off"]);
-    expect(texts(".checkup-card-link")).toEqual(["Open Health", "Open Runtime"]);
+    expect(texts(".checkup-card-link")).toEqual(["Open Health", "Open Models"]);
     expect(container.textContent).toContain("I checked myself and one thing needs you.");
   });
 
   it("sends a link where it says", () => {
     const openSelf = vi.fn();
-    useAppStore.setState({ openSelf });
+    const openModelsTab = vi.fn();
+    useAppStore.setState({ openSelf, openModelsTab });
     render(<CheckupCard lines={lines} at="14:02" />);
     click(container.querySelectorAll(".checkup-card-link")[0]);
     expect(openSelf).toHaveBeenCalledWith("health");
+    click(container.querySelectorAll(".checkup-card-link")[1]);
+    expect(openModelsTab).toHaveBeenCalledWith("embed");
   });
 
   it("comes back as the same card from its own trace after a reload", () => {

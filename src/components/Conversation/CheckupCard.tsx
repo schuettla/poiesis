@@ -19,12 +19,13 @@ const STATE_WORD: Record<CheckupLine["state"], string> = {
  */
 export default function CheckupCard({ lines, summary, at }: { lines: CheckupLine[]; summary?: string; at: string }) {
   const openRuntime = useAppStore((s) => s.openRuntime);
+  const openModelsTab = useAppStore((s) => s.openModelsTab);
   const setView = useAppStore((s) => s.setView);
   const openSelf = useAppStore((s) => s.openSelf);
 
   function go(target: NonNullable<CheckupLine["action"]>["target"]) {
     if (target === "runtime") openRuntime("chat");
-    else if (target === "recall") openRuntime("recall");
+    else if (target === "embedding") openModelsTab("embed");
     else if (target === "providers") setView("providers");
     else if (target === "connectors") setView("apps");
     else openSelf("health");

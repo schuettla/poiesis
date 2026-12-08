@@ -1,6 +1,6 @@
 //! Reranking engine setup + model library (`RRK`): the re-read-engine twin of
 //! `commands/embedgen.rs`. Reuses the same shared `llama-server` binary the
-//! chat and recall engines already download — only the model and launch
+//! chat and embedding engines already download — only the model and launch
 //! flags differ.
 
 use std::path::PathBuf;
@@ -42,12 +42,16 @@ pub struct RerankSetupStatus {
     pub model_path: Option<String>,
     pub running: bool,
     pub enabled: bool,
+    /// Where the running engine listens, on this computer only (`EMR-UI-3`).
+    pub port: Option<u16>,
+    /// The file the running engine holds.
+    pub loaded_path: Option<String>,
 }
 
 async fn status_snapshot(mgr: &RuntimeManager, rerank_mgr: &RerankManager, db: &Db) -> Cmd<RerankSetupStatus> {
     let engine_path = engine_binary_path(mgr, db).await?;
     let model = db.default_model_by_role("rerank").map_err(err)?;
-    let running = rerank_mgr.status().await.running;
+    let engine = rerank_mgr.status().await;
     let enabled = db.get_setting(RERANK_ENABLED_KEY).ok().flatten().as_deref() == Some("true");
     Ok(RerankSetupStatus {
         engine_installed: engine_path.is_some(),
@@ -57,8 +61,10 @@ async fn status_snapshot(mgr: &RuntimeManager, rerank_mgr: &RerankManager, db: &
             .unwrap_or(false),
         model_name: model.as_ref().map(|m| m.name.clone()),
         model_path: model.as_ref().map(|m| m.path.clone()),
-        running,
+        running: engine.running,
         enabled,
+        port: engine.port,
+        loaded_path: engine.model_path,
     })
 }
 
@@ -112,34 +118,11 @@ pub async fn install_rerank_engine_cmd(
     status_snapshot(&mgr, &rerank_mgr, &db).await
 }
 
-/// Stop the engine (if running), turn it back off, and remove every installed
-/// reranking model — same undo shape as `embedgen::remove_embed_engine_cmd`.
-/// Leaves the shared llama-server binary in place.
+/// "Stop" on Runtime → Embedding (`EMR-UI-3`).
 #[tauri::command]
-pub async fn remove_rerank_engine_cmd(
-    mgr: State<'_, RuntimeManager>,
-    rerank_mgr: State<'_, RerankManager>,
-    db: State<'_, Db>,
-) -> Cmd<RerankSetupStatus> {
+pub async fn stop_rerank_server_cmd(rerank_mgr: State<'_, RerankManager>) -> Cmd<()> {
     rerank_mgr.stop().await;
-    let mut failed = Vec::new();
-    for model in db.list_models_by_role("rerank").map_err(err)? {
-        if let Err(e) = std::fs::remove_file(&model.path) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                failed.push(model.path.clone());
-            }
-        }
-        db.delete_model(&model.id).map_err(err)?;
-    }
-    db.set_setting(RERANK_ENABLED_KEY, "false").map_err(err)?;
-    let _ = db.log_activity(None, "rerank", "Removed the re-read model");
-    if !failed.is_empty() {
-        return Err(PoiesisError::Message(format!(
-            "Removed the re-read model, but couldn't delete {} — you can delete it by hand.",
-            failed.join(", ")
-        )));
-    }
-    status_snapshot(&mgr, &rerank_mgr, &db).await
+    Ok(())
 }
 
 /// `RRK-UI-2`'s toggle (and `SMP-3`'s `Sharper` choice): turn reranking on or

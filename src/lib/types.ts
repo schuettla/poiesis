@@ -599,7 +599,7 @@ export type ModelFilter = "all" | "local" | "cloud";
 
 /** The Runtime page's tabs (`RTM-8`). `servers` is the deep link used by the
  * picker and the Models page's "Your server" groups. */
-export type RuntimeTab = "chat" | "images" | "servers" | "recall" | "voice";
+export type RuntimeTab = "chat" | "images" | "servers" | "embedding" | "voice";
 
 /** `CMP-6`: what the user decided about the next message only. Cleared after
  * every send, so a chip never silently outlives the message it was for.

@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  *
  * `DEC-UI-1`: the Decision model tab in Models holds the models on this computer and in
- * the cloud in one place, and "Use this one" on either is the whole choice.
+ * the cloud in one place, and "Use" on either is the whole choice.
  */
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -25,6 +25,7 @@ vi.mock("../../lib/api", async (importOriginal) => ({
 }));
 
 import { DecisionModelGroup } from "./DecisionModel";
+import { useAppStore } from "../../lib/store";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -61,6 +62,7 @@ async function mount() {
 }
 
 beforeEach(() => {
+  useAppStore.setState({ kept: {} });
   decideModels.mockReset().mockResolvedValue({ models: [local(), local({ name: "Clef", fit: "wont-fit" })], chat_model: null, placement: "auto" });
   decideCloudStatus.mockReset().mockResolvedValue(cloudStatus());
   decideCloudCatalog.mockReset().mockResolvedValue({
@@ -84,26 +86,37 @@ afterEach(() => {
 });
 
 describe("the Decision model tab", () => {
-  it("lists the models on this computer, then the cloud, with nothing to choose besides the models", async () => {
+  const titles = () => Array.from(container.querySelectorAll(".section-title")).map((h) => h.textContent?.trim());
+  const names = () => Array.from(container.querySelectorAll(".model-row-name")).map((n) => n.textContent);
+
+  it("lists what is on this PC, then the cloud, then the ways to add one, like the Chat tab", async () => {
+    decideModels.mockResolvedValue({
+      models: [local({ installed: true, id: "m1" }), local({ name: "Clef", fit: "wont-fit" })],
+      chat_model: null,
+      placement: "auto",
+    });
     await mount();
-    expect(Array.from(container.querySelectorAll(".section-title")).map((h) => h.textContent?.trim())).toEqual([
-      "Decision model",
-      "On this PC",
-      "Via OpenRouter",
+    expect(titles()).toEqual(["Decision model", "On this PC", "Via OpenRouter", "Add models"]);
+    expect(names()).toEqual(["Clef-flash"]);
+    expect(container.querySelector(".rt-choice")).toBeNull();
+
+    await act(async () => (container.querySelector(".add-door") as HTMLButtonElement).click());
+    expect(Array.from(container.querySelectorAll(".catalog-row .model-row-name")).map((n) => n.textContent)).toEqual([
+      "Clef-flash",
+      "Clef",
     ]);
-    expect(Array.from(container.querySelectorAll(".model-row-name")).map((n) => n.textContent)).toEqual(["Clef-flash", "Clef"]);
-    expect(container.querySelector(".backend-list")).toBeNull();
   });
 
   it("follows the page's All / On this PC / Cloud filter", async () => {
     await act(async () => root.render(null));
     await act(async () => root.render(<DecisionModelGroup filter="local" />));
     await flush();
-    expect(Array.from(container.querySelectorAll(".section-title")).map((h) => h.textContent?.trim())).toEqual(["Decision model", "On this PC"]);
+    expect(titles()).toEqual(["Decision model", "Add models"]);
+    expect(container.textContent).toContain("No decision models yet. Add one below.");
     await act(async () => root.render(null));
     await act(async () => root.render(<DecisionModelGroup filter="cloud" />));
     await flush();
-    expect(Array.from(container.querySelectorAll(".section-title")).map((h) => h.textContent?.trim())).toEqual(["Decision model", "Via OpenRouter"]);
+    expect(titles()).toEqual(["Decision model", "Via OpenRouter", "Add models"]);
   });
 
   it("says it is not set up while nothing runs, and where it runs once something does", async () => {
@@ -126,7 +139,7 @@ describe("the Decision model tab", () => {
     const row = container.querySelector(".model-row")!;
     expect(row.classList.contains("in-use")).toBe(false);
     await act(async () =>
-      Array.from(row.querySelectorAll("button")).find((b) => b.textContent === "Use this one")!.click()
+      Array.from(row.querySelectorAll("button")).find((b) => b.textContent === "Use")!.click()
     );
     await flush();
     expect(setDefaultDecideModel).toHaveBeenCalledWith("m1");

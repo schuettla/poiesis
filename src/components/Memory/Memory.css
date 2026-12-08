@@ -264,9 +264,12 @@
   gap: 14px;
   margin-top: 8px;
 }
+.memory-toast-actions button {
+  white-space: nowrap;
+}
 /* Stacks above the write toast — a memory write is one of this prompt's own
    triggers, so both can legitimately be on screen at once. */
-.recall-offer {
+.embedding-offer {
   bottom: 160px;
 }
 

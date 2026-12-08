@@ -1,15 +1,11 @@
-/* The Voice tab of Runtime (VOC-UI-6). Cards, rows and tags come from Runtime.css
-   and Models.css; only what is new is here. */
+/* The Voice tab of Runtime (VOC-UI-6). Sections and rows come from Runtime.css;
+   only what is new is here. */
 
 .voice-rt-filter {
   margin-bottom: 12px;
 }
-.voice-rt-voices {
-  gap: 6px;
-}
-.voice-rt-row {
+.rt-row.voice-rt-row {
   gap: 10px;
-  padding: 8px 10px 8px 13px;
   cursor: default;
 }
 .voice-rt-pick {
@@ -29,7 +25,7 @@
 .voice-rt-pick:disabled {
   cursor: default;
 }
-.voice-rt-pick:disabled .backend-radio {
+.voice-rt-pick:disabled .rt-radio {
   border-color: var(--paper-edge-2);
 }
 .voice-rt-pick:focus-visible {
@@ -43,7 +39,7 @@
   gap: 2px;
   min-width: 0;
 }
-.voice-rt-who .backend-name {
+.voice-rt-who .rt-name {
   flex: none;
 }
 .voice-rt-meta {
@@ -83,16 +79,9 @@
   flex-shrink: 0;
 }
 
-.voice-rt-field {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 12px;
-  font-size: var(--fs-ui);
-}
 .voice-rt-field label,
 .voice-rt-label {
-  width: 120px;
+  width: 150px;
   flex-shrink: 0;
   color: var(--ink-muted);
 }
@@ -109,12 +98,10 @@
   font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
 }
-.voice-rt-check {
-  display: flex;
+.rt-row.voice-rt-check {
   align-items: flex-start;
   gap: 10px;
-  margin-top: 14px;
-  font-size: var(--fs-ui);
+  padding-block: 10px;
   color: var(--ink-muted);
   cursor: pointer;
 }

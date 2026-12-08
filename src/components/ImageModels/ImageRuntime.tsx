@@ -8,6 +8,7 @@ import {
   type DownloadProgress,
 } from "../../lib/api";
 import { useAppStore } from "../../lib/store";
+import { Progress, Row, Rows, Section, State } from "../RuntimeParts/RuntimeParts";
 
 /** The "Images" tab of the Runtime view: install / status of the local
  * stable-diffusion.cpp engine — the image-gen twin of the llama.cpp engine
@@ -17,8 +18,8 @@ export default function ImageRuntime() {
   const [busy, setBusy] = useState(false);
   const [prog, setProg] = useState<DownloadProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [advanced, setAdvanced] = useState(false);
   const refreshMediaModels = useAppStore((s) => s.refreshMediaModels);
+  const openModelsTab = useAppStore((s) => s.openModelsTab);
 
   // The local image backend only counts as usable with *both* an engine
   // binary and a checkpoint on disk, so installing (or repointing) the engine
@@ -57,61 +58,63 @@ export default function ImageRuntime() {
     await refresh();
   }
 
-  const pct = prog?.total ? Math.round((prog.received / prog.total) * 100) : null;
-
   return (
     <>
       {error && <p className="hw-note error">{error}</p>}
 
-      <section className="runtime-card">
-        <div className="runtime-card-head">
-          <h2 className="section-title">Image runtime</h2>
-          <span className={`runtime-state-badge ${status?.engine_installed ? "running" : "idle"}`}>
-            <span className="dot" aria-hidden="true" />
+      <Section
+        title="Image runtime"
+        aside={
+          <State tone={status?.engine_installed ? "running" : "idle"}>
             {status?.engine_installed ? "Installed" : "Not installed"}
-          </span>
-        </div>
-        <p className="runtime-sub">
-          The local <strong>stable-diffusion.cpp</strong> runtime, matched to your GPU and downloaded
-          automatically — the diffusion-model twin of the llama.cpp runtime. Installed once, reused
-          for every image.
-        </p>
-        {status?.engine_path && (
-          <div className="hw-grid">
-            <div className="hw-row">
-              <span className="hw-label">Location</span>
-              <span className="hw-value path">{status.engine_path}</span>
+          </State>
+        }
+        help={
+          <>
+            The local <strong>stable-diffusion.cpp</strong> runtime, matched to your GPU and
+            downloaded automatically. Installed once, reused for every image.
+          </>
+        }
+      >
+        <Rows>
+          <Row
+            label="Models"
+            action={
+              <button className="link-button" onClick={() => openModelsTab("media")}>
+                Choose in Models →
+              </button>
+            }
+          >
+            Diffusion models are downloaded there.
+          </Row>
+          {status?.engine_path && (
+            <div className="rt-row">
+              <span className="rt-label">Location</span>
+              <span className="rt-value path">{status.engine_path}</span>
             </div>
-          </div>
-        )}
+          )}
+          <Row
+            label="Own binary"
+            action={
+              <button className="btn-secondary" onClick={pickBinary}>
+                Choose…
+              </button>
+            }
+          >
+            Point at a build you already have.
+          </Row>
+        </Rows>
 
         {busy && prog ? (
-          <div className="dl-progress wide" style={{ marginTop: 12 }}>
-            <div className="dl-bar" style={{ width: pct !== null ? `${pct}%` : "40%" }} />
-            <span className="dl-pct">{prog.label}</span>
-          </div>
+          <Progress prog={prog} />
         ) : (
-          <div className="runtime-actions">
+          <div className="rt-actions">
             <button className={status?.engine_installed ? "btn-secondary" : "btn-primary"} onClick={install}>
               {status?.engine_installed ? "Reinstall runtime" : "Install image runtime"}
             </button>
           </div>
         )}
-
-        <button className="link-button" onClick={() => setAdvanced((v) => !v)}>
-          {advanced ? "Hide advanced" : "Advanced — point at my own binary"}
-        </button>
-        {advanced && (
-          <div className="runtime-actions" style={{ marginTop: 8 }}>
-            <button className="btn-secondary" onClick={pickBinary}>
-              Choose runtime binary…
-            </button>
-          </div>
-        )}
-        <p className="runtime-hint">
-          Get diffusion models under <strong>Models → Image</strong>.
-        </p>
-      </section>
+      </Section>
     </>
   );
 }

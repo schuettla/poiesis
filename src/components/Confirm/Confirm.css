@@ -76,3 +76,8 @@
 .confirm-go:hover {
   filter: brightness(1.06);
 }
+
+.confirm-go.primary {
+  background: var(--ink);
+  border-color: var(--ink);
+}

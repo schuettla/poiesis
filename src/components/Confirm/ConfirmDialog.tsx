@@ -14,6 +14,8 @@ export default function ConfirmDialog({
   onConfirm,
   onCancel,
   children,
+  className,
+  tone = "danger",
 }: {
   title: string;
   body?: string;
@@ -23,6 +25,10 @@ export default function ConfirmDialog({
   onCancel: () => void;
   /** Extra controls between the sentence and the buttons, such as a checkbox. */
   children?: ReactNode;
+  /** For a dialog with its own size. */
+  className?: string;
+  /** `primary` for a choice that deletes nothing of the person's. */
+  tone?: "danger" | "primary";
 }) {
   const confirmRef = useRef<HTMLButtonElement>(null);
 
@@ -41,7 +47,7 @@ export default function ConfirmDialog({
   return (
     <div className="confirm-backdrop" onClick={onCancel}>
       <div
-        className="confirm-card"
+        className={className ? `confirm-card ${className}` : "confirm-card"}
         role="alertdialog"
         aria-modal="true"
         aria-label={title}
@@ -54,7 +60,11 @@ export default function ConfirmDialog({
           <button className="confirm-cancel" onClick={onCancel}>
             {cancelLabel}
           </button>
-          <button className="confirm-go" ref={confirmRef} onClick={onConfirm}>
+          <button
+            className={tone === "primary" ? "confirm-go primary" : "confirm-go"}
+            ref={confirmRef}
+            onClick={onConfirm}
+          >
             {confirmLabel}
           </button>
         </div>

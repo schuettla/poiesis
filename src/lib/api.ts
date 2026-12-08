@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { relaunch } from "@tauri-apps/plugin-process";
 import type { AgentStep, ModelTier, Provenance } from "./types";
 import { trackDownload, type AppUpdateInfo, type DownloadEvent } from "./updates";
+import { follow } from "./progress";
 
 export function inTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -17,6 +18,40 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
     throw new Error(`Tauri command "${cmd}" called outside the desktop app`);
   }
   return tauriInvoke<T>(cmd, args);
+}
+
+/** A command that downloads: listed in the status bar for as long as it runs.
+ * `quiet` lists it only if something really is downloaded. */
+function downloading<T>(
+  title: string,
+  cmd: string,
+  args: Record<string, unknown>,
+  onProgress: (p: DownloadProgress) => void,
+  quiet = false
+): Promise<T> {
+  return follow({ kind: "download", title, quiet }, (report) => {
+    const ch = new Channel<DownloadProgress>();
+    ch.onmessage = (p) => {
+      report(p.label, p.total ? p.received / p.total : null, { done: p.received, total: p.total });
+      onProgress(p);
+    };
+    return invoke<T>(cmd, { ...args, onProgress: ch });
+  });
+}
+
+/** A folder being read. Its progress is the backend's to tell (`runningReads`);
+ * this only keeps a failure for the status bar. */
+function reading(
+  title: string,
+  cmd: string,
+  args: Record<string, unknown>,
+  onProgress: (p: IndexProgress) => void
+): Promise<IndexRootView> {
+  return follow({ kind: "reading", title, quiet: true }, () => {
+    const ch = new Channel<IndexProgress>();
+    ch.onmessage = onProgress;
+    return invoke<IndexRootView>(cmd, { ...args, onProgress: ch });
+  });
 }
 
 // ---- backend row shapes (snake_case, as serialized by serde) ----
@@ -146,9 +181,20 @@ export async function installUpdate(
   onFinished: () => void
 ): Promise<void> {
   if (!inTauri()) return;
-  const ch = new Channel<DownloadEvent>();
-  ch.onmessage = trackDownload(onProgress, onFinished);
-  await invoke<void>("update_install_cmd", { onEvent: ch });
+  await follow({ kind: "download", title: "Poiesis update" }, (report) => {
+    const ch = new Channel<DownloadEvent>();
+    ch.onmessage = trackDownload(
+      (downloaded, total) => {
+        report("Downloading", total ? downloaded / total : null, { done: downloaded, total });
+        onProgress(downloaded, total);
+      },
+      () => {
+        report("Installing", null);
+        onFinished();
+      }
+    );
+    return invoke<void>("update_install_cmd", { onEvent: ch });
+  });
 }
 
 export const restartApp = () => (inTauri() ? relaunch() : Promise.resolve());
@@ -491,29 +537,23 @@ export const setBackendOverride = (backend: string | null) =>
 export const checkRuntimeUpdate = () => invoke<UpdateInfo>("check_runtime_update_cmd");
 
 export function startEngine(onProgress: (p: DownloadProgress) => void): Promise<EngineStatus> {
-  const ch = new Channel<DownloadProgress>();
-  ch.onmessage = onProgress;
-  return invoke<EngineStatus>("start_engine_cmd", { onProgress: ch });
+  return downloading<EngineStatus>("Runtime", "start_engine_cmd", {}, onProgress, true);
 }
 
 export function ensureRuntime(onProgress: (p: DownloadProgress) => void): Promise<string> {
-  const ch = new Channel<DownloadProgress>();
-  ch.onmessage = onProgress;
-  return invoke<string>("ensure_runtime_cmd", { onProgress: ch });
+  return downloading<string>("Runtime", "ensure_runtime_cmd", {}, onProgress, true);
 }
 
 export function loadModel(
   args: { modelPath: string; ctxSize?: number; nGpuLayers?: number },
   onProgress: (p: DownloadProgress) => void
 ): Promise<EngineStatus> {
-  const ch = new Channel<DownloadProgress>();
-  ch.onmessage = onProgress;
-  return invoke<EngineStatus>("load_model_cmd", {
-    modelPath: args.modelPath,
-    ctxSize: args.ctxSize,
-    nGpuLayers: args.nGpuLayers,
-    onProgress: ch,
-  });
+  return downloading<EngineStatus>(
+    "Runtime",
+    "load_model_cmd",
+    { modelPath: args.modelPath, ctxSize: args.ctxSize, nGpuLayers: args.nGpuLayers },
+    onProgress, true
+  );
 }
 
 // ---- marketplace + library (Phase 3) ----
@@ -600,24 +640,19 @@ export const addLocalModel = (path: string, name: string, quant?: string) =>
 
 /** `EYE-10`: fetch the vision file of a model downloaded before it came with the download. */
 export function fetchVisionFile(id: string, onProgress: (p: DownloadProgress) => void): Promise<ModelEntry> {
-  const ch = new Channel<DownloadProgress>();
-  ch.onmessage = onProgress;
-  return invoke<ModelEntry>("fetch_vision_file_cmd", { id, onProgress: ch });
+  return downloading<ModelEntry>("Vision file", "fetch_vision_file_cmd", { id }, onProgress);
 }
 
 export function downloadModel(
   args: { url: string; name: string; quant?: string; mmprojUrl?: string },
   onProgress: (p: DownloadProgress) => void
 ): Promise<ModelEntry> {
-  const ch = new Channel<DownloadProgress>();
-  ch.onmessage = onProgress;
-  return invoke<ModelEntry>("download_model_cmd", {
-    url: args.url,
-    name: args.name,
-    quant: args.quant,
-    mmprojUrl: args.mmprojUrl,
-    onProgress: ch,
-  });
+  return downloading<ModelEntry>(
+    args.name,
+    "download_model_cmd",
+    { url: args.url, name: args.name, quant: args.quant, mmprojUrl: args.mmprojUrl },
+    onProgress
+  );
 }
 
 // ---- streaming chat (Phase 1 proxy ↔ Phase 2 persistence) ----
@@ -1315,10 +1350,10 @@ export const exportConversation = (conversationId: string) =>
 
 /** `CHK-1`: one line of the checkup, in my voice. */
 export interface CheckupLine {
-  area: "engine" | "provider" | "recall" | "connector" | "tools" | "behaviour";
+  area: "engine" | "provider" | "embedding" | "connector" | "tools" | "behaviour";
   state: "fine" | "needs_you" | "off";
   text: string;
-  action: { label: string; target: "runtime" | "recall" | "providers" | "connectors" | "health" } | null;
+  action: { label: string; target: "runtime" | "embedding" | "providers" | "connectors" | "health" } | null;
 }
 
 export const checkup = (target?: ChatTarget) =>
@@ -2321,18 +2356,14 @@ export const imageSetupStatus = () => invoke<ImageSetupStatus>("image_setup_stat
 export function setupImageGeneration(
   onProgress: (p: DownloadProgress) => void
 ): Promise<ImageSetupStatus> {
-  const ch = new Channel<DownloadProgress>();
-  ch.onmessage = onProgress;
-  return invoke<ImageSetupStatus>("setup_image_generation_cmd", { onProgress: ch });
+  return downloading<ImageSetupStatus>("Image generation", "setup_image_generation_cmd", {}, onProgress);
 }
 
 /** Install only the hardware-matched image engine (no model). */
 export function installImageEngine(
   onProgress: (p: DownloadProgress) => void
 ): Promise<ImageSetupStatus> {
-  const ch = new Channel<DownloadProgress>();
-  ch.onmessage = onProgress;
-  return invoke<ImageSetupStatus>("install_image_engine_cmd", { onProgress: ch });
+  return downloading<ImageSetupStatus>("Image engine", "install_image_engine_cmd", {}, onProgress);
 }
 
 export interface ImageModel {
@@ -2530,9 +2561,7 @@ export function downloadImageModel(
   filename: string,
   onProgress: (p: DownloadProgress) => void
 ): Promise<void> {
-  const ch = new Channel<DownloadProgress>();
-  ch.onmessage = onProgress;
-  return invoke<void>("download_image_model_cmd", { url, filename, onProgress: ch });
+  return downloading<void>(filename, "download_image_model_cmd", { url, filename }, onProgress);
 }
 
 /** Download a catalog entry by id. Multi-file models arrive as one directory
@@ -2542,14 +2571,10 @@ export function downloadImageCatalogModel(
   id: string,
   onProgress: (p: DownloadProgress) => void
 ): Promise<void> {
-  const ch = new Channel<DownloadProgress>();
-  ch.onmessage = onProgress;
-  return invoke<void>("download_image_catalog_model_cmd", { id, onProgress: ch });
+  return downloading<void>("Image model", "download_image_catalog_model_cmd", { id }, onProgress);
 }
 
-// ---- embedding engine (Perception, EMB) ----
-// "I use this to recall things by meaning instead of by keyword. It runs on
-// the CPU, so it never takes memory from the model you chat with."
+// ---- embedding model (Perception, EMB, EMR) ----
 
 export interface EmbedSetupStatus {
   engine_installed: boolean;
@@ -2557,6 +2582,70 @@ export interface EmbedSetupStatus {
   model_name: string | null;
   model_path: string | null;
   running: boolean;
+  /** What embeds now: this computer's engine, a provider, or an own server. */
+  source_kind: "local" | "cloud" | "server";
+  /** The space vectors are made in, e.g. "openai:text-embedding-3-small@768". */
+  space_id: string | null;
+  /** Why the last embedding failed, until one succeeds. */
+  last_error: string | null;
+  /** Who runs a remote model: "OpenRouter", "OpenAI" or the server's name. */
+  source_label: string | null;
+  /** Where the running engine listens, on this computer only. */
+  port: number | null;
+  loaded_path: string | null;
+  /** The downloaded model setting up would take instead of downloading one. */
+  on_disk: string | null;
+}
+/** One embedding model a provider offers (`EMR-5`). */
+export interface CloudEmbedModel {
+  /** What choosing it passes to `setEmbedSource`, without a size. */
+  source: string;
+  provider: "openrouter" | "openai";
+  model: string;
+  name: string;
+  /** Tokens one text may hold; 0 when not said. */
+  context: number;
+  /** USD per million tokens; null is unknown, never free. */
+  price_per_mtok: number | null;
+  /** Takes a vector size, so its row offers sizes. */
+  shortens: boolean;
+  native_dims: number | null;
+}
+export interface EmbedCloudCatalog {
+  models: CloudEmbedModel[];
+  openrouter_key: boolean;
+  openai_key: boolean;
+  fetched_at: number | null;
+  error: string | null;
+  /** The remote source in use, with its size, if one is. */
+  selected: string | null;
+  /** The person's own servers that are switched on. */
+  servers: EmbedServer[];
+}
+/** One of the person's own servers and the embedding models it offers. */
+export interface EmbedServer {
+  id: string;
+  label: string;
+  models: string[];
+  reachable: boolean;
+}
+/** What a switch would throw away, counted before it happens (`EMR-6b`). */
+export interface EmbedSwitchImpact {
+  /** The target is what is in use now: nothing to ask. */
+  same_space: boolean;
+  notes: number;
+  folders: { path: string; files: number; chunks: number }[];
+  /** Every stored piece, past chats included. 0 is "nothing embedded yet". */
+  pieces: number;
+  approx_tokens: number;
+  /** Null when the price isn't listed, which is not the same as free. */
+  approx_usd: number | null;
+  folders_usd: number | null;
+}
+export interface IndexEstimate {
+  files: number;
+  approx_tokens: number;
+  approx_usd: number | null;
 }
 export interface EmbedCatalogEntry {
   name: string;
@@ -2565,46 +2654,63 @@ export interface EmbedCatalogEntry {
   url: string;
   filename: string;
   dim: number;
+  quant: string;
+  /** "English" or "Many languages". */
+  languages: string;
+  /** The window used: longer inputs are cut to fit it. */
+  max_tokens: number;
+  pooling: "mean" | "last";
+  query_prefix: string;
+  doc_prefix: string;
 }
 
 export const embedEngineStatus = () => invoke<EmbedSetupStatus>("embed_setup_status_cmd");
 
 /** One-click: ensure the shared llama.cpp binary is present, then download
- * the default recall model. */
+ * the default embedding model. */
 export function installEmbedEngine(
   onProgress: (p: DownloadProgress) => void
 ): Promise<EmbedSetupStatus> {
-  const ch = new Channel<DownloadProgress>();
-  ch.onmessage = onProgress;
-  return invoke<EmbedSetupStatus>("install_embed_engine_cmd", { onProgress: ch });
+  return downloading<EmbedSetupStatus>("Embedding model", "install_embed_engine_cmd", {}, onProgress);
 }
 
-/** Stop the engine and remove the installed recall model (undoes install). */
-export const removeEmbedEngine = () => invoke<EmbedSetupStatus>("remove_embed_engine_cmd");
+/** Stop the running engine. The next thing that needs it starts it again. */
+export const stopEmbedServer = () => invoke<void>("stop_embed_server_cmd");
+/** What switching to `target` (`local:<id or catalog name>` or a remote source)
+ * would cost; `null` is removing the model in use. */
+export const embedSwitchImpact = (target: string | null) =>
+  invoke<EmbedSwitchImpact>("embed_switch_impact_cmd", { target });
 
 export const embedCatalog = () => invoke<EmbedCatalogEntry[]>("embed_catalog_cmd");
 export const listEmbedModels = () => invoke<ModelEntry[]>("list_embed_models_cmd");
-export const setDefaultEmbedModel = (id: string) => invoke<void>("set_default_embed_model_cmd", { id });
+/** Switch what embeds: `local:<library id>`, or a provider/own-server source
+ * such as `openrouter:openai/text-embedding-3-small@768`. A remote one is
+ * probed first; resolves to the new space id with its real size. */
+export const setEmbedSource = (source: string) => invoke<string>("set_embed_source_cmd", { source });
+export const embedCloudCatalog = (refresh?: boolean) =>
+  invoke<EmbedCloudCatalog>("embed_cloud_catalog_cmd", { refresh });
+/** What reading a folder would send, asked before a cloud model reads it: the
+ * one attached to a conversation, or one already read, by its path. */
+export const estimateIndex = (ask: { conversationId?: string; path?: string }) =>
+  invoke<IndexEstimate>("estimate_index_cmd", ask);
 export const deleteEmbedModel = (id: string) => invoke<void>("delete_embed_model_cmd", { id });
 
 export function downloadEmbedModel(
   args: { url: string; name: string; filename: string },
   onProgress: (p: DownloadProgress) => void
 ): Promise<ModelEntry> {
-  const ch = new Channel<DownloadProgress>();
-  ch.onmessage = onProgress;
-  return invoke<ModelEntry>("download_embed_model_cmd", {
-    url: args.url,
-    name: args.name,
-    filename: args.filename,
-    onProgress: ch,
-  });
+  return downloading<ModelEntry>(
+    args.name,
+    "download_embed_model_cmd",
+    { url: args.url, name: args.name, filename: args.filename },
+    onProgress
+  );
 }
 
 // ---- reranking engine (Perception, RRK) ----
 // "Re-reads the closest matches before answering. A little slower, and
-// another 540 MB." Optional, off by default — never mention *embedding*,
-// *reranker*, *bi-encoder* or *cross-encoder* on screen (SMP-3b/SMP-8a).
+// another 540 MB." Optional, off by default — never mention *reranker*,
+// *bi-encoder* or *cross-encoder* on screen (SMP-3b/SMP-8a).
 
 export interface RerankSetupStatus {
   engine_installed: boolean;
@@ -2613,6 +2719,9 @@ export interface RerankSetupStatus {
   model_path: string | null;
   running: boolean;
   enabled: boolean;
+  /** Where the running engine listens, on this computer only. */
+  port: number | null;
+  loaded_path: string | null;
 }
 export interface RerankCatalogEntry {
   name: string;
@@ -2630,13 +2739,10 @@ export const rerankEngineStatus = () => invoke<RerankSetupStatus>("rerank_setup_
 export function installRerankEngine(
   onProgress: (p: DownloadProgress) => void
 ): Promise<RerankSetupStatus> {
-  const ch = new Channel<DownloadProgress>();
-  ch.onmessage = onProgress;
-  return invoke<RerankSetupStatus>("install_rerank_engine_cmd", { onProgress: ch });
+  return downloading<RerankSetupStatus>("Re-check model", "install_rerank_engine_cmd", {}, onProgress);
 }
 
-/** Stop the engine, turn it off, and remove the installed re-read model. */
-export const removeRerankEngine = () => invoke<RerankSetupStatus>("remove_rerank_engine_cmd");
+export const stopRerankServer = () => invoke<void>("stop_rerank_server_cmd");
 
 /** RRK-UI-2's toggle / SMP-3's `Sharper` choice. */
 export const setRerankEnabled = (enabled: boolean) => invoke<void>("set_rerank_enabled_cmd", { enabled });
@@ -2650,14 +2756,12 @@ export function downloadRerankModel(
   args: { url: string; name: string; filename: string },
   onProgress: (p: DownloadProgress) => void
 ): Promise<ModelEntry> {
-  const ch = new Channel<DownloadProgress>();
-  ch.onmessage = onProgress;
-  return invoke<ModelEntry>("download_rerank_model_cmd", {
-    url: args.url,
-    name: args.name,
-    filename: args.filename,
-    onProgress: ch,
-  });
+  return downloading<ModelEntry>(
+    args.name,
+    "download_rerank_model_cmd",
+    { url: args.url, name: args.name, filename: args.filename },
+    onProgress
+  );
 }
 
 // ---- decision model (`DEC`): quick decisions ----
@@ -2903,9 +3007,7 @@ export function downloadDecideModel(
   name: string,
   onProgress: (p: DownloadProgress) => void
 ): Promise<ModelEntry> {
-  const ch = new Channel<DownloadProgress>();
-  ch.onmessage = onProgress;
-  return invoke<ModelEntry>("download_decide_model_cmd", { name, onProgress: ch });
+  return downloading<ModelEntry>(name, "download_decide_model_cmd", { name }, onProgress);
 }
 
 // ---- experiments (`EXP`): the registry is the backend's, mirrored here ----
@@ -2970,7 +3072,12 @@ export interface IndexRootView {
   skipped: SkippedFile[];
   size_bytes: number;
   updated_at: number;
-  /** Only set when `state === "stale"` (IDX-UI-3). */
+  /** The space it was read in, e.g. "openai:text-embedding-3-small@768". */
+  model: string;
+  /** Why it is stale: read with an earlier embedding model, a read after a
+   * switch that stopped partway, or files changed. */
+  stale_reason: "model" | "unfinished" | "files" | null;
+  /** Only set when the files are the reason (IDX-UI-3). */
   changed_count: number | null;
 }
 export interface IndexProgress {
@@ -2984,11 +3091,11 @@ export const indexStatus = (conversationId: string) =>
 
 export function buildIndex(
   conversationId: string,
-  onProgress: (p: IndexProgress) => void
+  onProgress: (p: IndexProgress) => void,
+  folder?: string
 ): Promise<IndexRootView> {
-  const ch = new Channel<IndexProgress>();
-  ch.onmessage = onProgress;
-  return invoke<IndexRootView>("build_index_cmd", { conversationId, onProgress: ch });
+  const title = folder ? `Reading ${folderName(folder)}` : "Reading a folder";
+  return reading(title, "build_index_cmd", { conversationId }, onProgress);
 }
 
 /** SMP-4a: true when attaching this folder should start reading it straight
@@ -3000,6 +3107,19 @@ export const cancelIndex = (conversationId: string) =>
   invoke<boolean>("cancel_index_cmd", { conversationId });
 
 export const forgetIndex = (path: string) => invoke<void>("forget_index_cmd", { path });
+
+/** Read a folder again that was read before, whichever chat is open. */
+export function rereadIndex(path: string, onProgress: (p: IndexProgress) => void): Promise<IndexRootView> {
+  return reading(`Reading ${folderName(path)}`, "reread_index_cmd", { path }, onProgress);
+}
+
+export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+export interface RunningRead extends IndexProgress {
+  path: string;
+}
+/** The folders being read right now, however the read was started. */
+export const runningReads = () => invoke<RunningRead[]>("running_index_cmd");
 
 export const listIndexRoots = () => invoke<IndexRootView[]>("list_index_roots_cmd");
 
@@ -4157,6 +4277,12 @@ export const openPath = (path: string, conversationId?: string) =>
   invoke<void>("open_path_cmd", { path, conversationId });
 export const revealPath = (path: string, conversationId?: string) =>
   invoke<void>("reveal_path_cmd", { path, conversationId });
+/** The name of the app the OS opens this file with, or null when it names none. */
+export const defaultApp = (path: string, conversationId?: string) =>
+  invoke<string | null>("default_app_cmd", { path, conversationId });
+/** Save a copy of a file to a destination picked in the native save dialog. */
+export const copyFile = (path: string, dest: string, conversationId?: string) =>
+  invoke<void>("copy_file_cmd", { path, dest, conversationId });
 
 // ---- app-data overview (Settings -> Working dir) ----
 
@@ -4934,9 +5060,12 @@ export function voiceDownload(
   id: string,
   onProgress: (p: DownloadProgress) => void
 ): Promise<VoiceStatus> {
-  const ch = new Channel<DownloadProgress>();
-  ch.onmessage = onProgress;
-  return invoke<VoiceStatus>("voice_download_cmd", { kind, id, onProgress: ch });
+  return downloading<VoiceStatus>(
+    kind === "voice" ? "Voice" : "Listening model",
+    "voice_download_cmd",
+    { kind, id },
+    onProgress
+  );
 }
 export const voiceDelete = (kind: "hearing" | "voice", id: string) =>
   invoke<VoiceStatus>("voice_delete_cmd", { kind, id });

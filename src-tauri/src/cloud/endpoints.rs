@@ -149,6 +149,17 @@ pub(crate) fn guess_vision(model_id: &str) -> bool {
     VISION_HINTS.iter().any(|h| lower.contains(h))
 }
 
+/// Whether a server's model looks like an embedding model (D3). `/v1/models`
+/// reports no capabilities here either, so the name decides; choosing one is
+/// probed before anything switches (`EMR-2a`), which catches a wrong guess.
+pub(crate) fn guess_embedding(model_id: &str) -> bool {
+    let lower = model_id.to_lowercase();
+    if lower.contains("rerank") {
+        return false;
+    }
+    ["embed", "bge-", "minilm", "e5-", "gte-"].iter().any(|h| lower.contains(h))
+}
+
 async fn fetch_models(
     client: &reqwest::Client,
     base_url: &str,
@@ -250,6 +261,15 @@ pub async fn discover(client: &reqwest::Client, ep: &LocalEndpointRow) -> Result
     Ok(models)
 }
 
+/// The embedding models an endpoint offers (D3), by name.
+pub async fn discover_embedding(client: &reqwest::Client, ep: &LocalEndpointRow) -> Result<Vec<String>, String> {
+    let key = get_key(&ep.id);
+    let mut ids = fetch_models(client, &ep.base_url, key.as_deref()).await?;
+    ids.retain(|id| guess_embedding(id));
+    ids.sort();
+    Ok(ids)
+}
+
 /// Build the turn endpoint for a model served by this connection.
 pub fn chat_endpoint(ep: &LocalEndpointRow, model: String) -> ChatEndpoint {
     ChatEndpoint::OpenAi {
@@ -262,6 +282,16 @@ pub fn chat_endpoint(ep: &LocalEndpointRow, model: String) -> ChatEndpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedding_models_are_told_apart_by_name() {
+        for yes in ["nomic-embed-text:latest", "text-embedding-nomic-embed-text-v1.5", "bge-m3", "all-minilm", "qwen3-embedding:0.6b"] {
+            assert!(guess_embedding(yes), "{yes}");
+        }
+        for no in ["llama3.2:3b", "qwen2.5-coder", "bge-reranker-v2-m3", "mistral-small"] {
+            assert!(!guess_embedding(no), "{no}");
+        }
+    }
 
     #[test]
     fn normalizes_what_users_actually_paste() {

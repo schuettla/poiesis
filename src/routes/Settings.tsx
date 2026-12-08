@@ -14,26 +14,29 @@ import {
   type Grant,
   type CapabilityGrant,
   type RerankSetupStatus,
+  type EmbedSetupStatus,
   type DownloadProgress,
 } from "../lib/api";
 import { useAppStore, READING_SCALES, MESSAGE_FONTS, CHAT_WIDTHS, type PlanMode } from "../lib/store";
 import Select from "../components/Select/Select";
+import { spaceModelName } from "../components/Embedding/folderReading";
 import SoulEditor from "../components/Personas/SoulEditor";
 import NotifyWaiting from "../components/Waiting/NotifyWaiting";
 import StayAlive from "../components/Remote/StayAlive";
 import "./Surface.css";
 import "./Settings.css";
 
-/** `SMP-3`: Simple mode's single Recall control. The embedder and the
+/** `SMP-3`: Simple mode's single Embedding control. The embedder and the
  * reranker are two engines and two downloads underneath, but to a Simple-mode
  * user they're one thing with a quality choice — `Good` (the default) or
  * `Sharper`, which installs and enables the reranker through the same flow.
- * Expert mode has no use for this: the full Runtime → Recall tab already
- * covers both cards individually (`RRK-UI-1`/`2`/`3`), so this only renders
- * for `!expert` in `Settings`, below. Hidden entirely until recall itself is
- * installed (`SMP-2`) — there's nothing here to sharpen yet. */
-function RecallModeControl() {
-  const [embedReady, setEmbedReady] = useState(false);
+ * Expert mode has no use for this: Models → Embedding already has the switch
+ * and the models, so this only renders for `!expert` in `Settings`, below.
+ * Hidden until there is an embedding model (`SMP-2`) — there's nothing here to
+ * sharpen yet. Its first line says which one, and where it runs (`EMR-UI-6`). */
+function EmbeddingControl() {
+  const openModelsTab = useAppStore((s) => s.openModelsTab);
+  const [embed, setEmbed] = useState<EmbedSetupStatus | null>(null);
   const [rerank, setRerank] = useState<RerankSetupStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [prog, setProg] = useState<DownloadProgress | null>(null);
@@ -42,7 +45,7 @@ function RecallModeControl() {
   async function refresh() {
     try {
       const [e, r] = await Promise.all([embedEngineStatus(), rerankEngineStatus()]);
-      setEmbedReady(!!e.model_installed && !!e.engine_installed);
+      setEmbed(e);
       setRerank(r);
     } catch (err) {
       setError(String(err));
@@ -83,14 +86,21 @@ function RecallModeControl() {
     }
   }
 
-  if (!embedReady) return null;
+  const local = embed?.source_kind === "local";
+  if (!embed?.space_id || (local && !embed.model_installed)) return null;
 
   const sharper = !!rerank?.enabled;
   const pct = prog?.total ? Math.round((prog.received / prog.total) * 100) : null;
 
   return (
     <section className="setting-block">
-      <h2 className="setting-title">Recall</h2>
+      <h2 className="setting-title">Embedding</h2>
+      <p className="setting-help">
+        {spaceModelName(embed.space_id)} · {local ? "on this PC" : `at ${embed.source_label}`} ·{" "}
+        <button className="link-button inline" onClick={() => openModelsTab("embed")}>
+          Change in Models
+        </button>
+      </p>
       <p className="setting-help">How carefully I re-read what I find before answering from it.</p>
       {error && <p className="hw-note error">{error}</p>}
       {busy && prog ? (
@@ -99,7 +109,7 @@ function RecallModeControl() {
           <span className="dl-pct">{prog.label}</span>
         </div>
       ) : (
-        <div className="setting-actions" role="group" aria-label="Recall quality">
+        <div className="setting-actions" role="group" aria-label="Search quality">
           <button
             className={`btn-secondary ${!sharper ? "selected" : ""}`}
             aria-pressed={!sharper}
@@ -118,7 +128,7 @@ function RecallModeControl() {
           </button>
         </div>
       )}
-      <p className="runtime-hint">
+      <p className="rt-note">
         {sharper
           ? "Re-reads the closest matches before answering. A little slower, and another 540 MB."
           : "Matches by meaning. Fast, and usually enough."}
@@ -382,7 +392,7 @@ export default function Settings() {
           </section>
         )}
 
-        {!expert && <RecallModeControl />}
+        {!expert && <EmbeddingControl />}
 
         <section className="setting-block">
           <h2 className="setting-title">Memory &amp; context</h2>

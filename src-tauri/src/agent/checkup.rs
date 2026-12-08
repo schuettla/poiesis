@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::cloud::ProviderInfo;
+use crate::commands::embedgen::EmbedTrouble;
 use crate::db::{AppAccount, Db, ToolStatRow};
 use crate::runtime::process::EngineStatus;
 
@@ -27,14 +28,14 @@ const MIN_CALLS: i64 = 5;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CheckupAction {
     pub label: String,
-    /// Where it leads: `runtime`, `recall`, `providers`, `connectors`, `health`.
+    /// Where it leads: `runtime`, `embedding`, `providers`, `connectors`, `health`.
     pub target: String,
 }
 
 /// One thing I looked at.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CheckupLine {
-    /// `engine` | `provider` | `recall` | `connector` | `tools` | `behaviour`.
+    /// `engine` | `provider` | `embedding` | `connector` | `tools` | `behaviour`.
     pub area: String,
     /// `fine` | `needs_you` | `off`.
     pub state: String,
@@ -97,17 +98,28 @@ pub fn provider_lines(infos: &[ProviderInfo]) -> Vec<CheckupLine> {
         .collect()
 }
 
-/// Folder search needs the embedding model on disk. The engine itself starts
-/// when it is wanted and stops when idle, so "not running" says nothing.
-pub fn recall_line(embed_model_installed: bool) -> CheckupLine {
-    if embed_model_installed {
-        line("recall", "fine", "I can search what's in your folders.", None)
+/// Folder search needs an embedding model: one on disk, or a provider or own
+/// server chosen (`EMR-6`). The local engine starts when it is wanted and stops
+/// when idle, so "not running" says nothing. A chosen provider or server that
+/// isn't answering is said with its reason (`EMR-UI-4`).
+pub fn embedding_line(model_set_up: bool, trouble: Option<&EmbedTrouble>) -> CheckupLine {
+    if let Some(t) = trouble {
+        let reason = t.reason.trim_end_matches('.');
+        return line(
+            "embedding",
+            "needs_you",
+            format!("My embedding model at {} isn't answering: {reason}.", t.host),
+            Some(if t.hosted { ("Open Providers", "providers") } else { ("Open Models", "embedding") }),
+        );
+    }
+    if model_set_up {
+        line("embedding", "fine", "I can search what's in your folders.", None)
     } else {
         line(
-            "recall",
+            "embedding",
             "off",
-            "I can't search inside folders. My recall engine isn't installed.",
-            Some(("Open Runtime", "recall")),
+            "I can't search inside folders by meaning. No embedding model is set up.",
+            Some(("Open Models", "embedding")),
         )
     }
 }
@@ -226,7 +238,10 @@ pub async fn run(
 ) -> Checkup {
     let mut lines = vec![engine_line(&engine, using_remote)];
     lines.extend(provider_lines(&crate::cloud::provider_infos(|_| Vec::new())));
-    lines.push(recall_line(db.list_models_by_role("embed").map(|m| !m.is_empty()).unwrap_or(false)));
+    lines.push(embedding_line(
+        crate::commands::embedgen::current_space_id(db).is_some(),
+        crate::commands::embedgen::remote_trouble(db).as_ref(),
+    ));
     for (name, outcome) in connectors {
         lines.push(connector_line(&name, outcome));
     }
@@ -297,10 +312,30 @@ mod tests {
 
     #[test]
     fn folder_search_depends_on_the_model_being_installed_not_the_engine_running() {
-        assert_eq!(recall_line(true).state, "fine");
-        let missing = recall_line(false);
+        assert_eq!(embedding_line(true, None).state, "fine");
+        let missing = embedding_line(false, None);
         assert_eq!(missing.state, "off");
-        assert_eq!(missing.text, "I can't search inside folders. My recall engine isn't installed.");
+        assert_eq!(missing.text, "I can't search inside folders by meaning. No embedding model is set up.");
+        let action = missing.action.unwrap();
+        assert_eq!((action.label.as_str(), action.target.as_str()), ("Open Models", "embedding"));
+    }
+
+    #[test]
+    fn a_chosen_model_that_is_not_answering_is_named_with_its_reason() {
+        let trouble = |hosted| EmbedTrouble {
+            host: "OpenRouter".into(),
+            hosted,
+            reason: "Add an OpenRouter key in Providers first.".into(),
+        };
+        let cloud = embedding_line(true, Some(&trouble(true)));
+        assert_eq!(cloud.state, "needs_you");
+        assert_eq!(
+            cloud.text,
+            "My embedding model at OpenRouter isn't answering: Add an OpenRouter key in Providers first."
+        );
+        assert_eq!(cloud.action.unwrap().target, "providers");
+        // An own server has no key page there: the fix is choosing again.
+        assert_eq!(embedding_line(true, Some(&trouble(false))).action.unwrap().target, "embedding");
     }
 
     #[test]
@@ -398,7 +433,7 @@ mod tests {
         .await;
         let areas: Vec<&str> = out.lines.iter().map(|l| l.area.as_str()).collect();
         assert_eq!(areas.first(), Some(&"engine"));
-        assert!(areas.contains(&"recall") && areas.contains(&"connector"));
+        assert!(areas.contains(&"embedding") && areas.contains(&"connector"));
         assert_eq!(areas.last(), Some(&"behaviour"), "the model call is last");
     }
 }

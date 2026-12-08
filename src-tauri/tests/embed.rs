@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 
-use poiesis_lib::runtime::embedserver::EmbedManager;
+use poiesis_lib::runtime::embedserver::{EmbedInput, EmbedManager, EmbedSpec};
 
 #[tokio::test]
 #[ignore]
@@ -28,11 +28,12 @@ async fn embeds_200_strings_as_unit_vectors() {
 
     // 200 texts is seven batches, so this also covers reassembling batched
     // responses back into the caller's order.
-    let texts: Vec<String> = (0..200)
-        .map(|i| format!("sample sentence number {i} about nothing in particular"))
+    let texts: Vec<EmbedInput> = (0..200)
+        .map(|i| EmbedInput::document(None, format!("sample sentence number {i} about nothing in particular")))
         .collect();
+    // A model outside the catalog: mean pooling, no prefixes.
     let vectors = mgr
-        .embed_texts(&client, server_binary, model_path, &texts)
+        .embed_texts(&client, server_binary, model_path, &EmbedSpec::default(), &texts)
         .await
         .expect("embed should succeed");
 

@@ -19,10 +19,15 @@ use super::hardware::{GpuVendor, HardwareProfile};
 /// bound its port. When bumping this, bump it far enough that the architectures
 /// in the model catalogue actually load.
 ///
-/// `b11418` (2026-10-05) is the first build with `/v1/systemone` (#29818), the
+/// `b11418` (2026-10-05) was the first build with `/v1/systemone` (#29818), the
 /// Clef decision model (#29831) and Clef vision input (#29969), which the
 /// decision engine needs (`DEC-1`).
-pub const PINNED_BUILD_TAG: &str = "b11418";
+///
+/// `b11597` (2026-10-13) is the first build that runs EmbeddingGemma 2, the
+/// default embedding model (`EMR-0`): the `gemma-embedding2` architecture
+/// (#30054) and the fix that leaves the LM head out of pooled embeddings
+/// (#30445), without which its vectors are wrong.
+pub const PINNED_BUILD_TAG: &str = "b11597";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -93,7 +98,7 @@ impl Backend {
     ///
     /// This is load-bearing, not decoration. Upstream renamed the CUDA builds
     /// from `…-cuda-cu12.4-…` to `…-cuda-12.4-…`, which left the engine zip
-    /// (`llama-b11418-bin-win-cuda-12.4-x64.zip`) and the CUDA DLL package
+    /// (`llama-b11597-bin-win-cuda-12.4-x64.zip`) and the CUDA DLL package
     /// (`cudart-llama-bin-win-cuda-12.4-x64.zip`) differing *only* in their
     /// prefix — no set of substrings can tell them apart any more.
     pub const ENGINE_PREFIX: &'static str = "llama-";
@@ -111,9 +116,9 @@ impl Backend {
     /// tests can check every OS's keywords against the full asset list.
     ///
     /// Matched against the real upstream naming, e.g.
-    /// `llama-b11418-bin-win-cuda-12.4-x64.zip`,
-    /// `llama-b11418-bin-ubuntu-vulkan-x64.tar.gz`,
-    /// `llama-b11418-bin-macos-arm64.tar.gz`. The `x64` term also excludes the
+    /// `llama-b11597-bin-win-cuda-12.4-x64.zip`,
+    /// `llama-b11597-bin-ubuntu-vulkan-x64.tar.gz`,
+    /// `llama-b11597-bin-macos-arm64.tar.gz`. The `x64` term also excludes the
     /// arm64 builds published under otherwise identical names.
     pub fn asset_keywords_for(&self, os: &str) -> Vec<&'static str> {
         match os {
@@ -124,7 +129,7 @@ impl Backend {
                 Backend::Hip => vec!["ubuntu", "rocm", "x64"],
                 Backend::Sycl => vec!["ubuntu", "sycl-fp16", "x64"],
                 // The CPU build is the one with no backend word in its name
-                // (`llama-b11418-bin-ubuntu-x64.tar.gz`); "ubuntu" + "x64"
+                // (`llama-b11597-bin-ubuntu-x64.tar.gz`); "ubuntu" + "x64"
                 // alone would match every GPU build too.
                 Backend::Cpu | Backend::Metal => vec!["bin-ubuntu-x64"],
             },
@@ -154,7 +159,7 @@ impl Backend {
     /// Keywords identifying the matching CUDA runtime package, if any.
     /// Applied on top of [`Backend::CUDART_PREFIX`]; real package names look
     /// like `cudart-llama-bin-win-cuda-12.4-x64.zip` and
-    /// `cudart-llama-b11418-bin-ubuntu-cuda-12.8-x64.tar.gz`.
+    /// `cudart-llama-b11597-bin-ubuntu-cuda-12.8-x64.tar.gz`.
     pub fn cudart_keywords(&self) -> Option<Vec<&'static str>> {
         self.cudart_keywords_for(std::env::consts::OS)
     }

@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
 import { isInsideFolder, itemKey, sayRefused, useActiveConversation, useAppStore, useLiveItems } from "../../lib/store";
-import { CloseIcon, DownloadIcon, FolderIcon } from "../Icons/Icons";
+import { CloseIcon, CodeIcon, DownloadIcon, EyeIcon, KebabIcon } from "../Icons/Icons";
+import CopyButton from "../Conversation/CopyButton";
 import { RunView } from "./AgentsPanel";
 import DiffView, { changeLabel } from "./DiffView";
-import { saveFile } from "./CodeEditor";
-import { ArtifactView, FileView, canPreview } from "./Viewer";
+import { editorText, saveFile } from "./CodeEditor";
+import FileMenu, { menuUnder, type MenuAt } from "./FileMenu";
+import { ArtifactView, FileView, canPreview, hasText } from "./Viewer";
+import { readFileForEdit } from "../../lib/api";
 import { downloadArtifact } from "./artifactFiles";
 import "./Workbench.css";
 
@@ -23,7 +26,6 @@ export default function ItemView() {
   const conversation = useActiveConversation();
   const { items, activeKey } = useLiveItems();
   const closeItem = useAppStore((s) => s.closeItem);
-  const revealInSystem = useAppStore((s) => s.revealInSystem);
   const convId = conversation?.id ?? null;
   const folder = conversation?.folderPath ?? null;
 
@@ -53,7 +55,11 @@ export default function ItemView() {
   const [editing, setEditing] = useState(false);
   const previewable = item?.kind === "file" && canPreview(item.id);
   const filePath = item?.kind === "file" ? item.id : null;
-  useEffect(() => setEditing(false), [filePath]);
+  const [menuAt, setMenuAt] = useState<MenuAt | null>(null);
+  useEffect(() => {
+    setEditing(false);
+    setMenuAt(null);
+  }, [filePath]);
 
   // An item that no longer resolves must not leave a ghost tab behind: an
   // artifact that vanished, a run that is gone, or a file whose folder was
@@ -100,16 +106,20 @@ export default function ItemView() {
               <button
                 className={`editor-mode ${!editing ? "active" : ""}`}
                 aria-pressed={!editing}
+                aria-label="Preview"
+                title="Preview"
                 onClick={() => setEditing(false)}
               >
-                Preview
+                <EyeIcon size={15} />
               </button>
               <button
                 className={`editor-mode ${editing ? "active" : ""}`}
                 aria-pressed={editing}
+                aria-label="Source"
+                title="Source"
                 onClick={() => setEditing(true)}
               >
-                Source
+                <CodeIcon size={15} />
                 {unsaved && !editing && <span className="editor-mode-dot" aria-label="unsaved" />}
               </button>
             </div>
@@ -141,16 +151,30 @@ export default function ItemView() {
               Save
             </button>
           )}
-          {item.kind === "file" && (
+          {filePath && hasText(filePath) && (
+            <CopyButton
+              // Keyed, so "Copied" never carries over to the next file.
+              key={filePath}
+              className="wb-icon"
+              tip="Copy content"
+              text={async () =>
+                editorText(filePath) ?? (await readFileForEdit(filePath, convId ?? undefined)).content
+              }
+            />
+          )}
+          {filePath && (
             <button
               className="wb-icon"
-              title="Show in file manager"
-              aria-label="Show in file manager"
-              onClick={() => revealInSystem(item.id)}
+              title="More"
+              aria-label={`More actions for ${title}`}
+              aria-haspopup="menu"
+              aria-expanded={!!menuAt}
+              onClick={(e) => setMenuAt(menuUnder(e.currentTarget))}
             >
-              <FolderIcon size={15} />
+              <KebabIcon size={15} />
             </button>
           )}
+          {filePath && menuAt && <FileMenu path={filePath} at={menuAt} onClose={() => setMenuAt(null)} />}
           <button className="wb-icon" onClick={() => closeItem(itemKey(item))} aria-label="Close this tab" title="Close">
             <CloseIcon size={14} strokeWidth={1.4} />
           </button>

@@ -380,6 +380,11 @@ export function canPreview(path: string): boolean {
   return PREVIEWABLE.includes(kindForPath(path));
 }
 
+/** Is there text to copy? Not for media or binaries. */
+export function hasText(path: string): boolean {
+  return !["image", "video", "binary"].includes(kindForPath(path));
+}
+
 /** Reads a file off disk and renders it by extension. Unlike an artifact, the
  * content isn't in memory — so this is the one view that can fail, and says so
  * plainly rather than showing an empty pane.

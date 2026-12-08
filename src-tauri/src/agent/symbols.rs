@@ -8,7 +8,7 @@
 //!
 //! Symbols are parsed on demand and cached per file by mtime and size, not
 //! stored at index time. `find_symbol` then works in a folder that was never
-//! indexed, and with no recall model installed at all.
+//! indexed, and with no embedding model set up at all.
 
 use std::collections::HashMap;
 use std::ops::Range;

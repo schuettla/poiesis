@@ -412,7 +412,7 @@ impl Toolset {
             Toolset::Artifacts => "Artifacts",
             Toolset::ImageGen => "Image generation",
             Toolset::Present => "Workspace UI",
-            Toolset::Recall => "Recall",
+            Toolset::Recall => "Past chats",
             Toolset::Memory => "Memory",
             Toolset::Indexing => "Folder reading",
             Toolset::Mail => "Mail",

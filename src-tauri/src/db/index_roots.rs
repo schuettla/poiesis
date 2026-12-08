@@ -68,7 +68,7 @@ impl Db {
         conn.execute(
             "INSERT INTO index_roots(path, model, dim, file_count, chunk_count, skipped, state, updated_at)
              VALUES(?1, '', 0, 0, 0, NULL, 'building', ?2)
-             ON CONFLICT(path) DO UPDATE SET state = 'building', updated_at = excluded.updated_at",
+             ON CONFLICT(path) DO UPDATE SET state = 'building'",
             params![path, ts],
         )?;
         Ok(())
@@ -103,12 +103,26 @@ impl Db {
     /// Flip only `state`, leaving the last build's counts/skips untouched —
     /// used to revert a `building` row back to `idle` after a cancel or an
     /// error, without losing what the previous successful build found.
+    /// `updated_at` stays the time of the last read that finished, which is
+    /// what "changed since I read it" is measured against.
     pub fn set_index_root_state(&self, path: &str, state: &str) -> Result<(), DbError> {
         let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE index_roots SET state = ?2 WHERE path = ?1", params![path, state])?;
+        Ok(())
+    }
+
+    /// At startup nothing is being read, so a `building` row is a read the
+    /// app was closed in the middle of. It ends as a stopped one does: a first
+    /// read is dropped, a later one is unfinished.
+    pub fn end_interrupted_reads(&self) -> Result<(), DbError> {
+        let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE index_roots SET state = ?2, updated_at = ?3 WHERE path = ?1",
-            params![path, state, now_ms()],
+            "DELETE FROM vectors WHERE owner_kind = 'file' AND scope_key IN
+               (SELECT path FROM index_roots WHERE state = 'building' AND file_count = 0)",
+            [],
         )?;
+        conn.execute("DELETE FROM index_roots WHERE state = 'building' AND file_count = 0", [])?;
+        conn.execute("UPDATE index_roots SET state = 'unfinished' WHERE state = 'building'", [])?;
         Ok(())
     }
 
@@ -174,6 +188,17 @@ mod tests {
         assert!(db.get_index_root("/docs").unwrap().is_none());
         let hits = db.file_mtimes_for_scope("/docs").unwrap();
         assert!(hits.is_empty());
+    }
+
+    #[test]
+    fn a_read_cut_off_by_closing_the_app_is_not_left_building() {
+        let db = Db::open_in_memory().unwrap();
+        db.set_index_root_building("/new").unwrap();
+        db.set_index_root_result("/old", "m", 2, 3, 4, None, "idle").unwrap();
+        db.set_index_root_building("/old").unwrap();
+        db.end_interrupted_reads().unwrap();
+        assert!(db.get_index_root("/new").unwrap().is_none());
+        assert_eq!(db.get_index_root("/old").unwrap().unwrap().state, "unfinished");
     }
 
     #[test]

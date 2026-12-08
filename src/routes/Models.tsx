@@ -1,16 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
 import {
-  detectHardware,
   recommendedCatalog,
-  runtimeOverview,
   listRepoFiles,
   listGithubModels,
   listModels,
   deleteModelEntry,
   inTauri,
   FIT_LABEL,
-  type HardwareProfile,
   type CatalogEntry,
   type ModelEntry,
   type ImageModel,
@@ -24,6 +21,7 @@ import {
   CatalogRow,
   FavoritesSection,
   ModelRow,
+  ProviderSection,
   type CatalogState,
   StarButton,
   capabilityChips,
@@ -42,7 +40,8 @@ import {
 } from "../components/ImageModels/ImageModels";
 import ConfirmDialog from "../components/Confirm/ConfirmDialog";
 import { DecisionModelGroup } from "../components/DecisionModel/DecisionModel";
-import { ChevronIcon, DownloadIcon, PlusIcon, SectionIcon } from "../components/Icons/Icons";
+import EmbeddingModels from "../components/Embedding/EmbeddingModels";
+import AddModels, { type Door } from "../components/Models/AddModels";
 import "./Surface.css";
 import "../components/ModelPicker/ModelPicker.css";
 import "./Models.css";
@@ -50,16 +49,7 @@ import "./Models.css";
 function formatSize(mb: number): string {
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`;
 }
-function formatVram(mb: number | null): string {
-  if (!mb) return "";
-  return mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB` : `${mb} MB`;
-}
 const filenameOf = (url: string) => url.split("?")[0].split("/").pop() ?? "";
-
-/** How many rows a cloud group shows before "show all". */
-const GROUP_PREVIEW = 8;
-
-type Door = "recommended" | "link" | "account";
 
 interface RepoGroup {
   repo: string;
@@ -67,38 +57,20 @@ interface RepoGroup {
   pick: number;
 }
 
-/** One line of hardware for the Recommended door (`RTM-6`: the full panel
- * lives on Runtime). */
-function hardwareLine(hw: HardwareProfile): string {
-  const gpu = hw.gpus.find((g) => g.vram_mb) ?? hw.gpus[0];
-  const parts = [gpu ? `${gpu.name}${gpu.vram_mb ? ` · ${formatVram(gpu.vram_mb)}` : ""}` : hw.cpu.brand];
-  parts.push(`${Math.round(hw.ram_mb / 1024)} GB RAM`);
-  return parts.join(" · ");
-}
-
-/** A provider group's own search (`MOD-6`): only the long cloud lists need
- * one, so it lives in their header rather than over the whole page. */
-function matches(m: Model, q: string): boolean {
-  if (!q) return true;
-  return `${m.name} ${m.cloudModel ?? ""}`.toLowerCase().includes(q);
-}
-
 /** `MOD-1`: the joint view. Everything Poiesis can think and draw with, on
  * this PC or through the user's accounts, in one list per tab. */
 export default function Models() {
   const [tab, setTab] = useState<FavoriteTab>("chat");
-  // The Decision model is a tab of its own, not a kind of chat or media model.
-  const [pane, setPane] = useState<"models" | "decide">("models");
+  // The Decision and Embedding models are tabs of their own, not a kind of chat
+  // or media model.
+  const [pane, setPane] = useState<"models" | "decide" | "embed">("models");
   const [door, setDoor] = useState<Door | null>(null);
-  const [hw, setHw] = useState<HardwareProfile | null>(null);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
-  const [runtimeInstalled, setRuntimeInstalled] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [justAdded, setJustAdded] = useState<string | null>(null);
 
   const models = useAppStore((s) => s.models);
   const libraryModels = useAppStore((s) => s.libraryModels);
-  const providers = useAppStore((s) => s.providers);
   const filter = useAppStore((s) => s.modelFilter);
   const setFilter = useAppStore((s) => s.setModelFilter);
   const source = useAppStore((s) => s.modelsSource);
@@ -126,21 +98,15 @@ export default function Models() {
 
   useEffect(() => {
     if (!inTauri()) return;
-    Promise.all([detectHardware(), recommendedCatalog()])
-      .then(([h, c]) => {
-        setHw(h);
-        setCatalog(c);
-      })
+    recommendedCatalog()
+      .then(setCatalog)
       .catch((e) => setError(String(e)));
-    runtimeOverview()
-      .then((ov) => setRuntimeInstalled(ov.installed))
-      .catch(() => setRuntimeInstalled(null));
   }, []);
 
   // Arriving from Experiments or Runtime, "Set up" lands on the tab it means.
   useEffect(() => {
     if (!tabRequest) return;
-    if (tabRequest === "decide") setPane("decide");
+    if (tabRequest === "decide" || tabRequest === "embed") setPane(tabRequest);
     else {
       setPane("models");
       setTab(tabRequest);
@@ -200,8 +166,6 @@ export default function Models() {
   const isFirstRun = inTauri() && tab === "chat" && libraryModels.length === 0 && !models.some(
     (m) => isChatModel(m) && (m.provenance === "cloud" || m.provenance === "endpoint")
   );
-  const unconnected = providers.filter((p) => !p.key_set);
-
   // Favorites must be able to name local image files that aren't the active
   // checkpoint yet, so the media tab's list includes them.
   const favoriteModels =
@@ -223,9 +187,10 @@ export default function Models() {
                 ["chat", "Chat"],
                 ...(inTauri() ? [["decide", "Decision"]] : []),
                 ["media", "Images & video"],
-              ] as ["chat" | "decide" | "media", string][]
+                ...(inTauri() ? [["embed", "Embedding"]] : []),
+              ] as ["chat" | "decide" | "media" | "embed", string][]
             ).map(([id, label]) => {
-              const on = id === "decide" ? pane === "decide" : pane === "models" && tab === id;
+              const on = id === "decide" || id === "embed" ? pane === id : pane === "models" && tab === id;
               return (
                 <button
                   key={id}
@@ -234,8 +199,8 @@ export default function Models() {
                   aria-selected={on}
                   onClick={() => {
                     setDoor(null);
-                    if (id === "decide") {
-                      setPane("decide");
+                    if (id === "decide" || id === "embed") {
+                      setPane(id);
                     } else {
                       setPane("models");
                       setTab(id);
@@ -278,6 +243,8 @@ export default function Models() {
 
         {pane === "decide" ? (
           <DecisionModelGroup filter={filter} />
+        ) : pane === "embed" ? (
+          <EmbeddingModels filter={filter} />
         ) : (
           <>
         {/* `MOD-8`: two equal ways in when there is nothing to chat with. */}
@@ -334,112 +301,36 @@ export default function Models() {
           </p>
         )}
 
-        {/* `MOD-7`: three equal ways a model gets into Poiesis. */}
-        <section className="model-section">
-          <h2 className="section-title">Add models</h2>
-          <div className="add-doors">
-            <DoorCard
-              icon={<DownloadIcon size={16} />}
-              title="Recommended for this PC"
-              body={hw ? hardwareLine(hw) : "Picks matched to your hardware"}
-              action="Browse"
-              open={door === "recommended"}
-              onClick={() => setDoor(door === "recommended" ? null : "recommended")}
-            />
-            <DoorCard
-              icon={<PlusIcon size={16} />}
-              title={tab === "chat" ? "From Hugging Face or a link" : "From a link or a file"}
-              body={
-                tab === "chat"
-                  ? "Any GGUF repo or file link"
-                  : "A .safetensors, .gguf or .ckpt file"
-              }
-              action="Add"
-              open={door === "link"}
-              onClick={() => setDoor(door === "link" ? null : "link")}
-            />
-            <DoorCard
-              icon={<SectionIcon view="providers" size={16} />}
-              title="Connect an account"
-              body={
-                providers.length
-                  ? providers.map((p) => p.name).join(", ")
-                  : "OpenAI, Anthropic, OpenRouter…"
-              }
-              action="Choose"
-              open={door === "account"}
-              onClick={() => setDoor(door === "account" ? null : "account")}
-            />
-          </div>
-          {runtimeInstalled === false && (door === "recommended" || door === "link") && (
-            <p className="add-help">Your first download also sets up the local runtime (≈60 MB).</p>
-          )}
-
-          {door === "recommended" && tab === "chat" && (
-            <RecommendedChat catalog={catalog} onAdded={setJustAdded} setError={setError} />
-          )}
-          {door === "recommended" && tab === "media" && <RecommendedImages lib={imageLib} />}
-          {door === "link" && tab === "chat" && <LinkChat onAdded={setJustAdded} setError={setError} />}
-          {door === "link" && tab === "media" && <LinkImages lib={imageLib} />}
-          {door === "account" && (
-            <div className="add-door-body account-door">
-              {unconnected.length === 0 ? (
-                <p className="add-help">
-                  Every account is connected.{" "}
-                  <button className="link-button inline" onClick={() => openProviders()}>
-                    Manage them in Providers →
-                  </button>
-                </p>
-              ) : (
-                <>
-                  {unconnected.map((p) => (
-                    <button key={p.id} className="btn-secondary" onClick={() => openProviders(p.id)}>
-                      {p.name}
-                    </button>
-                  ))}
-                  <button className="link-button" onClick={() => openProviders()}>
-                    Open Providers →
-                  </button>
-                </>
-              )}
-            </div>
-          )}
+        <AddModels
+          door={door}
+          onDoor={setDoor}
+          recommended={
+            tab === "chat" ? (
+              <RecommendedChat catalog={catalog} onAdded={setJustAdded} setError={setError} />
+            ) : (
+              <RecommendedImages lib={imageLib} />
+            )
+          }
+          link={
+            tab === "chat"
+              ? {
+                  title: "From Hugging Face or a link",
+                  body: "Any GGUF repo or file link",
+                  content: <LinkChat onAdded={setJustAdded} setError={setError} />,
+                }
+              : {
+                  title: "From a link or a file",
+                  body: "A .safetensors, .gguf or .ckpt file",
+                  content: <LinkImages lib={imageLib} />,
+                }
+          }
+        >
           {imageLib.error && tab === "media" && <p className="hw-note error">{imageLib.error}</p>}
-        </section>
+        </AddModels>
           </>
         )}
       </div>
     </div>
-  );
-}
-
-function DoorCard({
-  icon,
-  title,
-  body,
-  action,
-  open,
-  onClick,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  body: string;
-  action: string;
-  open: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button className={`add-door ${open ? "open" : ""}`} aria-expanded={open} onClick={onClick}>
-      <span className="add-door-icon" aria-hidden="true">
-        {icon}
-      </span>
-      <span className="add-door-title">{title}</span>
-      <span className="add-door-body-text">{body}</span>
-      <span className="add-door-action">
-        {open ? "Close" : action}
-        <ChevronIcon dir={open ? "up" : "right"} size={11} strokeWidth={1.8} />
-      </span>
-    </button>
   );
 }
 
@@ -761,62 +652,27 @@ function LocalImageGroup({ lib }: { lib: ImageLibrary }) {
 
 /** A provider's models as compact rows; there can be hundreds. */
 function CloudGroup({ label, models, expandAll }: { label: string; models: Model[]; expandAll: boolean }) {
-  const [all, setAll] = useState(false);
-  const [query, setQuery] = useState("");
-  const q = query.trim().toLowerCase();
   const favs = useAppStore((s) => s.modelPrefs.favorites);
   const focusedModelId = useAppStore((s) => s.focusedModelId);
+  const [needed, setNeeded] = useState(false);
   // Starred models float to the top of their group.
   const sorted = [...models].sort(
     (a, b) =>
       Number(favs[favoriteTabOf(b)].includes(b.id)) - Number(favs[favoriteTabOf(a)].includes(a.id))
   );
-  const found = sorted.filter((m) => matches(m, q));
-  const focusedHere = !!focusedModelId && found.some((m) => m.id === focusedModelId);
+  const focusedHere = !!focusedModelId && models.some((m) => m.id === focusedModelId);
   // The pointer is let go after a moment; the group stays open once it was needed.
   useEffect(() => {
-    if (focusedHere) setAll(true);
+    if (focusedHere) setNeeded(true);
   }, [focusedHere]);
-  const visible = all || expandAll || q || focusedHere ? found : found.slice(0, GROUP_PREVIEW);
   return (
-    <section className="model-section">
-      <div className="section-head">
-        <h2 className="section-title">
-          <span className="provenance-dot cloud" aria-hidden="true" /> Via {label}
-        </h2>
-        <span className="group-tools">
-          <span className="disk-total">
-            {q ? `${found.length} of ${models.length}` : models.length}{" "}
-            {models.length === 1 ? "model" : "models"}
-          </span>
-          {models.length > GROUP_PREVIEW && (
-            <input
-              className="models-search"
-              type="search"
-              placeholder={`Search ${label}`}
-              aria-label={`Search ${label} models`}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          )}
-        </span>
-      </div>
-      <div className="model-rows">
-        {visible.map((m) => (
-          <ModelRow key={m.id} model={m} />
-        ))}
-      </div>
-      {q && found.length === 0 && (
-        <p className="add-help group-empty">
-          No {label} model matches "{query.trim()}".
-        </p>
-      )}
-      {visible.length < found.length && (
-        <button className="link-button" onClick={() => setAll(true)}>
-          … show all {found.length}
-        </button>
-      )}
-    </section>
+    <ProviderSection
+      label={label}
+      items={sorted}
+      textOf={(m) => `${m.name} ${m.cloudModel ?? ""}`}
+      forceAll={expandAll || focusedHere || needed}
+      row={(m) => <ModelRow key={m.id} model={m} />}
+    />
   );
 }
 

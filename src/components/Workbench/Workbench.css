@@ -307,7 +307,36 @@
   font-family: var(--font-mono);
   font-size: var(--fs-caption);
   color: var(--ink-faint);
-  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+
+/* EMR-UI-4: what is known of the folder's contents: a state, and a line about
+   it. In the popover it is a section of its own, in the Files foot it sits
+   beside the action. */
+.wb-state {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-family: var(--font-sans);
+  line-height: 1.45;
+}
+.wb-state-title {
+  font-size: var(--fs-footnote);
+  color: var(--ink);
+}
+.wb-state-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-caption);
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.wb-folder-state .wb-state {
+  padding: 0 7px;
+}
+.wb-folder-state .wb-state-title {
+  font-size: var(--fs-ui);
 }
 
 /* COD-UI-1: what is known about the project's code. */
@@ -465,6 +494,11 @@
   color: var(--ink);
   background: var(--fill-hover);
 }
+.wb-link:disabled {
+  color: var(--ink-faint);
+  background: none;
+  cursor: default;
+}
 
 .wb-error {
   margin: 8px 0 0;
@@ -496,6 +530,14 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* A whole sentence takes the lines it needs; the action beside it never breaks. */
+.wb-index-status-wrap {
+  white-space: normal;
+}
+.wb-index-row .wb-link {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 /* SMP-4c: the one-time "what reading is for" line, beneath the reading state. */
 .wb-index-explain {
@@ -936,12 +978,39 @@
 .wb-row.is-dir {
   color: var(--ink);
 }
+/* The rail's twisty: one drawn chevron, turned rather than swapped. */
 .wb-row-caret {
-  width: 9px;
+  display: flex;
+  justify-content: center;
+  width: 12px;
   flex-shrink: 0;
-  font-size: var(--fs-micro);
   color: var(--ink-faint);
-  text-align: center;
+}
+.wb-row-caret svg {
+  transition: transform var(--dur) var(--ease-out);
+}
+.wb-row[aria-expanded="true"] .wb-row-caret svg {
+  transform: rotate(90deg);
+}
+/* A file row's ⋯ is the rail's (`.chat-more`), shown on the same terms. It
+   takes the place of the "changed" mark while it is up. */
+.wb-row > .chat-more {
+  flex: none;
+  margin-right: -4px;
+}
+.wb-row:is(:hover, :focus-within) > .chat-more {
+  opacity: 1;
+}
+.wb-row:not(.is-dir):is(:hover, :focus-within) .wb-touched,
+.wb-row:has(> .chat-more[aria-expanded="true"]) .wb-touched {
+  display: none;
+}
+/* `FileMenu`: the shared row menu, placed at a point rather than under a wrapper. */
+.row-menu.file-menu {
+  position: fixed;
+  right: auto;
+  z-index: 50;
+  transform-origin: top left;
 }
 .wb-row-icon {
   display: flex;
@@ -1137,27 +1206,22 @@
 .editor-mode {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   border: none;
   background: none;
-  padding: 3px 7px;
+  padding: 4px;
   border-radius: var(--radius);
   cursor: pointer;
-  font-family: var(--font-sans);
-  font-size: var(--fs-footnote);
   color: var(--ink-faint);
 }
 .editor-mode:hover {
   color: var(--ink-muted);
   background: var(--fill-hover);
 }
-/* Ink and weight only. The Workbench's own tabs mark the active one with a 2px
-   underline as well, but this row is 6px tall and sits directly on the header's
-   hairline — a second rule that close to the first reads as a rendering
-   artefact rather than as a selection. */
+/* Icons carry no weight to change, so the one showing takes the selected fill. */
 .editor-mode.active {
   color: var(--ink);
-  font-weight: 600;
+  background: var(--fill-selected);
 }
 .editor-mode-dot {
   width: 5px;

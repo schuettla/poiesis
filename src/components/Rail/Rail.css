@@ -943,19 +943,13 @@
   background: var(--ink);
   vertical-align: middle;
 }
-/* The label does *not* flex. Giving it the slack pushed the "changes waiting"
-   badge to the far end of the row, where it sat against the engine readout and
-   read as belonging to it — the badge is about Settings, so it stays touching
-   the word Settings. The slack goes to the readout's own left margin instead,
-   so only the readout is pushed right. */
+/* The label does *not* flex, so the "changes waiting" badge stays touching the
+   word Settings. */
 .rail-nav-footer li .nav-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.rail-nav-footer li .engine-status {
-  margin-left: auto;
 }
 
 /* `PRJ-UI-1`: projects, listed above the date-grouped chats, in the same rows

@@ -1,163 +1,220 @@
-.runtime-card {
+/* Runtime: one bordered card per section, hairline rows inside. The only
+   color is the state dot. */
+
+.model-section.rt-section {
+  margin-bottom: 16px;
+  padding: 16px 18px;
   border: 1px solid var(--paper-edge-2);
-  border-radius: var(--radius);
-  padding: 18px 20px;
-  margin-bottom: 18px;
+  border-radius: var(--radius-lg);
 }
-
-.runtime-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+.rt-section .section-head {
+  margin-bottom: 10px;
 }
-
-.runtime-sub {
+.rt-section .section-head .section-title {
+  margin: 0;
+}
+.rt-section > :last-child {
+  margin-bottom: 0;
+}
+.rt-rows:empty {
+  display: none;
+}
+/* The card's own edge closes the last row. */
+.rt-section > .rt-rows:last-child > :last-child {
+  border-bottom: none;
+}
+.rt-help {
+  margin: 0 0 12px;
+  max-width: var(--measure);
   font-family: var(--font-sans);
   font-size: var(--fs-ui);
+  line-height: 1.55;
   color: var(--ink-muted);
-  margin: 2px 0 12px;
 }
-.runtime-hint {
+.rt-note {
+  margin: 10px 0 0;
+  max-width: var(--measure);
   font-family: var(--font-sans);
   font-size: var(--fs-footnote);
+  line-height: 1.5;
   color: var(--ink-faint);
-  margin: 12px 0 0;
-  max-width: var(--measure);
 }
 
-/* status badge */
-.runtime-state-badge {
+/* ---- state ---- */
+.rt-state {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   font-family: var(--font-sans);
   font-size: var(--fs-footnote);
   color: var(--ink-muted);
-  border: 1px solid var(--paper-edge-2);
-  border-radius: var(--radius);
-  padding: 4px 11px;
+  white-space: nowrap;
 }
-.runtime-state-badge .dot {
-  width: 7px;
-  height: 7px;
+.rt-state .dot {
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: var(--ink-faint);
+  border: 1px solid var(--ink-faint);
+  flex: none;
 }
-.runtime-state-badge.running .dot {
+.rt-state.running .dot {
   background: var(--ok);
+  border-color: var(--ok);
 }
-.runtime-state-badge.starting .dot {
+.rt-state.starting .dot {
   background: var(--local);
-  animation: runtime-pulse 1.2s ease-in-out infinite;
+  border-color: var(--local);
+  animation: rt-pulse 1.2s ease-in-out infinite;
 }
-@keyframes runtime-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
+.rt-state.failed .dot {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+@keyframes rt-pulse {
   50% {
     opacity: 0.4;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .runtime-state-badge.starting .dot {
+  .rt-state.starting .dot {
     animation: none;
   }
 }
 
-.runtime-actions {
+/* ---- rows ---- */
+.rt-rows {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--paper-edge);
+}
+.rt-row {
   display: flex;
   align-items: center;
   gap: 12px;
-  flex-wrap: wrap;
-  margin-top: 14px;
-}
-
-.update-note {
-  font-family: var(--font-sans);
-  font-size: var(--fs-footnote);
-  color: var(--ink-muted);
-  max-width: 460px;
-}
-
-/* backend picker */
-.backend-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.backend-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
   width: 100%;
-  text-align: left;
-  background: none;
-  border: 1px solid var(--paper-edge-2);
-  border-radius: var(--radius);
-  padding: 10px 13px;
-  cursor: pointer;
+  min-height: 40px;
+  padding: 6px;
   font-family: var(--font-sans);
   font-size: var(--fs-ui);
+  text-align: left;
   color: var(--ink);
+  border-bottom: 1px solid var(--paper-edge);
 }
-.backend-row:hover {
-  border-color: var(--ink-faint);
+.rt-label {
+  width: 150px;
+  flex: none;
+  color: var(--ink-muted);
 }
-.backend-row.active {
-  border-color: var(--ink);
-  background: var(--fill-selected);
+.rt-value {
+  flex: 1;
+  min-width: 0;
 }
-.backend-row:disabled {
+.rt-value.path {
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  color: var(--ink-muted);
+  word-break: break-all;
+}
+.rt-value code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-footnote);
+}
+.rt-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex: none;
+}
+.rt-row .link-button,
+.rt-section .section-head .link-button,
+.rt-actions .link-button {
+  margin: 0;
+  padding: 0;
+}
+.rt-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+}
+.rt-meta {
+  font-size: var(--fs-footnote);
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+
+/* ---- pick one of a few ---- */
+button.rt-choice {
+  background: none;
+  border-width: 0 0 1px;
+  border-style: solid;
+  border-color: var(--paper-edge);
+  cursor: pointer;
+}
+button.rt-choice:hover:not(:disabled) {
+  background: var(--fill-hover);
+}
+.rt-choice.active {
+  background: var(--fill-quiet);
+}
+button.rt-choice:disabled {
   opacity: 0.6;
   cursor: default;
 }
-.backend-radio {
+.rt-radio {
   width: 13px;
   height: 13px;
   border-radius: 50%;
   border: 1.5px solid var(--ink-faint);
-  flex-shrink: 0;
+  flex: none;
 }
-.backend-row.active .backend-radio {
+.rt-choice.active .rt-radio {
   border-color: var(--ink);
-  background:
-    radial-gradient(circle at center, var(--ink) 0 4px, transparent 5px);
-}
-.backend-name {
-  flex: 1;
-}
-.tag {
-  font-size: var(--fs-caption);
-  font-family: var(--font-sans);
-  padding: 2px 8px;
-  border-radius: var(--radius);
-  color: var(--ink-muted);
-  background: var(--paper-edge);
-  border: 1px solid var(--paper-edge-2);
-}
-.tag-rec {
-  color: var(--ink);
-  border-color: var(--ink-faint);
-}
-.tag-installed {
-  color: var(--ok);
-}
-.tag-download {
-  color: var(--ink-faint);
+  background: radial-gradient(circle at center, var(--ink) 0 3px, transparent 4px);
 }
 
-.hw-value.path {
+/* ---- below the rows ---- */
+.rt-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
+}
+.rt-progress {
+  margin-top: 12px;
+}
+
+/* a form that opens under the rows */
+.rt-section .connect-card {
+  margin: 12px 0 0;
+  border-radius: var(--radius-lg);
+}
+.rt-section .connect-card .connect-actions:first-child {
+  margin-top: 0;
+}
+
+/* your own servers: a switch, name over address, state, actions */
+.rt-server {
+  border-bottom: 1px solid var(--paper-edge);
+}
+.rt-server .rt-row {
+  border-bottom: none;
+  flex-wrap: wrap;
+}
+.rt-server-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 160px;
+}
+.rt-server-url {
   font-family: var(--font-mono);
-  font-size: var(--fs-footnote);
-  color: var(--ink-muted);
+  font-size: var(--fs-caption);
+  color: var(--ink-faint);
   word-break: break-all;
 }
-.runtime-card code {
-  font-family: var(--font-mono);
-  font-size: 0.85em;
-  background: var(--paper-edge);
-  padding: 0.1em 0.4em;
-  border-radius: var(--radius-xs);
+.rt-server .connector-status {
+  padding: 0 6px 8px;
 }

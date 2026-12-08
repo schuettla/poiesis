@@ -22,6 +22,7 @@ import PresetDialog from "./components/Self/PresetDialog";
 import ImageLightbox from "./components/Conversation/ImageLightbox";
 import CommandPalette from "./components/CommandPalette/CommandPalette";
 import SessionDetails from "./components/SessionDetails/SessionDetails";
+import UnsavedClose from "./components/Workbench/UnsavedClose";
 import "./App.css";
 
 export default function App() {
@@ -186,6 +187,7 @@ export default function App() {
       <ImageLightbox />
       <CommandPalette />
       <SessionDetails />
+      <UnsavedClose />
     </div>
   );
 }

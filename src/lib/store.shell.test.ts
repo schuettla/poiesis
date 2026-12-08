@@ -91,6 +91,17 @@ describe("item tabs (SHL-10/SHL-22)", () => {
     expect(s.selected).toBeNull();
   });
 
+  it("a tab with unsaved changes stays open until the person answers", () => {
+    useAppStore.getState().openItem({ kind: "file", id: "a.txt" });
+    useAppStore.getState().setUnsaved("a.txt", true);
+    useAppStore.getState().closeItem(itemKey({ kind: "file", id: "a.txt" }));
+    const s = useAppStore.getState();
+    expect(s.itemTabs).toHaveLength(1);
+    expect(s.closingDirty).toBe(itemKey({ kind: "file", id: "a.txt" }));
+    expect(s.unsavedFiles["a.txt"]).toBe(true);
+    useAppStore.setState({ unsavedFiles: {}, closingDirty: null });
+  });
+
   it("selectNode(null) closes the active item tab", () => {
     useAppStore.getState().openItem({ kind: "file", id: "a.txt" });
     useAppStore.getState().selectNode(null);

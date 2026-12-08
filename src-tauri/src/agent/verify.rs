@@ -799,7 +799,13 @@ impl<'a> Live<'a> {
             _ => return Vec::new(),
         }
         let Some((mut vectors, model, dim)) =
-            crate::commands::embedgen::embed_texts_or_none(self.mgr, self.embed_mgr, self.db, &[claim.text.clone()]).await
+            crate::commands::embedgen::embed_texts_or_none(
+                self.mgr,
+                self.embed_mgr,
+                self.db,
+                &[crate::runtime::embedserver::EmbedInput::query(claim.text.clone())],
+            )
+            .await
         else {
             return Vec::new();
         };

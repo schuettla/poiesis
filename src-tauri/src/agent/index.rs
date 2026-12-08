@@ -17,6 +17,8 @@ use serde::Serialize;
 
 use crate::db::vectors::NewVector;
 use crate::db::Db;
+use crate::commands::embedgen;
+use crate::runtime::embedserver::EmbedInput;
 use crate::runtime::proxy::CancelFlag;
 use crate::runtime::{EmbedManager, RuntimeManager};
 
@@ -43,6 +45,8 @@ const CODE_MAX_SYMBOL: usize = 4800;
 /// windowed-read escape hatch the way `read_file` does, so there's no partial
 /// path worth taking.
 const MAX_INDEX_FILE_BYTES: u64 = 5 * 1024 * 1024;
+/// Files that may fail one after another before a build stops (`EMR-2`).
+const STOP_AFTER_FAILURES: usize = 3;
 
 /// Why one file didn't make it into the index (IDX-3), surfaced verbatim by
 /// `IDX-UI-2`.
@@ -97,7 +101,15 @@ pub struct BuildOutcome {
 /// currently drives two builds of one root concurrently).
 #[derive(Default)]
 pub struct IndexManager {
-    active: Mutex<HashMap<String, CancelFlag>>,
+    active: Mutex<HashMap<String, (CancelFlag, IndexProgress)>>,
+}
+
+/// One build going now, for the status bar.
+#[derive(Debug, Clone, Serialize)]
+pub struct RunningRead {
+    pub path: String,
+    pub files_done: usize,
+    pub files_total: usize,
 }
 
 impl IndexManager {
@@ -109,8 +121,34 @@ impl IndexManager {
     /// poll.
     pub fn start(&self, path: &str) -> CancelFlag {
         let flag = CancelFlag::new();
-        self.active.lock().unwrap().insert(path.to_string(), flag.clone());
+        let none = IndexProgress { files_done: 0, files_total: 0 };
+        self.active.lock().unwrap().insert(path.to_string(), (flag.clone(), none));
         flag
+    }
+
+    /// How far the build of `path` has got.
+    pub fn report(&self, path: &str, progress: &IndexProgress) {
+        if let Some((_, last)) = self.active.lock().unwrap().get_mut(path) {
+            *last = progress.clone();
+        }
+    }
+
+    /// Every build going now. Kept here, not in a window, so it is still known
+    /// after the page that started it has gone or the window was reloaded.
+    pub fn running(&self) -> Vec<RunningRead> {
+        let mut out: Vec<RunningRead> = self
+            .active
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(path, (_, p))| RunningRead {
+                path: path.clone(),
+                files_done: p.files_done,
+                files_total: p.files_total,
+            })
+            .collect();
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+        out
     }
 
     /// Build finished (however it ended) — stop tracking it.
@@ -118,11 +156,24 @@ impl IndexManager {
         self.active.lock().unwrap().remove(path);
     }
 
+    /// Whether a build of `path` is going now.
+    pub fn is_running(&self, path: &str) -> bool {
+        self.active.lock().unwrap().contains_key(path)
+    }
+
+    /// Stop every running build: what they embed with is being replaced
+    /// (`EMR-6b`).
+    pub fn cancel_all(&self) {
+        for (flag, _) in self.active.lock().unwrap().values() {
+            flag.cancel();
+        }
+    }
+
     /// Signal a running build to stop. Returns whether one was actually
     /// running, so the caller can say so rather than claim a no-op succeeded.
     pub fn cancel(&self, path: &str) -> bool {
         match self.active.lock().unwrap().get(path) {
-            Some(flag) => {
+            Some((flag, _)) => {
                 flag.cancel();
                 true
             }
@@ -180,25 +231,47 @@ fn file_mtime_secs(path: &Path) -> Option<i64> {
     Some(modified.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64)
 }
 
-/// How many files changed (added, edited, or removed) since the last build —
-/// `IDX-UI-3`'s "N files changed since I read this". A stat-only walk, no
-/// reading or embedding, so it's cheap enough to run on every status check of
-/// a `stale` root rather than only during a rebuild.
+/// How many files changed (added, edited, or removed) since the last read:
+/// `IDX-UI-3`'s "N files changed since I read this". A walk and a stat per
+/// file, no embedding, so it runs on every status check. A folder that isn't
+/// there right now (an unplugged drive) has no changes to report.
 pub fn count_changed(db: &Db, root: &Path, scope_key: &str) -> usize {
+    if !root.is_dir() {
+        return 0;
+    }
     let existing = db.file_mtimes_for_scope(scope_key).unwrap_or_default();
-    let files = walk_files(root);
+    let read_at = db.get_index_root(scope_key).ok().flatten().map_or(0, |r| r.updated_at / 1000);
     let mut seen = HashSet::new();
     let mut changed = 0;
-    for path in &files {
+    for path in walk_files(root) {
         let ref_key = path.to_string_lossy().to_string();
-        let mtime = file_mtime_secs(path);
-        match (mtime, existing.get(&ref_key)) {
-            (Some(m), Some(prev)) if *prev == m => {}
-            _ => changed += 1,
-        }
+        let differs = match existing.get(&ref_key) {
+            Some(prev) => file_mtime_secs(&path) != Some(*prev),
+            // No pieces: skipped when the folder was read, or new since.
+            None => arrived_after(&path, read_at) && could_be_read(&path),
+        };
+        changed += usize::from(differs);
         seen.insert(ref_key);
     }
     changed + existing.keys().filter(|k| !seen.contains(k.as_str())).count()
+}
+
+/// Written or put here after `secs`. A copied file keeps its old modified time,
+/// so its creation time counts too, where the file system keeps one.
+fn arrived_after(path: &Path, secs: i64) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    [meta.modified(), meta.created()]
+        .into_iter()
+        .filter_map(|t| t.ok()?.duration_since(UNIX_EPOCH).ok())
+        .any(|t| t.as_secs() as i64 > secs)
+}
+
+/// Whether reading again would get text out of it: not what `extract` skips on
+/// sight, so an image or a program that keeps changing is never "out of date".
+fn could_be_read(path: &Path) -> bool {
+    !has_ext(path, &IMAGE_EXTS)
+        && std::fs::metadata(path).is_ok_and(|m| m.len() > 0 && m.len() <= MAX_INDEX_FILE_BYTES)
+        && (has_ext(path, &["pdf"]) || !looks_binary(path))
 }
 
 // ---- extraction + chunking ----
@@ -239,6 +312,51 @@ fn chunk_text(text: &str) -> Vec<String> {
         start += step;
     }
     chunks
+}
+
+/// Cut every chunk longer than `max_chars` into pieces that fit the embedding
+/// model's window (`EMR-5`), on line ends where there are any, so a long
+/// symbol is still read whole instead of losing its tail. Chunks that fit
+/// are untouched, and the file's chunk cap still holds.
+fn fit_chunks(chunks: Vec<String>, max_chars: usize) -> Vec<String> {
+    if max_chars == 0 || chunks.iter().all(|c| c.chars().count() <= max_chars) {
+        return chunks;
+    }
+    let mut out = Vec::new();
+    for chunk in chunks {
+        if chunk.chars().count() <= max_chars {
+            out.push(chunk);
+            continue;
+        }
+        let mut piece = String::new();
+        let mut piece_chars = 0;
+        for line in chunk.split_inclusive('\n') {
+            let mut line = line;
+            loop {
+                let line_chars = line.chars().count();
+                if piece_chars + line_chars <= max_chars {
+                    piece.push_str(line);
+                    piece_chars += line_chars;
+                    break;
+                }
+                if piece_chars > 0 {
+                    out.push(std::mem::take(&mut piece));
+                    piece_chars = 0;
+                    continue;
+                }
+                // One line longer than the window: cut it.
+                let at = line.char_indices().nth(max_chars).map(|(i, _)| i).unwrap_or(line.len());
+                out.push(line[..at].to_string());
+                line = &line[at..];
+            }
+        }
+        if !piece.trim().is_empty() {
+            out.push(piece);
+        }
+    }
+    out.retain(|c| !c.trim().is_empty());
+    out.truncate(MAX_CHUNKS_PER_FILE);
+    out
 }
 
 enum Extracted {
@@ -308,7 +426,6 @@ fn extract(path: &Path, display: &str) -> Extracted {
 /// — a file's chunks are embedded as one request, so there's no smaller unit
 /// to cancel inside.
 pub async fn build_index<F: FnMut(IndexProgress)>(
-    client: &reqwest::Client,
     mgr: &RuntimeManager,
     embed_mgr: &EmbedManager,
     db: &Db,
@@ -316,25 +433,17 @@ pub async fn build_index<F: FnMut(IndexProgress)>(
     cancel: &CancelFlag,
     mut on_progress: F,
 ) -> Result<BuildOutcome, String> {
-    let model = db
-        .default_model_by_role("embed")
-        .map_err(|e| e.to_string())?
-        .ok_or("No recall model is installed yet — set one up in Settings first.")?;
-    let model_path = PathBuf::from(&model.path);
-    if !model_path.exists() {
-        return Err("The recall model file is missing — reinstall it in Settings.".into());
-    }
-    let server_binary = crate::commands::embedgen::engine_binary_path(mgr, db)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or("The recall engine isn't installed yet — set it up in Settings first.")?;
+    // `EMR-1`: the same target every other caller embeds on, resolved once
+    // for the whole build — how inputs are fed and the space vectors live in.
+    let target = embedgen::resolve_embed_target(mgr, db).await?;
+    let space_id = target.space_id.clone();
 
     let scope_key = root.to_string_lossy().to_string();
 
-    // IDX-6: a stored root under a different model can't be updated in
+    // IDX-6: a stored root under a different space can't be updated in
     // place — the vectors it already has mean nothing next to a fresh one.
     let stored = db.get_index_root(&scope_key).map_err(|e| e.to_string())?;
-    let full_rebuild = stored.map(|r| r.model != model.name).unwrap_or(true);
+    let full_rebuild = stored.map(|r| r.model != space_id).unwrap_or(true);
     if full_rebuild {
         db.delete_vectors_for_scope("file", &scope_key).map_err(|e| e.to_string())?;
     }
@@ -351,6 +460,10 @@ pub async fn build_index<F: FnMut(IndexProgress)>(
     let mut file_count: i64 = 0;
     let mut chunk_count: i64 = 0;
     let mut dim: i64 = stored_dim(db, &scope_key).unwrap_or(0);
+    // Files that failed one after another, even in small pieces. A few in a
+    // row is the embedder, not the files (a key, the credit, the network, a
+    // dead engine): stop there instead of asking about every file left.
+    let mut failed_in_a_row = 0;
 
     for (i, path) in files.iter().enumerate() {
         if cancel.is_cancelled() {
@@ -377,9 +490,26 @@ pub async fn build_index<F: FnMut(IndexProgress)>(
             Extracted::Skip(reason) => {
                 skipped.push(SkippedFile { path: display, reason: reason.text().to_string() });
             }
-            Extracted::Chunks(chunks) => {
-                match embed_mgr.embed_texts(client, server_binary.clone(), model_path.clone(), &chunks).await {
+            Extracted::Chunks(raw) => {
+                let title = path.file_name().map(|n| n.to_string_lossy().to_string());
+                // The cut assumes 2.5 characters a token. Dense text (Chinese,
+                // data files, IDs, minified code) holds fewer, so the model can
+                // refuse a piece as too long. A refused file is tried once more
+                // in quarter-size pieces before it counts as a failure.
+                let mut chunks = Vec::new();
+                let mut outcome = Err(String::new());
+                for max_chars in [target.spec.max_chars(), target.spec.max_chars() / 4] {
+                    chunks = fit_chunks(raw.clone(), max_chars);
+                    let inputs: Vec<EmbedInput> =
+                        chunks.iter().map(|c| EmbedInput::document(title.as_deref(), c.clone())).collect();
+                    outcome = embedgen::embed_with(mgr, embed_mgr, db, &target, &inputs).await;
+                    if outcome.is_ok() || cancel.is_cancelled() {
+                        break;
+                    }
+                }
+                match outcome {
                     Ok(vectors) => {
+                        failed_in_a_row = 0;
                         dim = vectors.first().map(|v| v.len() as i64).unwrap_or(dim);
                         let rows: Vec<NewVector> = chunks
                             .iter()
@@ -391,7 +521,7 @@ pub async fn build_index<F: FnMut(IndexProgress)>(
                                 ref_key: ref_key.clone(),
                                 chunk_ix: ix as i64,
                                 text: text.clone(),
-                                model: model.name.clone(),
+                                model: space_id.clone(),
                                 dim,
                                 vec: v.clone(),
                                 mtime,
@@ -401,10 +531,14 @@ pub async fn build_index<F: FnMut(IndexProgress)>(
                         let _ = db.insert_vectors(&rows);
                         file_count += 1;
                     }
-                    Err(_) => {
+                    Err(e) => {
+                        failed_in_a_row += 1;
+                        if failed_in_a_row >= STOP_AFTER_FAILURES {
+                            return Err(format!("I stopped reading this folder: {e}"));
+                        }
                         skipped.push(SkippedFile {
                             path: display,
-                            reason: "the recall engine couldn't read it".to_string(),
+                            reason: "the embedding model couldn't read it".to_string(),
                         });
                     }
                 }
@@ -422,7 +556,24 @@ pub async fn build_index<F: FnMut(IndexProgress)>(
         }
     }
 
-    Ok(BuildOutcome { model: model.name, dim, file_count, chunk_count, skipped })
+    Ok(BuildOutcome { model: space_id, dim, file_count, chunk_count, skipped })
+}
+
+/// `EMR-6`: what reading `root` would send, without embedding anything: how
+/// many files have text, and how many characters their pieces hold (overlap
+/// included, since it is sent too). A walk plus text extraction, so a caller
+/// runs it off the async threads.
+pub fn estimate(root: &Path) -> (usize, usize) {
+    let mut files = 0;
+    let mut chars = 0;
+    for path in walk_files(root) {
+        let display = display_path(&path, root);
+        if let Extracted::Chunks(chunks) = extract(&path, &display) {
+            files += 1;
+            chars += chunks.iter().map(|c| c.chars().count()).sum::<usize>();
+        }
+    }
+    (files, chars)
 }
 
 fn stored_dim(db: &Db, scope_key: &str) -> Option<i64> {
@@ -432,6 +583,44 @@ fn stored_dim(db: &Db, scope_key: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A piece the model refuses as too long is tried again smaller, and does
+    /// not count toward stopping the read: three such files in a row used to
+    /// end it.
+    #[tokio::test]
+    async fn refused_files_are_tried_again_smaller_and_do_not_stop_the_read() {
+        use crate::cloud::embeddings::tests::{serve, vectors};
+        let too_long = r#"{"error":{"message":"input is too large to process"}}"#.to_string();
+        let mut replies = Vec::new();
+        for _ in 0..3 {
+            replies.push((400, too_long.clone()));
+            replies.push((200, vectors(1, 4)));
+        }
+        let (base_url, seen) = serve(replies).await;
+        let db = Db::open_in_memory().unwrap();
+        let ep = db.insert_local_endpoint("Test server", &base_url, 2048).unwrap();
+        db.set_setting(embedgen::SOURCE_KEY, &format!("endpoint:{}:test-embed@4", ep.id)).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            std::fs::write(dir.path().join(name), "hello world").unwrap();
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let mgr = RuntimeManager::new(tmp.path().to_path_buf());
+        let built = build_index(&mgr, &EmbedManager::new(), &db, dir.path(), &CancelFlag::new(), |_| {})
+            .await
+            .unwrap();
+        assert_eq!((built.file_count, built.skipped.len()), (3, 0));
+        assert_eq!(seen.await.unwrap().len(), 6);
+    }
+
+    #[test]
+    fn an_estimate_counts_the_text_files_and_their_characters() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "x".repeat(100)).unwrap();
+        std::fs::write(dir.path().join("b.md"), "hello world").unwrap();
+        std::fs::write(dir.path().join("c.png"), [0x89u8, 0x50, 0x4e, 0x47]).unwrap();
+        assert_eq!(estimate(dir.path()), (2, 111));
+    }
 
     #[test]
     fn whitespace_collapses_before_chunking() {
@@ -463,6 +652,37 @@ mod tests {
         let text: String = ('a'..='z').cycle().take(200_000).collect();
         let chunks = chunk_text(&text);
         assert_eq!(chunks.len(), MAX_CHUNKS_PER_FILE);
+    }
+
+    #[test]
+    fn chunks_that_fit_the_window_are_left_alone() {
+        let chunks = vec!["a".repeat(1200), "b".repeat(300)];
+        assert_eq!(fit_chunks(chunks.clone(), 1220), chunks);
+    }
+
+    #[test]
+    fn a_long_code_chunk_is_cut_on_line_ends_to_fit_a_small_window() {
+        let line = format!("{}\n", "x".repeat(99)); // 100 chars a line
+        let symbol = line.repeat(48); // 4800 chars, the largest code chunk
+        let pieces = fit_chunks(vec![symbol.clone()], 1220);
+        assert!(pieces.len() >= 4);
+        assert!(pieces.iter().all(|p| p.chars().count() <= 1220));
+        assert!(pieces.iter().all(|p| p.ends_with('\n')), "cut on line ends");
+        assert_eq!(pieces.concat(), symbol, "nothing is lost");
+    }
+
+    #[test]
+    fn one_line_longer_than_the_window_is_cut_on_a_char_boundary() {
+        let line = "ü".repeat(3000);
+        let pieces = fit_chunks(vec![line.clone()], 1220);
+        assert!(pieces.iter().all(|p| p.chars().count() <= 1220));
+        assert_eq!(pieces.concat(), line);
+    }
+
+    #[test]
+    fn fitting_never_passes_the_chunk_cap() {
+        let chunks = vec!["y".repeat(5000); MAX_CHUNKS_PER_FILE];
+        assert_eq!(fit_chunks(chunks, 1220).len(), MAX_CHUNKS_PER_FILE);
     }
 
     #[test]

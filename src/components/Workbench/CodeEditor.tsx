@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { editor as MonacoEditor } from "monaco-editor/esm/vs/editor/editor.api";
-import { useAppStore } from "../../lib/store";
+import { sayRefused, useAppStore } from "../../lib/store";
 import { readFileForEdit, writeTextFile } from "../../lib/api";
 
 /**
@@ -16,17 +16,79 @@ import { readFileForEdit, writeTextFile } from "../../lib/api";
  * into the store, because two copies of an editable document is how you get a
  * keystroke race — the store holds only the *fact* that it is dirty, which is
  * what other components need.
+ *
+ * The model outlives the editor while it is dirty. Preview and every other tab
+ * remove the editor, and the unsaved text must not go with it.
  */
 
-/** The active editors' save functions, by path, so the pane header's Save
- * button and the tab strip can drive an editor they do not own. A plain module
- * map rather than store state: these are functions, and the store is
- * serialised to disk. */
+interface Buffer {
+  model: MonacoEditor.ITextModel;
+  readOnly: string | null;
+  /** The mtime the text was read at, so a save can tell the file moved. */
+  modified: number;
+  /** The save point in Monaco's undo stack. */
+  savedVersion: number;
+  conversationId: string | undefined;
+  /** A save was refused because the file changed on disk, and no choice is made yet. */
+  conflict: boolean;
+  /** Cursor and scroll, for the next editor on this buffer. */
+  view: MonacoEditor.ICodeEditorViewState | null;
+  /** An editor is showing it. */
+  mounted: boolean;
+}
+
+/** By path. A plain module map rather than store state: models are not data, and
+ * the store is serialised to disk. */
+const buffers = new Map<string, Buffer>();
+
+/** The mounted editors' saves, which also drive their status line and bars. */
 const savers = new Map<string, () => Promise<void>>();
 
-/** Save the file open in this path's editor, if one is mounted. */
+function drop(path: string) {
+  buffers.get(path)?.model.dispose();
+  buffers.delete(path);
+}
+
+// A buffer nobody shows lives only as long as it holds something unsaved: saved
+// from Preview, or discarded with its tab, it goes.
+useAppStore.subscribe((s, prev) => {
+  if (s.unsavedFiles === prev.unsavedFiles) return;
+  for (const [path, b] of buffers) if (!b.mounted && !s.unsavedFiles[path]) drop(path);
+});
+
+/** Write the buffer to disk. With `force`, over whatever changed there. */
+async function writeBuffer(path: string, force = false): Promise<void> {
+  const b = buffers.get(path);
+  if (!b || b.readOnly) return;
+  const version = b.model.getAlternativeVersionId();
+  try {
+    const res = await writeTextFile(path, b.model.getValue(), b.conversationId, force ? undefined : b.modified);
+    if (b.model.isDisposed()) return;
+    b.modified = res.modified;
+    b.savedVersion = version;
+    b.conflict = false;
+    // Typing during the write leaves the buffer ahead of what landed on disk;
+    // the version compared against is the one *sent*, so the dot stays on.
+    useAppStore.getState().setUnsaved(path, b.model.getAlternativeVersionId() !== version);
+  } catch (e) {
+    if (String(e).includes("changed on disk")) b.conflict = true;
+    throw e;
+  }
+}
+
+/** What is being edited on this path, unsaved changes included. */
+export function editorText(path: string): string | undefined {
+  return buffers.get(path)?.model.getValue();
+}
+
+/** Save this path's buffer, whether or not an editor is showing it. */
 export function saveFile(path: string): Promise<void> {
-  return savers.get(path)?.() ?? Promise.resolve();
+  return (
+    savers.get(path)?.() ??
+    writeBuffer(path).catch((e) =>
+      sayRefused(buffers.get(path)?.conflict ? `${e}. Open Source to choose which version to keep.` : e)
+    )
+  );
 }
 
 export default function CodeEditor({ path, line }: { path: string; line?: number }) {
@@ -42,11 +104,20 @@ export default function CodeEditor({ path, line }: { path: string; line?: number
   const [saving, setSaving] = useState(false);
   const [ready, setReady] = useState(false);
 
-  // The mtime the buffer was read at, and the save-point in Monaco's undo
-  // stack. Refs, not state: the save closure reads them, and a save must never
-  // act on a stale render's copy of either.
-  const modified = useRef(0);
-  const savedVersion = useRef(0);
+  /** Save, saying how it went in this editor's own status line and bars. */
+  const write = async (force = false) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await writeBuffer(path, force);
+      setConflict(false);
+    } catch (e) {
+      if (buffers.get(path)?.conflict) setConflict(true);
+      else setError(String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -56,27 +127,54 @@ export default function CodeEditor({ path, line }: { path: string; line?: number
     setReady(false);
 
     (async () => {
+      // A kept buffer is not read again: its text is the newer one.
       const [{ monaco, defineTheme, languageForPath, eolOf, THEME }, file] = await Promise.all([
         import("../../lib/monaco"),
-        readFileForEdit(path, conversationId ?? undefined).catch((e) => {
-          if (!cancelled) setError(String(e));
-          return null;
-        }),
+        buffers.has(path)
+          ? null
+          : readFileForEdit(path, conversationId ?? undefined).catch((e) => {
+              if (!cancelled) setError(String(e));
+              return null;
+            }),
       ]);
-      if (cancelled || !file || !host.current) return;
+      if (cancelled || !host.current) return;
 
       defineTheme();
-      modified.current = file.modified;
-      setReadOnly(file.read_only);
 
-      const model = monaco.editor.createModel(file.content, languageForPath(path));
-      model.setEOL(eolOf(file.content));
-      savedVersion.current = model.getAlternativeVersionId();
+      let buffer = buffers.get(path);
+      if (!buffer) {
+        if (!file) return;
+        const model = monaco.editor.createModel(file.content, languageForPath(path));
+        model.setEOL(eolOf(file.content));
+        const made: Buffer = {
+          model,
+          readOnly: file.read_only,
+          modified: file.modified,
+          savedVersion: model.getAlternativeVersionId(),
+          conversationId: undefined,
+          conflict: false,
+          view: null,
+          mounted: false,
+        };
+        // Dirty is "the undo stack is somewhere other than the save point",
+        // not "a keystroke happened" — so undoing back to the saved text
+        // correctly clears the dot instead of leaving a false one.
+        model.onDidChangeContent(() => {
+          setUnsaved(path, model.getAlternativeVersionId() !== made.savedVersion);
+        });
+        buffers.set(path, made);
+        buffer = made;
+      }
+      const kept = buffer;
+      kept.mounted = true;
+      kept.conversationId = conversationId ?? undefined;
+      setReadOnly(kept.readOnly);
+      setConflict(kept.conflict);
 
       const ed = monaco.editor.create(host.current, {
-        model,
+        model: kept.model,
         theme: THEME,
-        readOnly: !!file.read_only,
+        readOnly: !!kept.readOnly,
         automaticLayout: true,
         fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim(),
         fontSize: 12.5,
@@ -102,52 +200,24 @@ export default function CodeEditor({ path, line }: { path: string; line?: number
       editorRef.current = ed;
       setReady(true);
 
-      // Dirty is "the undo stack is somewhere other than the save point",
-      // not "a keystroke happened" — so undoing back to the saved text
-      // correctly clears the dot instead of leaving a false one.
-      disposers.push(
-        model.onDidChangeContent(() => {
-          setUnsaved(path, model.getAlternativeVersionId() !== savedVersion.current);
-        })
-      );
-
-      const save = async () => {
-        if (file.read_only || !editorRef.current) return;
-        const version = model.getAlternativeVersionId();
-        setSaving(true);
-        setError(null);
-        try {
-          const res = await writeTextFile(
-            path,
-            model.getValue(),
-            conversationId ?? undefined,
-            modified.current
-          );
-          modified.current = res.modified;
-          savedVersion.current = version;
-          setConflict(false);
-          // Typing during the write leaves the buffer ahead of what landed on
-          // disk; the version we compare against is the one we *sent*, so the
-          // dot correctly stays on.
-          setUnsaved(path, model.getAlternativeVersionId() !== version);
-        } catch (e) {
-          const msg = String(e);
-          if (msg.includes("changed on disk")) setConflict(true);
-          else setError(msg);
-        } finally {
-          setSaving(false);
-        }
-      };
-      savers.set(path, save);
-
+      savers.set(path, () => write());
       ed.addAction({
         id: "poiesis.save",
         label: "Save",
         keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
-        run: () => void save(),
+        run: () => void write(),
+      });
+      // Run in reverse on the way out: the view is noted, the editor goes, and
+      // then the model goes too unless it holds something unsaved.
+      disposers.push({
+        dispose: () => {
+          kept.mounted = false;
+          if (!useAppStore.getState().unsavedFiles[path]) drop(path);
+        },
       });
       disposers.push(ed);
-      disposers.push(model);
+      disposers.push({ dispose: () => void (kept.view = ed.saveViewState()) });
+      if (kept.view) ed.restoreViewState(kept.view);
 
       // The palette is CSS; Monaco's copy of it is not, so the theme has to be
       // rebuilt when the mode flips or the editor would keep the old one.
@@ -183,12 +253,12 @@ export default function CodeEditor({ path, line }: { path: string; line?: number
   useEffect(() => {
     if (!ready || dirty) return;
     const sync = async () => {
-      const ed = editorRef.current;
-      const model = ed?.getModel();
-      if (!model || useAppStore.getState().unsavedFiles[path]) return;
+      const b = buffers.get(path);
+      if (!b || useAppStore.getState().unsavedFiles[path]) return;
+      const { model } = b;
       try {
         const file = await readFileForEdit(path, conversationId ?? undefined);
-        if (file.modified === modified.current || file.content === model.getValue()) return;
+        if (model.isDisposed() || file.modified === b.modified || file.content === model.getValue()) return;
         // Position and folds survive an edit operation; `setValue` would reset
         // the view to the top of a file the user was reading halfway down.
         model.pushEditOperations(
@@ -196,8 +266,8 @@ export default function CodeEditor({ path, line }: { path: string; line?: number
           [{ range: model.getFullModelRange(), text: file.content }],
           () => null
         );
-        modified.current = file.modified;
-        savedVersion.current = model.getAlternativeVersionId();
+        b.modified = file.modified;
+        b.savedVersion = model.getAlternativeVersionId();
         setUnsaved(path, false);
       } catch {
         // Gone or unreadable: the tab's own `gone` check in `ItemView` closes
@@ -219,46 +289,25 @@ export default function CodeEditor({ path, line }: { path: string; line?: number
 
   /** Take what is on disk now, discarding the buffer. */
   const reload = async () => {
-    const ed = editorRef.current;
-    if (!ed) return;
     try {
       const file = await readFileForEdit(path, conversationId ?? undefined);
-      const model = ed.getModel();
-      if (!model) return;
+      const b = buffers.get(path);
+      if (!b) return;
       // `pushEditOperations` rather than `setValue`, so the reload is one undo
       // step away rather than wiping the history along with the text.
-      model.pushEditOperations(
+      b.model.pushEditOperations(
         [],
-        [{ range: model.getFullModelRange(), text: file.content }],
+        [{ range: b.model.getFullModelRange(), text: file.content }],
         () => null
       );
-      modified.current = file.modified;
-      savedVersion.current = model.getAlternativeVersionId();
+      b.modified = file.modified;
+      b.savedVersion = b.model.getAlternativeVersionId();
+      b.conflict = false;
       setUnsaved(path, false);
       setConflict(false);
       setError(null);
     } catch (e) {
       setError(String(e));
-    }
-  };
-
-  /** Keep the buffer and let it win, stamp and all. */
-  const overwrite = async () => {
-    const ed = editorRef.current;
-    const model = ed?.getModel();
-    if (!model) return;
-    const version = model.getAlternativeVersionId();
-    setSaving(true);
-    try {
-      const res = await writeTextFile(path, model.getValue(), conversationId ?? undefined);
-      modified.current = res.modified;
-      savedVersion.current = version;
-      setConflict(false);
-      setUnsaved(path, model.getAlternativeVersionId() !== version);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -274,7 +323,7 @@ export default function CodeEditor({ path, line }: { path: string; line?: number
           <button className="wb-link" onClick={() => void reload()} disabled={saving}>
             Use the disk version
           </button>
-          <button className="wb-link" onClick={() => void overwrite()} disabled={saving}>
+          <button className="wb-link" onClick={() => void write(true)} disabled={saving}>
             Keep mine
           </button>
         </div>

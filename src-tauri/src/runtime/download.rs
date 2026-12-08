@@ -70,7 +70,7 @@ pub struct ResolvedAsset {
 ///
 /// The prefix is what separates an engine zip from the CUDA DLL package that
 /// sits beside it in the same release: since upstream dropped the `cu`
-/// discriminator, `llama-b11418-bin-win-cuda-12.4-x64.zip` and
+/// discriminator, `llama-b11597-bin-win-cuda-12.4-x64.zip` and
 /// `cudart-llama-bin-win-cuda-12.4-x64.zip` share every substring that matters.
 fn name_matches(name: &str, prefix: &str, keywords: &[&str]) -> bool {
     let lower = name.to_ascii_lowercase();
@@ -361,49 +361,49 @@ mod tests {
     use crate::runtime::manifest::Backend;
 
     /// The real assets published on the pinned release (`ggml-org/llama.cpp`
-    /// `b11418`), all platforms, in the API's (alphabetical) order. The release
+    /// `b11597`), all platforms, in the API's (alphabetical) order. The release
     /// endpoint returns every one of them on every OS, so each OS's keywords
     /// are checked against the whole list — this guards against the
     /// asset-naming drift that broke the CUDA and CPU paths once already, and
     /// against one OS's keywords matching another OS's archive. Keep this list
     /// in sync with `PINNED_BUILD_TAG` whenever the pin moves.
     const PINNED_ASSETS: &[&str] = &[
-        "cudart-llama-b11418-bin-ubuntu-cuda-12.8-x64.tar.gz",
-        "cudart-llama-b11418-bin-ubuntu-cuda-13.4-arm64.tar.gz",
-        "cudart-llama-b11418-bin-ubuntu-cuda-13.4-x64.tar.gz",
+        "cudart-llama-b11597-bin-ubuntu-cuda-12.8-x64.tar.gz",
+        "cudart-llama-b11597-bin-ubuntu-cuda-13.4-arm64.tar.gz",
+        "cudart-llama-b11597-bin-ubuntu-cuda-13.4-x64.tar.gz",
         "cudart-llama-bin-win-cuda-12.4-x64.zip",
         "cudart-llama-bin-win-cuda-13.4-arm64.zip",
         "cudart-llama-bin-win-cuda-13.4-x64.zip",
-        "llama-b11418-bin-android-arm64-snapdragon.tar.gz",
-        "llama-b11418-bin-android-arm64.tar.gz",
-        "llama-b11418-bin-linux-arm64-snapdragon.tar.gz",
-        "llama-b11418-bin-macos-arm64.tar.gz",
-        "llama-b11418-bin-macos-x64.tar.gz",
-        "llama-b11418-bin-ubuntu-arm64.tar.gz",
-        "llama-b11418-bin-ubuntu-cuda-12.8-x64.tar.gz",
-        "llama-b11418-bin-ubuntu-cuda-13.4-arm64.tar.gz",
-        "llama-b11418-bin-ubuntu-cuda-13.4-x64.tar.gz",
-        "llama-b11418-bin-ubuntu-openvino-2026.4.1-x64.tar.gz",
-        "llama-b11418-bin-ubuntu-rocm-10.0-x64.tar.gz",
-        "llama-b11418-bin-ubuntu-s390x.tar.gz",
-        "llama-b11418-bin-ubuntu-sycl-fp16-x64.tar.gz",
-        "llama-b11418-bin-ubuntu-sycl-fp32-x64.tar.gz",
-        "llama-b11418-bin-ubuntu-vulkan-arm64.tar.gz",
-        "llama-b11418-bin-ubuntu-vulkan-x64.tar.gz",
-        "llama-b11418-bin-ubuntu-x64.tar.gz",
-        "llama-b11418-bin-win-cpu-arm64.zip",
-        "llama-b11418-bin-win-cpu-x64.zip",
-        "llama-b11418-bin-win-cuda-12.4-x64.zip",
-        "llama-b11418-bin-win-cuda-13.4-arm64.zip",
-        "llama-b11418-bin-win-cuda-13.4-x64.zip",
-        "llama-b11418-bin-win-opencl-adreno-arm64.zip",
-        "llama-b11418-bin-win-openvino-2026.4.1-x64.zip",
-        "llama-b11418-bin-win-rocm-10.0-x64.zip",
-        "llama-b11418-bin-win-sycl-x64.zip",
-        "llama-b11418-bin-win-vulkan-arm64.zip",
-        "llama-b11418-bin-win-vulkan-x64.zip",
-        "llama-b11418-ui.tar.gz",
-        "llama-b11418-xcframework.zip",
+        "llama-b11597-bin-android-arm64-snapdragon.tar.gz",
+        "llama-b11597-bin-android-arm64.tar.gz",
+        "llama-b11597-bin-linux-arm64-snapdragon.tar.gz",
+        "llama-b11597-bin-macos-arm64.tar.gz",
+        "llama-b11597-bin-macos-x64.tar.gz",
+        "llama-b11597-bin-ubuntu-arm64.tar.gz",
+        "llama-b11597-bin-ubuntu-cuda-12.8-x64.tar.gz",
+        "llama-b11597-bin-ubuntu-cuda-13.4-arm64.tar.gz",
+        "llama-b11597-bin-ubuntu-cuda-13.4-x64.tar.gz",
+        "llama-b11597-bin-ubuntu-openvino-2026.4.1-x64.tar.gz",
+        "llama-b11597-bin-ubuntu-rocm-10.0-x64.tar.gz",
+        "llama-b11597-bin-ubuntu-s390x.tar.gz",
+        "llama-b11597-bin-ubuntu-sycl-fp16-x64.tar.gz",
+        "llama-b11597-bin-ubuntu-sycl-fp32-x64.tar.gz",
+        "llama-b11597-bin-ubuntu-vulkan-arm64.tar.gz",
+        "llama-b11597-bin-ubuntu-vulkan-x64.tar.gz",
+        "llama-b11597-bin-ubuntu-x64.tar.gz",
+        "llama-b11597-bin-win-cpu-arm64.zip",
+        "llama-b11597-bin-win-cpu-x64.zip",
+        "llama-b11597-bin-win-cuda-12.4-x64.zip",
+        "llama-b11597-bin-win-cuda-13.4-arm64.zip",
+        "llama-b11597-bin-win-cuda-13.4-x64.zip",
+        "llama-b11597-bin-win-opencl-adreno-arm64.zip",
+        "llama-b11597-bin-win-openvino-2026.4.1-x64.zip",
+        "llama-b11597-bin-win-rocm-10.0-x64.zip",
+        "llama-b11597-bin-win-sycl-x64.zip",
+        "llama-b11597-bin-win-vulkan-arm64.zip",
+        "llama-b11597-bin-win-vulkan-x64.zip",
+        "llama-b11597-ui.tar.gz",
+        "llama-b11597-xcframework.zip",
     ];
 
     fn engine_asset(backend: Backend, os: &str) -> Option<&'static str> {
@@ -417,12 +417,12 @@ mod tests {
     #[test]
     fn engine_keywords_resolve_real_pinned_assets() {
         let cases = [
-            (Backend::Cuda12, "llama-b11418-bin-win-cuda-12.4-x64.zip"),
-            (Backend::Cuda13, "llama-b11418-bin-win-cuda-13.4-x64.zip"),
-            (Backend::Vulkan, "llama-b11418-bin-win-vulkan-x64.zip"),
-            (Backend::Sycl, "llama-b11418-bin-win-sycl-x64.zip"),
-            (Backend::Hip, "llama-b11418-bin-win-rocm-10.0-x64.zip"),
-            (Backend::Cpu, "llama-b11418-bin-win-cpu-x64.zip"),
+            (Backend::Cuda12, "llama-b11597-bin-win-cuda-12.4-x64.zip"),
+            (Backend::Cuda13, "llama-b11597-bin-win-cuda-13.4-x64.zip"),
+            (Backend::Vulkan, "llama-b11597-bin-win-vulkan-x64.zip"),
+            (Backend::Sycl, "llama-b11597-bin-win-sycl-x64.zip"),
+            (Backend::Hip, "llama-b11597-bin-win-rocm-10.0-x64.zip"),
+            (Backend::Cpu, "llama-b11597-bin-win-cpu-x64.zip"),
         ];
         for (backend, expected) in cases {
             assert_eq!(
@@ -436,12 +436,12 @@ mod tests {
     #[test]
     fn linux_engine_keywords_resolve_real_pinned_assets() {
         let cases = [
-            (Backend::Cuda12, "llama-b11418-bin-ubuntu-cuda-12.8-x64.tar.gz"),
-            (Backend::Cuda13, "llama-b11418-bin-ubuntu-cuda-13.4-x64.tar.gz"),
-            (Backend::Vulkan, "llama-b11418-bin-ubuntu-vulkan-x64.tar.gz"),
-            (Backend::Sycl, "llama-b11418-bin-ubuntu-sycl-fp16-x64.tar.gz"),
-            (Backend::Hip, "llama-b11418-bin-ubuntu-rocm-10.0-x64.tar.gz"),
-            (Backend::Cpu, "llama-b11418-bin-ubuntu-x64.tar.gz"),
+            (Backend::Cuda12, "llama-b11597-bin-ubuntu-cuda-12.8-x64.tar.gz"),
+            (Backend::Cuda13, "llama-b11597-bin-ubuntu-cuda-13.4-x64.tar.gz"),
+            (Backend::Vulkan, "llama-b11597-bin-ubuntu-vulkan-x64.tar.gz"),
+            (Backend::Sycl, "llama-b11597-bin-ubuntu-sycl-fp16-x64.tar.gz"),
+            (Backend::Hip, "llama-b11597-bin-ubuntu-rocm-10.0-x64.tar.gz"),
+            (Backend::Cpu, "llama-b11597-bin-ubuntu-x64.tar.gz"),
         ];
         for (backend, expected) in cases {
             assert_eq!(
@@ -456,7 +456,7 @@ mod tests {
     fn macos_resolves_the_one_apple_silicon_build() {
         assert_eq!(
             engine_asset(Backend::Metal, "macos"),
-            Some("llama-b11418-bin-macos-arm64.tar.gz")
+            Some("llama-b11597-bin-macos-arm64.tar.gz")
         );
         assert_eq!(Backend::Metal.cudart_keywords_for("macos"), None);
     }
@@ -484,8 +484,8 @@ mod tests {
         let cases = [
             ("windows", Backend::Cuda12, "cudart-llama-bin-win-cuda-12.4-x64.zip"),
             ("windows", Backend::Cuda13, "cudart-llama-bin-win-cuda-13.4-x64.zip"),
-            ("linux", Backend::Cuda12, "cudart-llama-b11418-bin-ubuntu-cuda-12.8-x64.tar.gz"),
-            ("linux", Backend::Cuda13, "cudart-llama-b11418-bin-ubuntu-cuda-13.4-x64.tar.gz"),
+            ("linux", Backend::Cuda12, "cudart-llama-b11597-bin-ubuntu-cuda-12.8-x64.tar.gz"),
+            ("linux", Backend::Cuda13, "cudart-llama-b11597-bin-ubuntu-cuda-13.4-x64.tar.gz"),
         ];
         for (os, backend, expected) in cases {
             let kw = backend.cudart_keywords_for(os).unwrap();

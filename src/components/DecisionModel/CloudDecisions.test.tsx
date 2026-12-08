@@ -181,7 +181,7 @@ beforeEach(() => {
   decideCloudSelect.mockResolvedValue();
   decideCloudProbe.mockResolvedValue({ at: 1, ok: true, ms: 140, vision: true, error: null });
   setDecideBackend.mockResolvedValue();
-  useAppStore.setState({ setView });
+  useAppStore.setState({ setView, kept: {} });
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -201,14 +201,11 @@ const five = () => [
 ];
 
 describe("the cloud group in Models", () => {
-  it("is one line with a link to Providers while there is no OpenRouter key", async () => {
+  it("has no group while there is no OpenRouter key, as on the Chat tab", async () => {
     decideCloudCatalog.mockResolvedValue(catalog(five(), { key_set: false }));
     await act(async () => root.render(<CloudModels />));
     await flush();
-    expect(q(".decide-cloud")!.textContent).toContain("Add an OpenRouter key in Providers");
-    expect(qa(".model-row")).toHaveLength(0);
-    await click(button("Open Providers →"));
-    expect(setView).toHaveBeenCalledWith("providers");
+    expect(container.textContent).toBe("");
   });
 
   it("shows the featured models and the chosen one, and the rest behind Show all", async () => {
@@ -216,30 +213,32 @@ describe("the cloud group in Models", () => {
     await act(async () => root.render(<CloudModels />));
     await flush();
     expect(qa(".model-row-name").map((n) => n.textContent)).toEqual(["Clef Flash", "Clef", "Jev 1.14"]);
-    expect(q(".decide-cloud")!.textContent).toContain("2 more are hidden");
-    await click(button("Show all 5"));
+    await click(button("… show all 5"));
     expect(qa(".model-row-name")).toHaveLength(5);
-    expect(button("Show fewer")).toBeDefined();
   });
 
-  it("describes each row: input, context, price, same as local, and Jev's pictures as experimental", async () => {
+  it("keeps context and price on the row, and the rest under Details", async () => {
     decideCloudCatalog.mockResolvedValue(catalog(five()));
     await act(async () => root.render(<CloudModels />));
     await flush();
     const rows = qa(".model-row");
-    expect(rows[0].textContent).toContain("text + images");
+    expect(rows[0].textContent).toContain("Sees images");
     expect(rows[0].textContent).toContain("24k");
     expect(rows[0].textContent).toContain("$0.02 / M");
-    expect(rows[0].textContent).toContain("same as local ✓");
-    expect(rows[2].textContent).toContain("images: experimental");
-    expect(rows[2].textContent).not.toContain("same as local");
+    await click(q('[aria-label="Details for Clef Flash"]'));
+    await click(q('[aria-label="Details for Jev 1.14"]'));
+    const details = qa(".model-row-details");
+    expect(details[0].textContent).toContain("text + images");
+    expect(details[0].textContent).toContain("same as local ✓");
+    expect(details[1].textContent).toContain("images: experimental");
+    expect(details[1].textContent).not.toContain("same as local");
   });
 
   it("greys a model with no zero-retention provider and does not let it be picked", async () => {
     decideCloudCatalog.mockResolvedValue(catalog(five()));
     await act(async () => root.render(<CloudModels />));
     await flush();
-    await click(button("Show all 5"));
+    await click(button("… show all 5"));
     const luna = qa(".model-row").find((r) => r.textContent!.includes("GPT-6 Luna"))!;
     expect(luna.className).toContain("unavailable");
     expect(luna.textContent).toContain("no zero-retention provider");
@@ -263,18 +262,17 @@ describe("the cloud group in Models", () => {
     expect(decideCloudSelect).toHaveBeenCalledWith("cloudflare/clef");
     expect(setDecideBackend).toHaveBeenCalledWith("cloud");
     expect(decideCloudProbe).toHaveBeenCalledWith("cloudflare/clef");
-    expect(q(".decide-probe")!.textContent).toBe("Tested · answered in 140 ms");
+    expect(q(".model-row-note")!.textContent).toBe("Tested · answered in 140 ms");
     expect(q(".default-tag")!.textContent).toBe("In use");
   });
 
-  it("a model that was picked before but is not running in the cloud offers Use this one, not In use", async () => {
+  it("a model that was picked before but is not running in the cloud offers Use, not In use", async () => {
     decideCloudCatalog.mockResolvedValue(catalog(five(), { backend: "local" }));
     await act(async () => root.render(<CloudModels />));
     await flush();
     expect(q(".default-tag")).toBeNull();
     const flash = qa(".model-row").find((r) => r.querySelector(".model-row-name")!.textContent === "Clef Flash")!;
-    expect(flash.textContent).toContain("Use this one");
-    await click(Array.from(flash.querySelectorAll("button")).find((b) => b.textContent === "Use this one")!);
+    await click(Array.from(flash.querySelectorAll("button")).find((b) => b.textContent === "Use")!);
     expect(setDecideBackend).toHaveBeenCalledWith("cloud");
   });
 
@@ -289,7 +287,7 @@ describe("the cloud group in Models", () => {
     await click(button("Test"));
     await flush();
     expect(decideCloudProbe).toHaveBeenCalledWith("cloudflare/clef-flash");
-    expect(q(".decide-probe.bad")!.textContent).toBe("Test failed: OpenRouter rejected the key.");
+    expect(q(".model-row-note.error")!.textContent).toBe("Test failed: OpenRouter rejected the key.");
   });
 
   it("reads OpenRouter's list again on request, and shows why it could not", async () => {
@@ -297,7 +295,7 @@ describe("the cloud group in Models", () => {
     decideCloudCatalog.mockResolvedValue(catalog(five(), { error: "Couldn't reach OpenRouter. Are you online?" }));
     await act(async () => root.render(<CloudModels />));
     await flush();
-    await click(qa("button").find((b) => b.textContent!.startsWith("↻")));
+    await click(button("Read the list again"));
     expect(decideCloudCatalog).toHaveBeenLastCalledWith(true);
     expect(q(".hw-note.error")!.textContent).toBe("Couldn't reach OpenRouter. Are you online?");
   });
@@ -314,7 +312,7 @@ describe("the cloud group in Models", () => {
 });
 
 describe("the Runtime card and typing (SEE-3)", () => {
-  const typingLine = () => qa(".runtime-hint").find((p) => p.textContent?.includes("Hints while you type"));
+  const typingLine = () => qa(".rt-note").find((p) => p.textContent?.includes("Hints while you type"));
 
   it("says in one line that hints while typing come from the cloud when quick decisions run there", async () => {
     quick = status({ backend: "cloud" });

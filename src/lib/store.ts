@@ -99,7 +99,8 @@ const RAIL_GROUP_KEY = "rail.group";
 /** `SHL-17`: the header strip's open tabs, one set for the whole app. */
 const TAB_SET_KEY = "shell.tabs";
 const EXPERT_KEY = "ui.expert";
-const RECALL_DECLINED_KEY = "recall.declined";
+/** The setting keeps its old name, so a "Not now" given before the rename holds. */
+const EMBED_DECLINED_KEY = "recall.declined";
 /** SMP-4c: folder reading explains itself once, the first time it happens. */
 const INDEX_EXPLAINED_KEY = "index.explained";
 /** SMP-7a: keys the generalized `maybeFirstTime` helper tracks, each backed by
@@ -320,6 +321,10 @@ export interface AppState {
   refreshLibrary: () => Promise<void>;
   refreshCloud: () => Promise<void>;
   refreshMediaModels: () => Promise<void>;
+  /** What the Decision and Embedding tabs show, by key (`useKept`). */
+  kept: Record<string, unknown>;
+  keep: (key: string, value: unknown) => void;
+  preloadModelTabs: () => Promise<void>;
   refreshEndpoints: () => Promise<void>;
   /** `TIER-UI-3`: the user's own Features choice for one model (`null` is Auto).
    * Stored as `models.tier.<id>`; Rust reads it when it places a turn. */
@@ -364,8 +369,8 @@ export interface AppState {
   openModelsFiltered: (f: { source: string; label: string }) => void;
   /** A tab of Models to land on (the Decision model tab, from Experiments and Runtime).
    * Models reads it once on arrival and clears it. */
-  modelsTabRequest: "chat" | "media" | "decide" | null;
-  openModelsTab: (tab: "chat" | "media" | "decide") => void;
+  modelsTabRequest: "chat" | "media" | "decide" | "embed" | null;
+  openModelsTab: (tab: "chat" | "media" | "decide" | "embed") => void;
   clearModelsTabRequest: () => void;
   runtimeTab: RuntimeTab | null;
   openRuntime: (tab?: RuntimeTab) => void;
@@ -813,20 +818,26 @@ export interface AppState {
    * synthesis raises the toast (PRO-UI-5). */
   maybeAutoRebuildProfile: () => Promise<void>;
 
-  /** SMP-2: the first-need prompt to install the recall helper. `null` when
+  /** SMP-2: the first-need prompt to install the embedding model. `null` when
    * nothing is being offered; "asking" while the two-button prompt shows,
    * "installing" while the download runs, "installed" for the one-time
    * confirmation once it finishes. */
-  recallOffer: { stage: "asking" | "installing" | "installed"; progress?: api.DownloadProgress } | null;
+  embedOffer: { stage: "asking" | "installing" | "installed"; progress?: api.DownloadProgress } | null;
   /** "Not now" is permanent (SMP-2b), not per-session — read once at bootstrap. */
-  recallDeclined: boolean;
-  /** Show the first-need prompt if the recall helper isn't installed and
+  embedDeclined: boolean;
+  /** Show the first-need prompt if no embedding model is set up and
    * wasn't already declined. Safe to call on every folder attach and memory
    * write (SMP-2b) — a no-op once it's already showing, installed, or
    * declined. */
-  maybeOfferRecall: () => Promise<void>;
-  acceptRecallOffer: () => Promise<void>;
-  declineRecallOffer: () => Promise<void>;
+  maybeOfferEmbed: () => Promise<void>;
+  /** The same prompt because it was asked for ("Set up embedding"), so an
+   * earlier "Not now" doesn't hold it back. */
+  offerEmbed: () => void;
+  /** What embeds now, for the lines that say it; `null` until looked up. */
+  embedStatus: api.EmbedSetupStatus | null;
+  refreshEmbedStatus: () => Promise<void>;
+  acceptEmbedOffer: () => Promise<void>;
+  declineEmbedOffer: () => Promise<void>;
 
   // the autopoietic layer (Phase 11)
   /** What the organism is doing right now, for the living mark (PRES-1). */
@@ -1102,6 +1113,8 @@ export interface AppState {
   /** Closes an item tab, by its key. Closing the active one focuses its
    * neighbour; with none left, the sidebar's overview shows again. */
   closeItem: (id: string) => void;
+  /** The tab with unsaved changes whose closing waits for an answer (`UnsavedClose`). */
+  closingDirty: string | null;
   /** `EDT-1`: absolute paths of file tabs whose editor holds edits that are
    * not on disk. Only the flag lives here — the text stays in the Monaco
    * model, which is the only copy that can be edited — because this is state
@@ -1172,6 +1185,8 @@ export interface AppState {
   maybeAutoIndex: () => Promise<void>;
   buildFolderIndex: () => Promise<void>;
   cancelFolderIndex: () => Promise<void>;
+  /** "Read my folders again" after a model switch (`EMR-6b`). */
+  rereadFolders: (paths: string[]) => Promise<void>;
   forgetFolderIndex: (path: string) => Promise<void>;
 
   /** `PHS-UI-1`: the last "Find duplicates" scan's groups, the folder it
@@ -1950,6 +1965,34 @@ export const useAppStore = create<AppState>((set, get) => ({
   // The picker's "Images & video" group (`PIK-1`). Omitted entirely by the UI
   // when this comes back empty — a fresh install with no engine and no key
   // sees today's picker unchanged, per the plan's own acceptance bar.
+  kept: {},
+  keep: (key, value) => set((s) => ({ kept: { ...s.kept, [key]: value } })),
+  preloadModelTabs: async () => {
+    const load = (key: string, fetch: () => Promise<unknown>) =>
+      Promise.resolve()
+        .then(fetch)
+        .then((value) => get().keep(key, value))
+        .catch(() => {});
+    // The provider lists are asked for only where there is a key to use them.
+    const openrouter = get().providers.some((p) => p.id === "openrouter" && p.key_set);
+    await Promise.all([
+      load("embed.status", () => api.embedEngineStatus()),
+      load("embed.catalog", () => api.embedCatalog()),
+      load("embed.library", () => api.listEmbedModels()),
+      load("rerank.status", () => api.rerankEngineStatus()),
+      load("rerank.catalog", () => api.rerankCatalog()),
+      load("rerank.library", () => api.listRerankModels()),
+      load("decide.models", () => api.decideModels()),
+      load("decide.status", () => api.decideCloudStatus()),
+      ...(openrouter
+        ? [
+            load("embed.cloud", () => api.embedCloudCatalog(false)),
+            load("decide.cloud", () => api.decideCloudCatalog(false)),
+          ]
+        : []),
+    ]);
+  },
+
   refreshMediaModels: async () => {
     if (!api.inTauri()) return;
     const mediaModels = await api.listMediaModels().catch(() => []);
@@ -3296,40 +3339,57 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (api.inTauri()) await api.setSetting(PLAN_MODE_KEY, mode);
   },
 
-  recallOffer: null,
-  recallDeclined: false,
-  maybeOfferRecall: async () => {
+  embedOffer: null,
+  embedDeclined: false,
+  embedStatus: null,
+  refreshEmbedStatus: async () => {
+    if (!api.inTauri()) return;
+    try {
+      set({ embedStatus: await api.embedEngineStatus() });
+    } catch {
+      // Keep what was known: this is a background look, not a user action.
+    }
+  },
+  offerEmbed: () => {
+    if (get().embedOffer?.stage !== "installing") set({ embedOffer: { stage: "asking" } });
+  },
+  maybeOfferEmbed: async () => {
     if (!api.inTauri()) return;
     // Already showing, already answered "yes" (installing/installed this
     // session), or permanently declined — nothing to do.
-    if (get().recallOffer || get().recallDeclined) return;
+    if (get().embedOffer || get().embedDeclined) return;
     try {
       const status = await api.embedEngineStatus();
       // A second trigger (folder attach + memory write landing close together)
       // can both pass the check above before either sets state — re-check
       // after the await so only the first one to resolve shows the prompt.
-      if (status.model_installed || get().recallOffer || get().recallDeclined) return;
-      set({ recallOffer: { stage: "asking" } });
+      // A provider or own server chosen in its place needs no download.
+      const setUp = status.model_installed || status.source_kind !== "local";
+      if (setUp || get().embedOffer || get().embedDeclined) return;
+      set({ embedOffer: { stage: "asking" } });
     } catch {
       /* engine status unreachable — say nothing rather than guess */
     }
   },
-  acceptRecallOffer: async () => {
-    set({ recallOffer: { stage: "installing" } });
+  acceptEmbedOffer: async () => {
+    set({ embedOffer: { stage: "installing" } });
     try {
-      await api.installEmbedEngine((p) => set({ recallOffer: { stage: "installing", progress: p } }));
-      set({ recallOffer: { stage: "installed" } });
+      await api.installEmbedEngine((p) => set({ embedOffer: { stage: "installing", progress: p } }));
+      set({ embedOffer: { stage: "installed" } });
       setTimeout(() => {
-        set((s) => (s.recallOffer?.stage === "installed" ? { recallOffer: null } : {}));
+        set((s) => (s.embedOffer?.stage === "installed" ? { embedOffer: null } : {}));
       }, 4000);
+      await get().refreshEmbedStatus();
+      // The folder in front of them couldn't be read without a model (SMP-4a).
+      void get().maybeAutoIndex();
     } catch {
-      // The Engine → Recall tab (SMP-2a) remains available to retry by hand.
-      set({ recallOffer: null });
+      // Models → Embedding (SMP-2a) remains available to retry by hand.
+      set({ embedOffer: null });
     }
   },
-  declineRecallOffer: async () => {
-    set({ recallOffer: null, recallDeclined: true });
-    if (api.inTauri()) await api.setSetting(RECALL_DECLINED_KEY, "true").catch(() => {});
+  declineEmbedOffer: async () => {
+    set({ embedOffer: null, embedDeclined: true });
+    if (api.inTauri()) await api.setSetting(EMBED_DECLINED_KEY, "true").catch(() => {});
   },
 
   // ---- the autopoietic layer (Phase 11) ----
@@ -3818,7 +3878,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       dockWidthRaw,
       railWidthRaw,
       railGroupRaw,
-      recallDeclinedRaw,
+      embedDeclinedRaw,
       indexExplainedRaw,
       tabSetRaw,
       projectRows,
@@ -3841,7 +3901,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       api.getSetting(DOCK_WIDTH_KEY),
       api.getSetting(RAIL_WIDTH_KEY),
       api.getSetting(RAIL_GROUP_KEY),
-      api.getSetting(RECALL_DECLINED_KEY),
+      api.getSetting(EMBED_DECLINED_KEY),
       api.getSetting(INDEX_EXPLAINED_KEY),
       api.getSetting(TAB_SET_KEY),
       // `PRJ-UI-1`: loaded with the conversations rather than after them. The
@@ -3917,7 +3977,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       memoryOnboarded: onboardedRaw === "true",
       firstTimeFlags,
       firstTimeFlagsLoaded: true,
-      recallDeclined: recallDeclinedRaw === "true",
+      embedDeclined: embedDeclinedRaw === "true",
       indexExplained: indexExplainedRaw === "true",
       // The Workbench is open unless the user closed it last time.
       dockOpen: dockOpenRaw !== "0",
@@ -3949,6 +4009,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     Promise.all([get().refreshCloud(), get().refreshMediaModels(), get().refreshEndpoints()]).finally(() => {
       get().settleSelection();
       set({ modelsLoaded: true });
+      // After `refreshCloud`, which says which keys there are.
+      void get().preloadModelTabs();
     });
     get().refreshPersonas();
     get().refreshTeams();
@@ -4622,7 +4684,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     // Readiness gating (§7.4): a local turn needs llama-server actually running
-    // *this* model. Start it on demand (visible via the engine-status indicator)
+    // *this* model. Start it on demand (visible via the status bar)
     // rather than letting the request fail with "No model is loaded yet".
     const failTurn = async (msg: string) => {
       if (spoken) getSpeechBridge()?.fail(msg);
@@ -5103,16 +5165,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       else delete next[path];
       return { unsavedFiles: next };
     }),
+  closingDirty: null,
   closeItem: (id) => {
-    // `EDT-1`: a tab is the only place an unsaved edit exists, so closing one
-    // is the one moment it can be lost. Asked here rather than in the strip
-    // so every route to closing — the ×, middle-click, the pane's own button,
-    // a keyboard shortcut — goes through the same question.
+    // `EDT-1`: closing a tab is the one moment an unsaved edit can be lost.
+    // Asked here rather than in the strip so every route to closing — the ×,
+    // middle-click, the pane's own button, a keyboard shortcut — goes through
+    // the same question. In the app's own dialog: Tauri's `confirm()` returns a
+    // promise, which reads as "yes" before anyone has answered.
     const closing = get().itemTabs.find((t) => itemKey(t) === id);
     if (closing?.kind === "file" && get().unsavedFiles[closing.id]) {
-      const name = closing.id.split(/[\\/]/).pop();
-      if (!confirm(`${name} has unsaved changes. Close it and lose them?`)) return;
-      get().setUnsaved(closing.id, false);
+      set({ closingDirty: id });
+      return;
     }
     set((s) => {
       const idx = s.itemTabs.findIndex((t) => itemKey(t) === id);
@@ -5435,8 +5498,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       // is not a second decision, so it starts now and can be stopped.
       get().maybeAutoIndex().catch(() => {});
       // SMP-2b: attaching a folder is one of the two genuine first-need
-      // moments for the recall helper.
-      get().maybeOfferRecall();
+      // moments for the embedding model.
+      get().maybeOfferEmbed();
     } catch (e) {
       set({ folderError: String(e) });
     }
@@ -5548,9 +5611,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     set({ indexError: null, indexProgress: { files_done: 0, files_total: 0 } });
     try {
-      const indexState = await api.buildIndex(convId, (p) => {
-        if (get().activeConversationId === convId) set({ indexProgress: p });
-      });
+      const folder = get().conversations.find((c) => c.id === convId)?.folderPath;
+      const indexState = await api.buildIndex(
+        convId,
+        (p) => {
+          if (get().activeConversationId === convId) set({ indexProgress: p });
+        },
+        folder ?? undefined
+      );
       if (get().activeConversationId === convId) set({ indexState, indexProgress: null });
     } catch (e) {
       if (get().activeConversationId === convId) {
@@ -5564,6 +5632,24 @@ export const useAppStore = create<AppState>((set, get) => ({
       // The explanation has now been shown for the length of one read; a
       // second folder attached in the same session doesn't repeat it.
       set({ indexExplained: true });
+    }
+  },
+
+  rereadFolders: async (paths) => {
+    if (!api.inTauri()) return;
+    // One after another: they share one embedding model.
+    for (const path of paths) {
+      const showing = () => get().indexState?.path === path;
+      if (showing()) set({ indexError: null, indexProgress: { files_done: 0, files_total: 0 } });
+      try {
+        const indexState = await api.rereadIndex(path, (p) => {
+          if (showing()) set({ indexProgress: p });
+        });
+        if (showing()) set({ indexState, indexProgress: null });
+      } catch (e) {
+        if (showing()) set({ indexError: String(e), indexProgress: null });
+        await get().refreshIndexStatus();
+      }
     }
   },
 
@@ -7806,8 +7892,8 @@ async function streamAssistantTurn(
                 },
               }));
               // SMP-2b: a genuine memory write is the other first-need
-              // moment for the recall helper.
-              get().maybeOfferRecall();
+              // moment for the embedding model.
+              get().maybeOfferEmbed();
               // PRO-4: a fact just changed — worth reconsidering the synthesis.
               if (e.collection === "facts") get().noteGlobalFactChange();
             }

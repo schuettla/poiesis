@@ -1,0 +1,69 @@
+/* Models → Embedding (`EMR-UI-1`). Rows are the page's own `model-row`. */
+.embed-size {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-faint);
+  font-size: var(--fs-footnote);
+}
+/* Four digits at most, not the shared control's form width. */
+.embed-size .select {
+  min-width: 88px;
+}
+.embed-recheck-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-footnote);
+  color: var(--ink-muted);
+}
+
+/* The switch dialog (`EMR-UI-8`): one size for every version of it. */
+.confirm-card.embed-switch {
+  display: flex;
+  flex-direction: column;
+  width: min(480px, calc(100vw - 48px));
+  height: min(550px, calc(100vh - 48px));
+}
+.embed-switch-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin-top: 10px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  line-height: 1.55;
+  color: var(--ink-muted);
+}
+.embed-switch-body p {
+  margin: 0 0 10px;
+}
+.embed-switch-body ul {
+  margin: 0 0 10px;
+  padding-left: 18px;
+}
+.embed-switch-folders {
+  display: block;
+  color: var(--ink-faint);
+  overflow-wrap: anywhere;
+}
+/* Reserved in the local version too, so both read at the same height. */
+.embed-switch-sent {
+  min-height: 112px;
+  padding-top: 10px;
+  border-top: 1px solid var(--paper-edge);
+}
+.embed-switch-sent p {
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+.embed-switch-reread {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  color: var(--ink);
+}

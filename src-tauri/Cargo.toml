@@ -143,6 +143,8 @@ windows-sys = { version = "0.59", features = [
   # CLI-2: read the PATH the user has *now* (registry), not the one this process started with.
   "Win32_System_Registry",
   "Win32_System_Environment",
+  # The file menu names the app a file type opens with (default_app.rs).
+  "Win32_UI_Shell",
 ] }
 # Answers WebView2's microphone question for the app's own pages (mic_permission.rs).
 # Same version tauri's own webview uses, so it adds no second copy.

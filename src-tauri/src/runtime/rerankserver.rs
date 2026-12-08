@@ -70,9 +70,8 @@ pub struct RerankCatalogEntry {
 /// the upstream model. Both URLs and both byte sizes were checked against the
 /// Hugging Face API rather than inferred from the repo naming pattern; the
 /// sizes below are the real `F16` blobs (`RRK-3`'s "~280 MB / ~600 MB" was
-/// written for quantised weights, but full precision is the same policy the
-/// recall models follow, and reranking is the one pass where precision
-/// decides the ordering).
+/// written for quantised weights, but reranking is the one pass where
+/// precision decides the ordering).
 pub fn rerank_catalog() -> Vec<RerankCatalogEntry> {
     vec![
         RerankCatalogEntry {

@@ -10,7 +10,8 @@ import {
   type CloudDecisionModel,
   type CloudDecisionStatus,
 } from "../../lib/api";
-import { useAppStore } from "../../lib/store";
+import { useKept } from "../../lib/useKept";
+import { ChoiceRow, ProviderSection } from "../Models/ModelRows";
 import "./DecisionModel.css";
 
 /** Tokens as the catalog screens write them: 16k, 64k, 1.1M. 0 is "not listed". */
@@ -84,7 +85,7 @@ export function cloudLine(
 
 /** The cloud's state, re-read every few seconds while it is the chosen backend. */
 export function useCloudStatus() {
-  const [status, setStatus] = useState<CloudDecisionStatus | null>(null);
+  const [status, setStatus] = useKept<CloudDecisionStatus | null>("decide.status", null);
   const refresh = useCallback(async () => {
     if (!inTauri()) return;
     try {
@@ -92,7 +93,7 @@ export function useCloudStatus() {
     } catch {
       /* the line stays as it was */
     }
-  }, []);
+  }, [setStatus]);
   useEffect(() => {
     void refresh();
     const id = window.setInterval(refresh, 5000);
@@ -101,16 +102,15 @@ export function useCloudStatus() {
   return { status, refresh };
 }
 
-/** `DEC-UI-1`: the cloud models in the Decision model tab. "Use this one" is the
- * whole choice: it picks the model and runs quick decisions in the cloud with it.
- * There is no second switch anywhere else. Going back to this computer is "Use this
- * one" on a local model. Only a click here sends anything, and only to providers
- * that keep nothing. */
+/** `DEC-UI-1`: the cloud models in the Decision model tab. "Use" is the whole
+ * choice: it picks the model and runs quick decisions in the cloud with it. There
+ * is no second switch anywhere else. Going back to this computer is "Use" on a
+ * local model. Only a click here sends anything, and only to providers that keep
+ * nothing. Without a key there is no group, as on the Chat tab: "Connect an
+ * account" is the way in. */
 export function CloudModels() {
-  const setView = useAppStore((s) => s.setView);
   const cloud = useCloudStatus();
-  const [cat, setCat] = useState<CloudDecisionCatalog | null>(null);
-  const [showAll, setShowAll] = useState(false);
+  const [cat, setCat] = useKept<CloudDecisionCatalog | null>("decide.cloud", null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -121,7 +121,7 @@ export function CloudModels() {
     } catch (e) {
       setError(String(e));
     }
-  }, []);
+  }, [setCat]);
 
   useEffect(() => {
     void load();
@@ -159,101 +159,80 @@ export function CloudModels() {
   }
 
   if (!inTauri() || !cat) return null;
-
-  if (!cat.key_set) {
-    return (
-      <div className="decide-cloud">
-        <h2 className="section-title">
-          <span className="provenance-dot cloud" aria-hidden="true" /> Via OpenRouter
-        </h2>
-        <p className="add-help">
-          Add an OpenRouter key in Providers to use cloud decision models.{" "}
-          <button className="link-button inline" onClick={() => setView("providers")}>
-            Open Providers →
-          </button>
-        </p>
-      </div>
-    );
-  }
-
   const inCloud = cat.backend === "cloud";
-  const shown = showAll ? cat.models : cat.models.filter((m) => m.featured || m.selected);
-  const hidden = cat.models.length - shown.length;
+  // Quick decisions still point at the cloud with no key: keep the group, to say so.
+  if (!cat.key_set && !inCloud) return null;
+
   const line = cloudLine(cloud.status);
   const active = cat.models.find((m) => m.selected);
 
   return (
-    <div className="decide-cloud">
-      <div className="section-head">
-        <h2 className="section-title">
-          <span className="provenance-dot cloud" aria-hidden="true" /> Via OpenRouter
-        </h2>
-        <span className="disk-total">
-          {(showAll || hidden > 0) && (
-            <button className="link-button inline" aria-expanded={showAll} onClick={() => setShowAll((a) => !a)}>
-              {showAll ? "Show fewer" : `Show all ${cat.models.length}`}
-            </button>
-          )}{" "}
-          <button
-            className="btn-text"
-            disabled={busy !== null}
-            title="Read OpenRouter's list again"
-            onClick={() => void load(true)}
+    <ProviderSection
+      className="decide-cloud"
+      label="OpenRouter"
+      items={cat.models}
+      preview={cat.models.filter((m) => m.featured || m.selected)}
+      textOf={(m) => `${m.name} ${m.slug}`}
+      tools={
+        <button
+          className="btn-text"
+          disabled={busy !== null}
+          title={cat.fetched_at ? `Read ${new Date(cat.fetched_at).toLocaleDateString()}` : undefined}
+          onClick={() => void load(true)}
+        >
+          Read the list again
+        </button>
+      }
+      row={(m) => {
+        const blocked = !m.zdr;
+        return (
+          <ChoiceRow
+            key={m.slug}
+            provenance="cloud"
+            name={m.name}
+            title={m.slug}
+            chips={[
+              m.images && !(m.probe?.ok && m.probe.vision === false) ? "Sees images" : null,
+              m.context > 0 ? contextText(m.context) : null,
+            ].filter((c): c is string => !!c)}
+            cost={blocked ? "no zero-retention provider" : priceText(m)}
+            unavailable={blocked}
+            inUse={m.selected && inCloud}
+            useLabel={busy === `pick:${m.slug}` ? "Testing…" : undefined}
+            useDisabled={busy !== null || blocked || !cat.key_set}
+            onUse={() => void pick(m)}
+            actions={
+              m.selected && (
+                <button className="btn-text" disabled={busy !== null} onClick={() => void test(m.slug)}>
+                  {busy === `test:${m.slug}` ? "Testing…" : "Test"}
+                </button>
+              )
+            }
+            copyId={m.slug}
+            details={
+              <span>
+                {[
+                  inputText(m),
+                  visionText(m),
+                  imagesExperimental(m) ? "images: experimental" : null,
+                  m.same_as_local ? "same as local ✓" : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            }
           >
-            ↻ {cat.fetched_at ? `read ${new Date(cat.fetched_at).toLocaleDateString()}` : "read now"}
-          </button>
-        </span>
-      </div>
-      <div className="model-rows">
-        {shown.map((m) => {
-          const vision = visionText(m);
-          const blocked = !m.zdr;
-          const inUse = m.selected && inCloud;
-          return (
-            <div className="model-row-wrap" key={m.slug}>
-              <div className={`model-row ${inUse ? "in-use" : ""} ${blocked ? "unavailable" : ""}`}>
-                <span className="provenance-dot cloud" aria-hidden="true" />
-                <span className="model-row-name" title={m.slug}>
-                  {m.name}
-                </span>
-                <span className="model-row-chips">
-                  <span className="cap-chip">{inputText(m)}</span>
-                  <span className="cap-chip">{contextText(m.context)}</span>
-                  <span className="cap-chip">{priceText(m)}</span>
-                  {imagesExperimental(m) && <span className="cap-chip">images: experimental</span>}
-                </span>
-                <span className="model-row-cost">
-                  {blocked
-                    ? "no zero-retention provider"
-                    : [m.same_as_local ? "same as local ✓" : null, vision].filter(Boolean).join(" · ")}
-                </span>
-                <span className="model-row-actions">
-                  {inUse ? (
-                    <span className="default-tag">In use</span>
-                  ) : (
-                    <button className="btn-text" disabled={busy !== null || blocked} onClick={() => void pick(m)}>
-                      {busy === `pick:${m.slug}` ? "Testing…" : "Use this one"}
-                    </button>
-                  )}
-                  {m.selected && (
-                    <button className="btn-text" disabled={busy !== null} onClick={() => void test(m.slug)}>
-                      {busy === `test:${m.slug}` ? "Testing…" : "Test"}
-                    </button>
-                  )}
-                </span>
-              </div>
-              {m.selected && m.probe && (
-                <p className={`decide-probe ${m.probe.ok ? "" : "bad"}`}>
-                  {m.probe.ok
-                    ? `Tested · answered in ${m.probe.ms} ms`
-                    : `Test failed: ${m.probe.error ?? "no answer"}`}
-                </p>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      {hidden > 0 && <p className="add-help">{hidden} more are hidden.</p>}
+            {m.selected && m.probe && (
+              <p className={`model-row-note ${m.probe.ok ? "" : "error"}`}>
+                {m.probe.ok
+                  ? `Tested · answered in ${m.probe.ms} ms`
+                  : `Test failed: ${m.probe.error ?? "no answer"}`}
+              </p>
+            )}
+          </ChoiceRow>
+        );
+      }}
+    >
       {inCloud && line && <p className={`decide-cloud-line ${line.tone}`}>{line.text}</p>}
       <p className="add-help">
         {inCloud
@@ -264,6 +243,6 @@ export function CloudModels() {
       </p>
       {cat.error && <p className="hw-note error">{cat.error}</p>}
       {error && <p className="hw-note error">{error}</p>}
-    </div>
+    </ProviderSection>
   );
 }

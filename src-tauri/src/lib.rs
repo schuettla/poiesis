@@ -18,6 +18,7 @@ pub mod connectors;
 #[cfg(windows)]
 mod mic_permission;
 pub mod db;
+mod default_app;
 pub mod engines;
 pub mod experiments;
 pub mod experiments_report;
@@ -154,6 +155,8 @@ pub fn run() {
             // FIX-1: fail→fix pairs hold content (arguments, error text), so
             // they're pruned on a much shorter horizon than tool_stats.
             let _ = db.prune_tool_fixes(30);
+            // A read the app was closed in the middle of is not still going.
+            let _ = db.end_interrupted_reads();
             // TTL-2: let short-lived facts go at startup, not only overnight.
             let swept = memory.sweep_expired(&db);
             if !swept.is_empty() {
@@ -444,7 +447,8 @@ pub fn run() {
             commands::media::media_spend_cmd,
             commands::embedgen::embed_setup_status_cmd,
             commands::embedgen::install_embed_engine_cmd,
-            commands::embedgen::remove_embed_engine_cmd,
+            commands::embedgen::stop_embed_server_cmd,
+            commands::embedgen::embed_switch_impact_cmd,
             commands::embedgen::embed_catalog_cmd,
             #[cfg(feature = "voice")]
             commands::voice::voice_catalog_cmd,
@@ -474,11 +478,12 @@ pub fn run() {
             commands::voice::voice_cancel_speech_cmd,
             commands::embedgen::list_embed_models_cmd,
             commands::embedgen::download_embed_model_cmd,
-            commands::embedgen::set_default_embed_model_cmd,
+            commands::embedgen::set_embed_source_cmd,
+            commands::embedgen::embed_cloud_catalog_cmd,
             commands::embedgen::delete_embed_model_cmd,
             commands::rerankgen::rerank_setup_status_cmd,
             commands::rerankgen::install_rerank_engine_cmd,
-            commands::rerankgen::remove_rerank_engine_cmd,
+            commands::rerankgen::stop_rerank_server_cmd,
             commands::rerankgen::set_rerank_enabled_cmd,
             commands::rerankgen::rerank_catalog_cmd,
             commands::rerankgen::list_rerank_models_cmd,
@@ -517,10 +522,13 @@ pub fn run() {
             commands::experiments::experiment_reset_cmd,
             commands::index::index_status_cmd,
             commands::index::should_auto_index_cmd,
+            commands::index::estimate_index_cmd,
             commands::index::build_index_cmd,
+            commands::index::reread_index_cmd,
             commands::index::cancel_index_cmd,
             commands::index::forget_index_cmd,
             commands::index::list_index_roots_cmd,
+            commands::index::running_index_cmd,
             commands::permissions::list_permissions_cmd,
             commands::permissions::add_permission_cmd,
             commands::permissions::revoke_permission_cmd,
@@ -672,6 +680,8 @@ pub fn run() {
             commands::files::write_text_file_cmd,
             commands::files::open_path_cmd,
             commands::files::reveal_path_cmd,
+            commands::files::default_app_cmd,
+            commands::files::copy_file_cmd,
             commands::files::save_artifact_to_folder_cmd,
             commands::files::list_trash_cmd,
             commands::files::undo_file_op_cmd,

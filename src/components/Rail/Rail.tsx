@@ -5,7 +5,7 @@ import type { Conversation, Project, View } from "../../lib/types";
 import { groupByBucket, shortTime } from "../../lib/time";
 import ConfirmDialog from "../Confirm/ConfirmDialog";
 import ProjectMenuItems from "../Conversation/ProjectMenuItems";
-import EngineStatus from "../EngineStatus/EngineStatus";
+import StatusBar from "../StatusBar/StatusBar";
 import { PALETTE_SHORTCUT } from "../CommandPalette/CommandPalette";
 import {
   BookmarkIcon,
@@ -1379,11 +1379,9 @@ export default function Rail() {
               title={reviewPending ? "Changes waiting for review" : "An update is waiting"}
             />
           )}
-          {/* The local engine's state, beside the cog: the row you press when
-              the engine is what you want to do something about. */}
-          <EngineStatus />
         </li>
       </ul>
+      <StatusBar />
       <RailResizer />
     </nav>
     </RailTree.Provider>

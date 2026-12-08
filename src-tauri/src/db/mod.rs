@@ -4022,6 +4022,14 @@ impl Db {
         Ok(())
     }
 
+    /// Leave a role with no default, so nothing takes over unasked (`EMR-6b`:
+    /// removing the embedding model in use never switches to another one).
+    pub fn clear_default_model(&self, role: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE model_library SET is_default = 0 WHERE role = ?1", params![role])?;
+        Ok(())
+    }
+
     // Used by first-run model auto-selection in a follow-up; kept ready.
     #[allow(dead_code)]
     pub fn default_model(&self) -> Result<Option<ModelEntry>, DbError> {

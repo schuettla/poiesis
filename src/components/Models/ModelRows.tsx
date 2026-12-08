@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAppStore } from "../../lib/store";
 import type { Model } from "../../lib/types";
 import { defaultFor, favoriteTabOf, type FavoriteTab } from "../../lib/modelPrefs";
@@ -115,13 +115,186 @@ export function useUseModel() {
   };
 }
 
+/** Copies a cloud model's id. */
+export function CopyId({ id, name }: { id: string; name: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      className="btn-text"
+      title="Copy model id"
+      aria-label={`Copy the model id of ${name}`}
+      onClick={() => {
+        navigator.clipboard?.writeText(id).catch(() => {});
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1400);
+      }}
+    >
+      {copied ? "Copied" : "⧉"}
+    </button>
+  );
+}
+
+/** How many rows a provider group shows before "show all". */
+const GROUP_PREVIEW = 8;
+
+/** One provider's group, the same on every tab: count, its own search when the
+ * list is long (`MOD-6`), and "show all". */
+export function ProviderSection<T>({
+  label,
+  items,
+  textOf,
+  preview,
+  forceAll,
+  tools,
+  className,
+  row,
+  children,
+}: {
+  label: string;
+  items: T[];
+  /** What the search looks through. */
+  textOf: (item: T) => string;
+  /** What shows before "show all"; the first few when not said. */
+  preview?: T[];
+  forceAll?: boolean;
+  tools?: ReactNode;
+  className?: string;
+  row: (item: T) => ReactNode;
+  children?: ReactNode;
+}) {
+  const [all, setAll] = useState(false);
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const found = q ? items.filter((i) => textOf(i).toLowerCase().includes(q)) : items;
+  const visible = all || forceAll || q ? found : (preview ?? found.slice(0, GROUP_PREVIEW));
+  return (
+    <section className={`model-section ${className ?? ""}`}>
+      <div className="section-head">
+        <h2 className="section-title">
+          <span className="provenance-dot cloud" aria-hidden="true" /> Via {label}
+        </h2>
+        <span className="group-tools">
+          <span className="disk-total">
+            {q ? `${found.length} of ${items.length}` : items.length} {items.length === 1 ? "model" : "models"}
+          </span>
+          {tools}
+          {items.length > GROUP_PREVIEW && (
+            <input
+              className="models-search"
+              type="search"
+              placeholder={`Search ${label}`}
+              aria-label={`Search ${label} models`}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          )}
+        </span>
+      </div>
+      <div className="model-rows">{visible.map(row)}</div>
+      {q && found.length === 0 && (
+        <p className="add-help group-empty">
+          No {label} model matches "{query.trim()}".
+        </p>
+      )}
+      {visible.length < found.length && (
+        <button className="link-button" onClick={() => setAll(true)}>
+          … show all {found.length}
+        </button>
+      )}
+      {children}
+    </section>
+  );
+}
+
+/** A row on the tabs where one model is the choice (Decision, Embedding): the
+ * same parts in the same order as a chat row, without favorites. */
+export function ChoiceRow({
+  provenance,
+  name,
+  title,
+  chips = [],
+  cost,
+  inUse,
+  tag,
+  onUse,
+  useLabel,
+  useDisabled,
+  actions,
+  copyId,
+  details,
+  unavailable,
+  children,
+}: {
+  provenance: "local" | "cloud" | "endpoint";
+  name: string;
+  title?: string;
+  chips?: string[];
+  cost?: string;
+  inUse: boolean;
+  /** Said instead of the Use button when it is chosen but switched off. */
+  tag?: string;
+  onUse?: () => void;
+  useLabel?: string;
+  useDisabled?: boolean;
+  actions?: ReactNode;
+  copyId?: string;
+  details?: ReactNode;
+  unavailable?: boolean;
+  /** Lines under the row. */
+  children?: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="model-row-wrap">
+      <div className={`model-row ${inUse ? "in-use" : ""} ${unavailable ? "unavailable" : ""}`}>
+        <span className={`provenance-dot ${provenance}`} aria-hidden="true" />
+        <span className="model-row-name" title={title ?? name}>
+          {name}
+        </span>
+        <span className="model-row-chips">
+          {chips.map((c) => (
+            <span key={c} className="cap-chip">
+              {c}
+            </span>
+          ))}
+        </span>
+        {cost && <span className="model-row-cost">{cost}</span>}
+        <span className="model-row-actions">
+          {inUse || tag ? (
+            <span className="default-tag">{inUse ? "In use" : tag}</span>
+          ) : (
+            onUse && (
+              <button className="btn-use" disabled={useDisabled} onClick={onUse}>
+                {useLabel ?? "Use"}
+              </button>
+            )
+          )}
+          {actions}
+          {copyId && <CopyId id={copyId} name={name} />}
+          {details && (
+            <button
+              className="btn-text"
+              aria-expanded={open}
+              aria-label={`Details for ${name}`}
+              onClick={() => setOpen((o) => !o)}
+            >
+              Details {open ? "▴" : "▾"}
+            </button>
+          )}
+        </span>
+      </div>
+      {children}
+      {open && details && <div className="model-row-details">{details}</div>}
+    </div>
+  );
+}
+
 /** One compact row, for the long lists (servers, cloud, media). */
 export function ModelRow({ model }: { model: Model }) {
   const prefs = useAppStore((s) => s.modelPrefs);
   const selectedModelId = useAppStore((s) => s.selectedModelId);
   const makeDefault = useAppStore((s) => s.setDefaultModelPref);
   const use = useUseModel();
-  const [copied, setCopied] = useState(false);
   const [open, setOpen] = useState(false);
   const { focused, ref } = useFocusedRow(model, setOpen);
   const tab = favoriteTabOf(model);
@@ -158,20 +331,7 @@ export function ModelRow({ model }: { model: Model }) {
             {model.id === selectedModelId ? "In use" : "Use"}
           </button>
           <StarButton model={model} />
-          {model.cloudModel && (
-            <button
-              className="btn-text"
-              title="Copy model id"
-              aria-label={`Copy the model id of ${model.name}`}
-              onClick={() => {
-                navigator.clipboard?.writeText(model.cloudModel ?? model.id).catch(() => {});
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1400);
-              }}
-            >
-              {copied ? "Copied" : "⧉"}
-            </button>
-          )}
+          {model.cloudModel && <CopyId id={model.cloudModel} name={model.name} />}
           {controls && (
             <button
               className="btn-text"
@@ -209,16 +369,20 @@ export function CatalogRow({
   size,
   details,
   state,
+  busy,
   onDownload,
 }: {
   name: string;
   description: string;
   chips?: string[];
-  fit: string;
-  fitLabel: string;
+  /** Left out for models small enough to run anywhere. */
+  fit?: string;
+  fitLabel?: string;
   size: string;
   details: string[];
   state: CatalogState;
+  /** Something else is downloading and only one can at a time. */
+  busy?: boolean;
   onDownload: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -237,7 +401,7 @@ export function CatalogRow({
           </span>
           {description && <span className="catalog-desc">{description}</span>}
         </span>
-        <span className={`fit-badge fit-${fit}`}>{fitLabel}</span>
+        {fit && <span className={`fit-badge fit-${fit}`}>{fitLabel}</span>}
         <span className="model-row-cost catalog-size">{size}</span>
         <span className="model-row-actions">
           {detailLine && (
@@ -258,7 +422,7 @@ export function CatalogRow({
             ) : state === "idle" ? (
               <button
                 className="btn-use"
-                disabled={fit === "wont-fit"}
+                disabled={busy || fit === "wont-fit"}
                 title={fit === "wont-fit" ? "Too big for this PC" : undefined}
                 onClick={onDownload}
               >

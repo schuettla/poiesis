@@ -46,6 +46,20 @@ pub enum ScopeSearch {
     Stale,
 }
 
+/// What one scope holds now, for counting what a model switch throws away
+/// (`EMR-6b`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScopeCount {
+    /// "memory" | "episode" | "file"
+    pub owner_kind: String,
+    pub scope_key: String,
+    /// Distinct entries: notes, chats or files.
+    pub refs: i64,
+    pub chunks: i64,
+    /// Characters of the stored text, which is what would be embedded again.
+    pub chars: i64,
+}
+
 /// Encode a `f32` vector as little-endian bytes (VEC-2).
 pub fn encode_vec(v: &[f32]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(v.len() * 4);
@@ -155,6 +169,27 @@ impl Db {
         let dropped = conn.execute("DELETE FROM vectors", [])?;
         conn.execute("UPDATE index_roots SET state = 'stale'", [])?;
         Ok(dropped)
+    }
+
+    /// Every scope's counts (`EMR-6b`), read before a switch drops them.
+    pub fn vector_counts(&self) -> Result<Vec<ScopeCount>, DbError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT owner_kind, scope_key, COUNT(DISTINCT ref_key), COUNT(*), COALESCE(SUM(LENGTH(text)), 0)
+             FROM vectors GROUP BY owner_kind, scope_key ORDER BY owner_kind, scope_key",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(ScopeCount {
+                    owner_kind: r.get(0)?,
+                    scope_key: r.get(1)?,
+                    refs: r.get(2)?,
+                    chunks: r.get(3)?,
+                    chars: r.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     /// Every `ref_key` already embedded in one scope under `model`, regardless

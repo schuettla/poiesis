@@ -7,14 +7,17 @@ import {
   setToolsetEnabled,
   getToolStats,
   listIndexRoots,
+  rereadIndex,
   formatDiskSize,
   type ToolsetInfo,
   type ToolsetReliability,
+  type IndexProgress,
   type IndexRootView,
   type ExecPolicy,
 } from "../lib/api";
 import { useAppStore, useExpert } from "../lib/store";
 import DelegationCaps from "../components/Personas/DelegationCaps";
+import { estimateText, spaceModelName, useEstimate } from "../components/Embedding/folderReading";
 import "./Surface.css";
 import "./Settings.css";
 
@@ -178,18 +181,95 @@ function StepLimit() {
   );
 }
 
+/** `IDX-UI-4` + `EMR-UI-4`: one folder I have read — which model read it, a
+ * "Read again" when it is out of date, and the way to forget it. */
+function ReadFolder({
+  root,
+  onChanged,
+  onForget,
+}: {
+  root: IndexRootView;
+  onChanged: (next: IndexRootView) => void;
+  onForget: () => void;
+}) {
+  const embed = useAppStore((s) => s.embedStatus);
+  const [progress, setProgress] = useState<IndexProgress | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const reading = progress !== null || root.state === "building";
+  const outdated = !reading && root.state === "stale" && !!embed?.space_id;
+  // Reading it with a provider sends it there: say what that is first (S4).
+  const provider = embed?.source_kind === "cloud" ? embed.source_label : null;
+  const asks = outdated && root.stale_reason === "model" && provider !== null;
+  const estimate = useEstimate(asks ? { path: root.path } : null);
+
+  async function readAgain() {
+    setError(null);
+    setProgress({ files_done: 0, files_total: 0 });
+    try {
+      onChanged(await rereadIndex(root.path, setProgress));
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setProgress(null);
+    }
+  }
+
+  const model = root.model ? spaceModelName(root.model) : "";
+  const meta = reading
+    ? progress && progress.files_total > 0
+      ? `Reading… ${progress.files_done} of ${progress.files_total}`
+      : "Reading…"
+    : root.state === "stale" && root.stale_reason === "model"
+      ? `read with ${model}, an earlier model`
+      : [
+          model,
+          root.state !== "stale"
+            ? formatDiskSize(root.size_bytes)
+            : root.stale_reason === "unfinished"
+              ? "not finished"
+              : "files changed",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+
+  return (
+    <li className="toolset-subitem">
+      <span className="toolset-subitem-path" title={root.path}>
+        {root.path}
+      </span>
+      <span className="toolset-subitem-meta">{meta}</span>
+      {outdated && (
+        <button className="link-button" onClick={readAgain} disabled={asks && estimate === undefined}>
+          Read again
+        </button>
+      )}
+      <button className="link-button" onClick={onForget}>
+        Forget this folder
+      </button>
+      {asks && provider && estimate !== undefined && (
+        <span className="toolset-subitem-note">
+          {estimate ? `Reading it again is ${estimateText(estimate, provider)}.` : `Reading it again sends its text to ${provider}.`}
+        </span>
+      )}
+      {error && <span className="toolset-subitem-note error">{error}</span>}
+    </li>
+  );
+}
+
 export default function Tools() {
   const [toolsets, setToolsets] = useState<ToolsetInfo[]>([]);
   const [reliability, setReliability] = useState<ToolsetReliability[]>([]);
   const [indexRoots, setIndexRoots] = useState<IndexRootView[]>([]);
   const forgetFolderIndex = useAppStore((s) => s.forgetFolderIndex);
+  const refreshEmbedStatus = useAppStore((s) => s.refreshEmbedStatus);
 
   useEffect(() => {
     if (!inTauri()) return;
     listToolsets().then(setToolsets).catch(() => {});
     getToolStats().then(setReliability).catch(() => {});
     listIndexRoots().then(setIndexRoots).catch(() => {});
-  }, []);
+    void refreshEmbedStatus();
+  }, [refreshEmbedStatus]);
 
   async function toggleToolset(id: string, enabled: boolean) {
     // Optimistic; revert on failure.
@@ -257,15 +337,12 @@ export default function Tools() {
                   {s.id === "indexing" && indexRoots.length > 0 && (
                     <ul className="toolset-subitems">
                       {indexRoots.map((r) => (
-                        <li key={r.path} className="toolset-subitem">
-                          <span className="toolset-subitem-path" title={r.path}>
-                            {r.path}
-                          </span>
-                          <span className="toolset-subitem-meta">{formatDiskSize(r.size_bytes)}</span>
-                          <button className="link-button" onClick={() => forgetIndexRoot(r.path)}>
-                            Forget this folder
-                          </button>
-                        </li>
+                        <ReadFolder
+                          key={r.path}
+                          root={r}
+                          onChanged={(next) => setIndexRoots((list) => list.map((x) => (x.path === next.path ? next : x)))}
+                          onForget={() => forgetIndexRoot(r.path)}
+                        />
                       ))}
                     </ul>
                   )}

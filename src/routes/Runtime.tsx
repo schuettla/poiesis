@@ -10,9 +10,10 @@ import {
 import { useAppStore } from "../lib/store";
 import { QuickDecisionsCard } from "../components/DecisionModel/DecisionModel";
 import ImageRuntime from "../components/ImageModels/ImageRuntime";
-import RecallRuntime from "../components/RecallRuntime/RecallRuntime";
+import EmbeddingRuntime from "../components/Embedding/EmbeddingRuntime";
 import VoiceRuntime from "../components/VoiceRuntime/VoiceRuntime";
 import YourServers from "../components/YourServers/YourServers";
+import { Choice, Row, Rows, Section, State } from "../components/RuntimeParts/RuntimeParts";
 import type { RuntimeTab } from "../lib/types";
 import "./Surface.css";
 import "./Models.css";
@@ -28,7 +29,7 @@ function basename(path: string | null): string {
 }
 
 export default function Runtime() {
-  // `RTM-8`: Chat · Images · Voice · Your servers · Recall. `runtimeTab` is the deep
+  // `RTM-8`: Chat · Images · Voice · Embedding · Your servers. `runtimeTab` is the deep
   // link (the picker and Models' "Your server" groups open `servers`).
   const runtimeTab = useAppStore((s) => s.runtimeTab);
   const [tab, setTab] = useState<RuntimeTab>(runtimeTab ?? "chat");
@@ -36,11 +37,6 @@ export default function Runtime() {
   const [error, setError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
-  // SMP-1c: the recall engine's internals are expert-only. Simple mode still
-  // gets recall itself (SMP-2 asks inline, the first time it's needed) — this
-  // only hides the install/model-picker card, not the capability.
-  const expert = useAppStore((s) => s.expert);
-
   const libraryModels = useAppStore((s) => s.libraryModels);
   const loadModelById = useAppStore((s) => s.loadModelById);
   const stopEngine = useAppStore((s) => s.stopEngine);
@@ -67,10 +63,6 @@ export default function Runtime() {
     setTab(runtimeTab);
     useAppStore.setState({ runtimeTab: null });
   }, [runtimeTab]);
-
-  useEffect(() => {
-    if (tab === "recall" && !expert) setTab("chat");
-  }, [tab, expert]);
 
   const defaultModelId = () =>
     libraryModels.find((m) => m.is_default)?.id ?? libraryModels[0]?.id;
@@ -145,7 +137,7 @@ export default function Runtime() {
         <h1>Runtime</h1>
         <p className="lede">
           The local runtime runs open models on your PC. It downloads by itself and is matched to
-          your hardware — <strong>llama.cpp</strong> for chat and recall,{" "}
+          your hardware — <strong>llama.cpp</strong> for chat and embedding,{" "}
           <strong>stable-diffusion.cpp</strong> for images.
         </p>
 
@@ -155,8 +147,8 @@ export default function Runtime() {
               ["chat", "Chat"],
               ["images", "Images"],
               ["voice", "Voice"],
+              ["embedding", "Embedding"],
               ["servers", "Your servers"],
-              ...(expert ? [["recall", "Recall"]] : []),
             ] as [RuntimeTab, string][]
           ).map(([id, label]) => (
             <button
@@ -173,7 +165,7 @@ export default function Runtime() {
 
         {tab === "images" && <ImageRuntime />}
         {tab === "servers" && <YourServers />}
-        {tab === "recall" && expert && <RecallRuntime />}
+        {tab === "embedding" && <EmbeddingRuntime />}
         {tab === "voice" && <VoiceRuntime />}
 
         {tab === "chat" && (
@@ -181,62 +173,44 @@ export default function Runtime() {
         {error && <p className="hw-note error">{error}</p>}
 
         {/* Runtime status + lifecycle */}
-        <section className="runtime-card">
-          <div className="runtime-card-head">
-            <h2 className="section-title">Status</h2>
-            <span
-              className={`runtime-state-badge ${starting ? "starting" : running ? "running" : "idle"}`}
-            >
-              <span className="dot" aria-hidden="true" />
+        <Section
+          title="Status"
+          aside={
+            <State tone={starting ? "starting" : running ? "running" : "idle"}>
               {starting ? loadingModel?.label : running ? "Running" : "Stopped"}
-            </span>
-          </div>
-          <div className="hw-grid">
-            <div className="hw-row">
-              <span className="hw-label">Loaded model</span>
-              <span className="hw-value">
-                {running ? basename(ov?.engine.model_path ?? null) || "—" : "—"}
-              </span>
-            </div>
-            <div className="hw-row">
-              <span className="hw-label">Address</span>
-              <span className="hw-value">
-                {running && ov?.engine.port
-                  ? `127.0.0.1:${ov.engine.port} · this PC only`
-                  : "Not listening"}
-              </span>
-            </div>
-            <div className="hw-row">
-              <span
-                className="hw-label"
-                title="Whether the runtime forces tool calls into valid JSON. When it can't, I check each call and retry."
-              >
-                Structured tool output
-              </span>
-              <span className="hw-value">
-                {running
-                  ? ov?.engine.structured_tool_output
-                    ? "enforced ✓"
-                    : "validate + retry"
-                  : "validate + retry"}
-              </span>
-            </div>
+            </State>
+          }
+        >
+          <Rows>
+            <Row
+              label="Loaded model"
+              action={
+                <button className="link-button" onClick={() => setView("models")}>
+                  Choose in Models →
+                </button>
+              }
+            >
+              {running ? basename(ov?.engine.model_path ?? null) || "—" : "—"}
+            </Row>
+            <Row label="Address">
+              {running && ov?.engine.port ? `127.0.0.1:${ov.engine.port} · this PC only` : "Not listening"}
+            </Row>
+            <Row
+              label="Structured tool output"
+              labelTitle="Whether the runtime forces tool calls into valid JSON. When it can't, I check each call and retry."
+            >
+              {running && ov?.engine.structured_tool_output ? "enforced ✓" : "validate + retry"}
+            </Row>
             {/* HEAL-1: self-repair is only worth mentioning once it happened. */}
             {!!ov?.engine.restarts_session && (
-              <div className="hw-row">
-                <span className="hw-label">Self-healing</span>
-                <span className="hw-value">
-                  {ov.engine.self_heal_gave_up
-                    ? `I couldn't keep my runtime alive after ${ov.engine.restarts_session} tries — I've stopped trying.`
-                    : `Self-healed ${ov.engine.restarts_session}× this session`}
-                </span>
-              </div>
+              <Row label="Self-healing">
+                {ov.engine.self_heal_gave_up
+                  ? `I couldn't keep my runtime alive after ${ov.engine.restarts_session} tries — I've stopped trying.`
+                  : `Self-healed ${ov.engine.restarts_session}× this session`}
+              </Row>
             )}
-          </div>
-          <div className="runtime-actions">
-            <button className="link-button" onClick={() => setView("models")}>
-              Choose which model → Models
-            </button>
+          </Rows>
+          <div className="rt-actions">
             {running ? (
               <button className="btn-secondary" onClick={stop} disabled={busyAction === "stop"}>
                 {busyAction === "stop" ? "Stopping…" : "Stop runtime"}
@@ -247,109 +221,87 @@ export default function Runtime() {
               </button>
             )}
           </div>
-        </section>
+        </Section>
 
         {/* `DEC-UI-2`: the small model behind quick decisions */}
         <QuickDecisionsCard />
 
         {/* Acceleration backend (manual override) */}
-        <section className="runtime-card">
-          <h2 className="section-title">Acceleration</h2>
-          <p className="runtime-sub">{ov?.recommended.rationale}</p>
-          <div className="backend-list">
-            {ov?.options.map((opt) => {
-              const active = opt.backend === ov.active_backend;
-              return (
-                <button
-                  key={opt.backend}
-                  className={`backend-row ${active ? "active" : ""}`}
-                  onClick={() => chooseBackend(opt.backend, opt.recommended)}
-                  disabled={busyAction === opt.backend}
-                  aria-pressed={active}
-                >
-                  <span className="backend-radio" aria-hidden="true" />
-                  <span className="backend-name">{opt.label}</span>
-                  {opt.recommended && <span className="tag tag-rec">Recommended</span>}
-                  {opt.installed ? (
-                    <span className="tag tag-installed">Installed</span>
-                  ) : (
-                    <span className="tag tag-download">Downloads on use</span>
-                  )}
-                  {busyAction === opt.backend && <span className="tag">Applying…</span>}
-                </button>
-              );
-            })}
-          </div>
-          <p className="runtime-hint">
-            Most people should keep the recommended option. Switching downloads that build the
-            first time and restarts it if it’s running.
+        <Section title="Acceleration" help={ov?.recommended.rationale}>
+          <Rows>
+            {ov?.options.map((opt) => (
+              <Choice
+                key={opt.backend}
+                active={opt.backend === ov.active_backend}
+                disabled={busyAction === opt.backend}
+                onClick={() => chooseBackend(opt.backend, opt.recommended)}
+                name={opt.label}
+              >
+                <span className="rt-meta">
+                  {[
+                    opt.recommended && "Recommended",
+                    busyAction === opt.backend ? "Applying…" : opt.installed ? "Installed" : "Downloads on use",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </Choice>
+            ))}
+          </Rows>
+          <p className="rt-note">
+            Most people should keep the recommended option. Switching downloads that build the first
+            time and restarts it if it’s running.
           </p>
-        </section>
+        </Section>
 
         {/* Installed runtime build + updates */}
-        <section className="runtime-card">
-          <h2 className="section-title">Runtime build</h2>
-          <div className="hw-grid">
-            <div className="hw-row">
-              <span className="hw-label">Version</span>
-              <span className="hw-value">
-                llama.cpp <code>{ov?.recommended.build_tag}</code> ·{" "}
-                {ov?.installed ? "installed" : "not yet downloaded"}
-              </span>
-            </div>
+        <Section title="Runtime build">
+          <Rows>
+            <Row
+              label="Version"
+              action={
+                <button className="btn-secondary" onClick={doCheckUpdate} disabled={busyAction === "update"}>
+                  {busyAction === "update" ? "Checking…" : "Check for updates"}
+                </button>
+              }
+            >
+              llama.cpp <code>{ov?.recommended.build_tag}</code> ·{" "}
+              {ov?.installed ? "installed" : "not yet downloaded"}
+            </Row>
             {ov?.install_path && (
-              <div className="hw-row">
-                <span className="hw-label">Location</span>
-                <span className="hw-value path">{ov.install_path}</span>
+              <div className="rt-row">
+                <span className="rt-label">Location</span>
+                <span className="rt-value path">{ov.install_path}</span>
               </div>
             )}
-          </div>
-          <div className="runtime-actions">
-            <button
-              className="btn-secondary"
-              onClick={doCheckUpdate}
-              disabled={busyAction === "update"}
-            >
-              {busyAction === "update" ? "Checking…" : "Check for updates"}
-            </button>
-            {update && (
-              <span className="update-note">
-                {update.update_available
-                  ? `A newer build (${update.latest}) is available. Poiesis Agent pins a tested build (${update.current}) for stability.`
-                  : `You’re on the latest tested build (${update.current}).`}
-              </span>
-            )}
-          </div>
-        </section>
+          </Rows>
+          {update && (
+            <p className="rt-note">
+              {update.update_available
+                ? `A newer build (${update.latest}) is available. Poiesis Agent pins a tested build (${update.current}) for stability.`
+                : `You’re on the latest tested build (${update.current}).`}
+            </p>
+          )}
+        </Section>
 
         {/* Hardware */}
-        <section className="runtime-card">
-          <h2 className="section-title">Your hardware</h2>
+        <Section title="Your hardware">
           {ov && (
-            <div className="hw-grid">
-              <div className="hw-row">
-                <span className="hw-label">Processor</span>
-                <span className="hw-value">
-                  {ov.hardware.cpu.brand} · {ov.hardware.cpu.physical_cores} cores
-                  {ov.hardware.cpu.avx512 ? " · AVX-512" : ov.hardware.cpu.avx2 ? " · AVX2" : ""}
-                </span>
-              </div>
-              <div className="hw-row">
-                <span className="hw-label">Memory</span>
-                <span className="hw-value">{(ov.hardware.ram_mb / 1024).toFixed(1)} GB RAM</span>
-              </div>
+            <Rows>
+              <Row label="Processor">
+                {ov.hardware.cpu.brand} · {ov.hardware.cpu.physical_cores} cores
+                {ov.hardware.cpu.avx512 ? " · AVX-512" : ov.hardware.cpu.avx2 ? " · AVX2" : ""}
+              </Row>
+              <Row label="Memory">{(ov.hardware.ram_mb / 1024).toFixed(1)} GB RAM</Row>
               {ov.hardware.gpus.map((g, i) => (
-                <div className="hw-row" key={i}>
-                  <span className="hw-label">Graphics</span>
-                  <span className="hw-value">
-                    {g.name}
-                    {g.vram_mb ? ` · ${formatVram(g.vram_mb)}` : ""}
-                  </span>
-                </div>
+                <Row label="Graphics" key={i}>
+                  {g.name}
+                  {g.vram_mb ? ` · ${formatVram(g.vram_mb)}` : ""}
+                </Row>
               ))}
-            </div>
+            </Rows>
           )}
-        </section>
+        </Section>
           </>
         )}
       </div>

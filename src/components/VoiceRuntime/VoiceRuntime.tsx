@@ -14,6 +14,7 @@ import {
 } from "../../lib/api";
 import { VoiceAudio } from "../../lib/voice/audio";
 import Select, { type SelectOption } from "../Select/Select";
+import { Progress, Rows, Section, State } from "../RuntimeParts/RuntimeParts";
 import { DEFAULT_VOICE_HOTKEY, hotkeyFromEvent, setVoiceHotkey } from "../../lib/voice/hotkey";
 import "./VoiceRuntime.css";
 
@@ -199,25 +200,21 @@ export default function VoiceRuntime() {
         // With more than one installed, the person picks which one is used.
         const chosen = (settings?.hearing_model ?? "") === hearing.id;
         return (
-          <section className="runtime-card" key={hearing.id}>
-            <div className="runtime-card-head">
-              <h2 className="section-title">{hearing.name}</h2>
-              <span className={`runtime-state-badge ${installed ? "running" : "idle"}`}>
-                <span className="dot" aria-hidden="true" />
-                {installed ? "Installed" : "Not installed"}
-              </span>
-            </div>
-            <p className="runtime-sub">
-              This is how I understand what you say. It runs on your computer and never sends your voice anywhere.{" "}
-              {hearing.note}
-            </p>
+          <Section
+            key={hearing.id}
+            title={hearing.name}
+            aside={<State tone={installed ? "running" : "idle"}>{installed ? "Installed" : "Not installed"}</State>}
+            help={
+              <>
+                This is how I understand what you say. It runs on your computer and never sends your
+                voice anywhere. {hearing.note}
+              </>
+            }
+          >
             {busy === hearing.id && prog ? (
-              <div className="dl-progress wide" style={{ marginTop: 12 }}>
-                <div className="dl-bar" style={{ width: pct !== null ? `${pct}%` : "40%" }} />
-                <span className="dl-pct">{prog.label}</span>
-              </div>
+              <Progress prog={prog} />
             ) : (
-              <div className="runtime-actions">
+              <div className="rt-actions">
                 {installed ? (
                   <>
                     {installedHearings.length > 1 && (
@@ -256,22 +253,15 @@ export default function VoiceRuntime() {
                 )}
               </div>
             )}
-          </section>
+          </Section>
         );
       })}
 
-      <section className="runtime-card">
-        <div className="runtime-card-head">
-          <h2 className="section-title">Voices</h2>
-          <span className={`runtime-state-badge ${installedVoiceCount > 0 ? "running" : "idle"}`}>
-            <span className="dot" aria-hidden="true" />
-            {installedVoiceCount} installed
-          </span>
-        </div>
-        <p className="runtime-sub">
-          Pick the voice I speak with. A voice downloads once and then works without a connection. Voices come
-          in many languages; get the ones you need.
-        </p>
+      <Section
+        title="Voices"
+        aside={<State tone={installedVoiceCount > 0 ? "running" : "idle"}>{installedVoiceCount} installed</State>}
+        help="Pick the voice I speak with. A voice downloads once and then works without a connection. Voices come in many languages; get the ones you need."
+      >
         <div className="voice-rt-filter">
           <Select
             label="Which voices to show"
@@ -280,13 +270,13 @@ export default function VoiceRuntime() {
             onChange={setFilter}
           />
         </div>
-        <div className="backend-list voice-rt-voices">
+        <div className="rt-rows">
           {rows.map(({ model, voice, installed }) => {
             const active = settings?.voice_id === voice.id;
             const working = busy === model.id;
             const set = model.voices.length > 1;
             return (
-              <div key={voice.id} className={`backend-row voice-rt-row${active ? " active" : ""}`}>
+              <div key={voice.id} className={`rt-row rt-choice voice-rt-row${active ? " active" : ""}`}>
                 <button
                   className="voice-rt-pick"
                   aria-pressed={active}
@@ -294,9 +284,9 @@ export default function VoiceRuntime() {
                   title={installed ? undefined : "Download it first"}
                   onClick={() => void save("voice.voice_id", voice.id)}
                 >
-                  <span className="backend-radio" aria-hidden="true" />
+                  <span className="rt-radio" aria-hidden="true" />
                   <span className="voice-rt-who">
-                    <span className="backend-name">{voice.name}</span>
+                    <span className="rt-name">{voice.name}</span>
                     <span className="voice-rt-meta">
                       {[
                         regionTag(voice.locale, regionsByLanguage),
@@ -357,14 +347,14 @@ export default function VoiceRuntime() {
               </div>
             );
           })}
-          {rows.length === 0 && <p className="runtime-hint">No voices are installed yet. Pick a language above.</p>}
+          {rows.length === 0 && <p className="rt-note">No voices are installed yet. Pick a language above.</p>}
         </div>
-      </section>
+      </Section>
 
       {settings && (
-        <section className="runtime-card">
-          <h2 className="section-title">How I talk with you</h2>
-          <div className="voice-rt-field">
+        <Section title="How I talk with you">
+          <Rows>
+          <div className="rt-row voice-rt-field">
             <label htmlFor="voice-rt-speed">Speaking speed</label>
             <input
               id="voice-rt-speed"
@@ -381,7 +371,7 @@ export default function VoiceRuntime() {
             />
             <span className="voice-rt-value">{settings.speed.toFixed(2)}×</span>
           </div>
-          <div className="voice-rt-field">
+          <div className="rt-row voice-rt-field">
             <label htmlFor="voice-rt-language">Language</label>
             <Select
               id="voice-rt-language"
@@ -398,7 +388,7 @@ export default function VoiceRuntime() {
               void save("voice.hotkey", spec);
             }}
           />
-          <label className="voice-rt-check">
+          <label className="rt-row voice-rt-check">
             <input
               type="checkbox"
               checked={settings.cut_in}
@@ -409,7 +399,8 @@ export default function VoiceRuntime() {
               on speakers; the Stop button and Escape always work.
             </span>
           </label>
-        </section>
+          </Rows>
+        </Section>
       )}
 
       <MicTest />
@@ -442,7 +433,7 @@ function HotkeyField({ value, onPick }: { value: string; onPick: (spec: string) 
   }, [picking, onPick]);
 
   return (
-    <div className="voice-rt-field">
+    <div className="rt-row voice-rt-field">
       <span className="voice-rt-label">Shortcut</span>
       <kbd className="voice-rt-key">{picking ? "Press the keys…" : value}</kbd>
       <button className="btn-secondary" onClick={() => setPicking(!picking)}>
@@ -486,21 +477,20 @@ function MicTest() {
   }
 
   return (
-    <section className="runtime-card">
-      <div className="runtime-card-head">
-        <h2 className="section-title">Microphone</h2>
-        {on && <span className="runtime-state-badge running">Listening</span>}
-      </div>
-      <p className="runtime-sub">Say something. The bar moves when I can hear you.</p>
+    <Section
+      title="Microphone"
+      aside={on && <State tone="running">Listening</State>}
+      help="Say something. The bar moves when I can hear you."
+    >
       {note && <p className="hw-note error">{note}</p>}
       <div className="voice-rt-meter" aria-hidden="true">
         <div className="voice-rt-meter-fill" style={{ width: `${Math.round(level * 100)}%` }} />
       </div>
-      <div className="runtime-actions">
+      <div className="rt-actions">
         <button className="btn-secondary" onClick={on ? stop : () => void start()}>
           {on ? "Stop listening" : "Test the microphone"}
         </button>
       </div>
-    </section>
+    </Section>
   );
 }

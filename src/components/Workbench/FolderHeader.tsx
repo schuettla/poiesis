@@ -1,8 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useActiveConversation, useAppStore, useExpert } from "../../lib/store";
 import type { FolderTrust, Project } from "../../lib/types";
 import type { ExecPolicy } from "../../lib/api";
 import { ChevronIcon, FolderIcon, RefreshIcon } from "../Icons/Icons";
+import {
+  estimateText,
+  spaceModelName,
+  useEstimate,
+  useFolderReading,
+  type FolderReadingKind,
+} from "../Embedding/folderReading";
 
 /** The three access levels, in order of how much they let the agent do. Reads
  * are free at every level — this only governs what changes bytes. `short` is
@@ -49,14 +56,21 @@ function baseName(path: string): string {
  * every sub-view, Artifacts and Browser included, where it meant nothing.
  */
 export function FolderIndexStatus() {
-  const indexState = useAppStore((s) => s.indexState);
-  const indexProgress = useAppStore((s) => s.indexProgress);
+  const { kind, conversationId, indexState, indexProgress, embed } = useFolderReading();
+  const offerEmbed = useAppStore((s) => s.offerEmbed);
   const indexError = useAppStore((s) => s.indexError);
   const indexExplained = useAppStore((s) => s.indexExplained);
   const onBuild = useAppStore((s) => s.buildFolderIndex);
   const onCancel = useAppStore((s) => s.cancelFolderIndex);
   const [skippedOpen, setSkippedOpen] = useState(false);
-  const building = indexProgress !== null || indexState?.state === "building";
+  const building = kind === "reading";
+  const remote = embed && embed.source_kind !== "local" ? embed.source_label : null;
+  // A provider is paid by the token, so a read that would send the folder
+  // there says what it sends before it is asked for (S4).
+  const provider = embed?.source_kind === "cloud" ? embed.source_label : null;
+  const asks = provider !== null && (kind === "unread" || kind === "old-model");
+  const estimate = useEstimate(asks && conversationId ? { conversationId } : null);
+  const counting = asks && estimate === undefined;
 
   return (
     <div className="wb-files-foot">
@@ -72,10 +86,39 @@ export function FolderIndexStatus() {
               Stop
             </button>
           </>
-        ) : indexState?.state === "stale" ? (
+        ) : kind === "no-model" ? (
+          <>
+            <span className="wb-index-status wb-index-status-wrap">
+              I can only search this folder by file name.
+            </span>
+            <button className="wb-link" onClick={offerEmbed}>
+              Set up embedding
+            </button>
+          </>
+        ) : kind === "old-model" ? (
+          <>
+            <span className="wb-index-status wb-index-status-wrap">
+              Read with an earlier embedding model. Until I read it again, I can only find files by name.
+              {provider && estimate && ` Reading it again is ${estimateText(estimate, provider)}.`}
+              {provider && estimate === null && ` Reading it again sends its text to ${provider}.`}
+            </span>
+            <button className="wb-link" onClick={onBuild} disabled={counting}>
+              Read again
+            </button>
+          </>
+        ) : kind === "unfinished" ? (
+          <>
+            <span className="wb-index-status wb-index-status-wrap">
+              I didn't finish reading this folder. Some files I can only find by name.
+            </span>
+            <button className="wb-link" onClick={onBuild}>
+              Read again
+            </button>
+          </>
+        ) : kind === "changed" ? (
           <>
             <span className="wb-index-status">
-              {indexState.changed_count
+              {indexState?.changed_count
                 ? `${plural(indexState.changed_count, "file")} changed since I read this`
                 : "This folder may have changed since I read it"}
             </span>
@@ -83,19 +126,28 @@ export function FolderIndexStatus() {
               Read again
             </button>
           </>
-        ) : indexState ? (
+        ) : kind === "read" && indexState ? (
           <>
-            <span className="wb-index-status">
-              I've read {plural(indexState.file_count, "file")} · {timeAgo(indexState.updated_at)}
-            </span>
+            <StateLines
+              title="Searchable by meaning"
+              detail={`${plural(indexState.file_count, "file")} · ${timeAgo(indexState.updated_at)}`}
+            />
             <button className="wb-link" onClick={onBuild}>
               Read again
             </button>
           </>
         ) : (
           <>
-            <span className="wb-index-status">I haven't read this folder yet</span>
-            <button className="wb-link" onClick={onBuild}>
+            <span className={`wb-index-status${provider ? " wb-index-status-wrap" : ""}`}>
+              {!provider
+                ? "I haven't read this folder yet"
+                : estimate
+                  ? `Not read yet · ${estimateText(estimate, provider)}`
+                  : estimate === null
+                    ? `Not read yet · its text would go to ${provider}`
+                    : `Not read yet · working out what would go to ${provider}…`}
+            </span>
+            <button className="wb-link" onClick={onBuild} disabled={counting}>
               Read it
             </button>
           </>
@@ -103,9 +155,10 @@ export function FolderIndexStatus() {
       </div>
 
       {/* SMP-4c: the first read says what reading is for, once. */}
-      {building && !indexExplained && (
+      {building && !indexExplained && embed && (
         <p className="wb-index-explain">
-          I read the files you give me so I can answer from them. Everything stays on this machine.
+          I read the files you give me so I can answer from them.{" "}
+          {remote ? `The text goes to ${remote} to be embedded and nowhere else.` : "Everything stays on this machine."}
         </p>
       )}
 
@@ -127,6 +180,50 @@ export function FolderIndexStatus() {
       )}
       {indexError && <p className="wb-error">{indexError}</p>}
     </div>
+  );
+}
+
+/** What is known of the folder, as a short state and one line about it. The
+ * Files foot and the popover both stack the two, so neither wraps mid-thought. */
+function StateLines({ title, detail }: { title: string; detail: string }) {
+  return (
+    <span className="wb-state">
+      <span className="wb-state-title">{title}</span>
+      <span className="wb-state-detail" title={detail}>
+        {detail}
+      </span>
+    </span>
+  );
+}
+
+/** `EMR-UI-4`: the foot's state again in the popover, because this is where one
+ * looks to ask what I know about the folder. */
+function FolderReadingSection() {
+  const { kind, indexState, indexProgress } = useFolderReading();
+  const changed = indexState?.changed_count;
+  const lines: Record<FolderReadingKind, [string, string]> = {
+    reading: [
+      "Reading…",
+      indexProgress && indexProgress.files_total > 0
+        ? `${indexProgress.files_done} of ${plural(indexProgress.files_total, "file")}`
+        : "Looking through the files",
+    ],
+    "no-model": ["Searchable by file name only", "No embedding model is set up"],
+    "old-model": ["Searchable by file name only", "Read with an earlier embedding model"],
+    unfinished: ["Not finished reading", "Some files searchable by name only"],
+    changed: ["Out of date", changed ? `${plural(changed, "file")} changed since I read it` : "Changed since I read it"],
+    read: [
+      "Searchable by meaning",
+      indexState ? `${plural(indexState.file_count, "file")} · ${spaceModelName(indexState.model)}` : "",
+    ],
+    unread: ["Not read yet", "Not searchable by meaning"],
+  };
+  const [title, detail] = lines[kind];
+  return (
+    <section className="wb-pop-section wb-folder-state" aria-label="What it has read">
+      <p className="wb-pop-label">What it has read</p>
+      <StateLines title={title} detail={detail} />
+    </section>
   );
 }
 
@@ -395,7 +492,15 @@ function ContextPopover({ onClose }: { onClose: () => void }) {
         {folder ? (
           <>
             <p className="wb-folder-path" title={folder}>
-              {shortPath(folder)}
+              {/* A long path breaks after a separator, not inside a name. */}
+              {shortPath(folder)
+                .split(/(?<=[\/])/)
+                .map((part, i) => (
+                  <Fragment key={i}>
+                    {part}
+                    <wbr />
+                  </Fragment>
+                ))}
             </p>
             {confirmDetach ? (
               <div className="wb-confirm">
@@ -453,6 +558,8 @@ function ContextPopover({ onClose }: { onClose: () => void }) {
           </>
         )}
       </section>
+
+      {folder && <FolderReadingSection />}
 
       {folder && (
         <section className="wb-pop-section" aria-label="Access">

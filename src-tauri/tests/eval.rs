@@ -205,7 +205,7 @@ fn describe(label: &str, scores: &mut Vec<f32>) {
 #[ignore]
 async fn eval_calibrate() {
     use poiesis_lib::db::vectors::similarity;
-    use poiesis_lib::runtime::embedserver::EmbedManager;
+    use poiesis_lib::runtime::embedserver::{EmbedInput, EmbedManager, EmbedSpec};
 
     let server_binary = PathBuf::from(
         std::env::var("EMBED_SERVER_BIN").expect("set EMBED_SERVER_BIN to a llama-server(.exe) path"),
@@ -221,18 +221,22 @@ async fn eval_calibrate() {
     let cases = calibration_cases();
     assert!(!cases.is_empty(), "calibration.json is empty");
 
+    // The catalog name (`EMBED_MODEL_NAME`, e.g. `qwen3-embedding-0.6b`) picks
+    // the model's pooling and prefixes, as the app feeds it (`EMR-3`/`EMR-4`).
+    let spec = EmbedSpec::for_model(&std::env::var("EMBED_MODEL_NAME").unwrap_or_default());
+
     // One flat list, one round trip: queries first, then every passage.
-    let mut texts: Vec<String> = Vec::new();
+    let mut texts: Vec<EmbedInput> = Vec::new();
     for case in &cases {
-        texts.push(case.query.clone());
-        texts.extend(case.relevant.iter().cloned());
-        texts.extend(case.irrelevant.iter().cloned());
+        texts.push(EmbedInput::query(case.query.clone()));
+        texts.extend(case.relevant.iter().map(|t| EmbedInput::document(None, t.clone())));
+        texts.extend(case.irrelevant.iter().map(|t| EmbedInput::document(None, t.clone())));
     }
 
     let client = reqwest::Client::new();
     let mgr = EmbedManager::new();
     let vectors = mgr
-        .embed_texts(&client, server_binary, model_path, &texts)
+        .embed_texts(&client, server_binary, model_path, &spec, &texts)
         .await
         .expect("the embedding engine should start and embed");
     mgr.stop().await;

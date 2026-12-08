@@ -670,6 +670,46 @@ pub fn reveal_path_cmd(
     app.opener().reveal_item_in_dir(&p).map_err(err)
 }
 
+/// The app the OS opens this file with, by name, for the file menu's label.
+#[tauri::command]
+pub async fn default_app_cmd(
+    db: State<'_, Db>,
+    grants: State<'_, DialogGrants>,
+    conversation_id: Option<String>,
+    path: String,
+) -> Cmd<Option<String>> {
+    let p = canonicalize_lenient(Path::new(&path));
+    assert_ui_readable(&db, &grants, conversation_id.as_deref(), &p)?;
+    // Off the main thread: on macOS and Linux this starts a process.
+    tauri::async_runtime::spawn_blocking(move || crate::default_app::name_for(&p))
+        .await
+        .map_err(err)
+}
+
+/// Save a copy of a file ("Download"). `dest` comes from the native save dialog,
+/// which is the consent, as in `save_artifact_cmd`.
+#[tauri::command]
+pub async fn copy_file_cmd(
+    db: State<'_, Db>,
+    grants: State<'_, DialogGrants>,
+    conversation_id: Option<String>,
+    path: String,
+    dest: String,
+) -> Cmd<()> {
+    let p = canonicalize_lenient(Path::new(&path));
+    assert_ui_readable(&db, &grants, conversation_id.as_deref(), &p)?;
+    let target = canonicalize_lenient(Path::new(&dest));
+    // Copying a file onto itself empties it on Unix.
+    if target == p {
+        return Ok(());
+    }
+    grants.remember(&target);
+    tauri::async_runtime::spawn_blocking(move || std::fs::copy(&p, &target).map(|_| ()))
+        .await
+        .map_err(err)?
+        .map_err(err)
+}
+
 // ---- artifact promotion ----
 
 /// Materialise an artifact into the working folder: the moment something the

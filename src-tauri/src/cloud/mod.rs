@@ -10,6 +10,7 @@
 //! [`ChatEndpoint`] + [`drive_turn`], so the agent loop is provider-agnostic.
 
 pub mod anthropic;
+pub mod embeddings;
 pub mod endpoints;
 pub mod pricing;
 
@@ -130,7 +131,7 @@ pub fn last_error(provider_id: &str) -> Option<String> {
 
 /// The account-level meaning of an HTTP status, in words, or `None` when the
 /// status says nothing about the account.
-fn account_problem(provider: Provider, status: u16) -> Option<String> {
+pub(crate) fn account_problem(provider: Provider, status: u16) -> Option<String> {
     match status {
         401 | 403 => Some(format!("{} rejected the key. Replace it to keep using its models.", provider.name())),
         402 => Some(format!("Out of credits. Top up at {} to keep using its models.", provider.name())),
