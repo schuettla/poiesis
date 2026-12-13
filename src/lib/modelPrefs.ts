@@ -17,6 +17,9 @@ export interface ModelPrefs {
   /** Last known name per favorite, so one that is unavailable right now can
    * still be named ("Claude Sonnet isn't available"). */
   labels: Record<string, string>;
+  /** `PICK-4`: Auto as the default for new chats. `since` is when it was turned on
+   * (`null` is off). The chat default above stays a real model: it is Auto's Everyday. */
+  auto: { since: number | null; quick: string | null; deep: string | null };
 }
 
 export const PREF_KEYS = {
@@ -25,12 +28,16 @@ export const PREF_KEYS = {
   favChat: "models.favorites.chat",
   favMedia: "models.favorites.media",
   labels: "models.labels",
+  autoSince: "default_model.auto",
+  autoQuick: "auto.quick",
+  autoDeep: "auto.deep",
 } as const;
 
 export const EMPTY_PREFS: ModelPrefs = {
   defaults: { chat: null, image: null },
   favorites: { chat: [], media: [] },
   labels: {},
+  auto: { since: null, quick: null, deep: null },
 };
 
 export function parseIdList(raw: string | null | undefined): string[] {
@@ -77,7 +84,8 @@ function remember(prefs: ModelPrefs, model: Model | undefined): Record<string, s
 }
 
 /** Make `model` the default for its kind. It becomes favorite #1. Video
- * models can't be the default; asking is a no-op. */
+ * models can't be the default; asking is a no-op. A chat model made the default
+ * turns Auto off. */
 export function setDefault(prefs: ModelPrefs, model: Model): ModelPrefs {
   if (model.modality === "video") return prefs;
   const tab = favoriteTabOf(model);
@@ -87,6 +95,7 @@ export function setDefault(prefs: ModelPrefs, model: Model): ModelPrefs {
     defaults,
     favorites: { ...prefs.favorites, [tab]: withFirst(prefs.favorites[tab], model.id) },
     labels: remember(prefs, model),
+    auto: tab === "chat" ? { ...prefs.auto, since: null } : prefs.auto,
   };
 }
 

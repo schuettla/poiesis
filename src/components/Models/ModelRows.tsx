@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAppStore } from "../../lib/store";
 import type { Model } from "../../lib/types";
-import { defaultFor, favoriteTabOf, type FavoriteTab } from "../../lib/modelPrefs";
+import { defaultFor, favoriteTabOf, type FavoriteTab, type ModelPrefs } from "../../lib/modelPrefs";
 import { tierTag } from "../../lib/tier";
 import { TierControls } from "./TierControls";
+
+/** Whether a row says Default. With Auto as the default no chat model does, though the
+ * Everyday one stays the stored default (`PICK-4`). */
+export const isShownDefault = (prefs: ModelPrefs, id: string, tab: FavoriteTab) =>
+  defaultFor(prefs, tab) === id && !(tab === "chat" && prefs.auto.since);
 
 /** `TIER-UI-2`: the Models page brings a model into view and opens its details,
  * when the composer chip pointed here. */
@@ -107,10 +112,10 @@ export function StarButton({ model }: { model: Model }) {
 
 /** Pick a model and go back to chatting with it, as "Use" always did. */
 export function useUseModel() {
-  const selectModel = useAppStore((s) => s.selectModel);
+  const pickModel = useAppStore((s) => s.pickModel);
   const setView = useAppStore((s) => s.setView);
   return (id: string) => {
-    selectModel(id);
+    pickModel(id);
     setView("chat");
   };
 }
@@ -298,7 +303,7 @@ export function ModelRow({ model }: { model: Model }) {
   const [open, setOpen] = useState(false);
   const { focused, ref } = useFocusedRow(model, setOpen);
   const tab = favoriteTabOf(model);
-  const isDefault = defaultFor(prefs, tab) === model.id;
+  const isDefault = isShownDefault(prefs, model.id, tab);
   const cost = costLabel(model);
   const controls = hasTierControls(model);
 
@@ -448,7 +453,7 @@ export function CatalogRow({
 
 /** `MOD-4`: the Favorites section, first on each tab. Reorder by dragging the
  * handle, or with ↑/↓ while a row has focus. */
-export function FavoritesSection({ tab, models }: { tab: FavoriteTab; models: Model[] }) {
+export function FavoritesSection({ tab, models, lead }: { tab: FavoriteTab; models: Model[]; lead?: ReactNode }) {
   const prefs = useAppStore((s) => s.modelPrefs);
   const move = useAppStore((s) => s.moveFavoriteModel);
   const reorder = useAppStore((s) => s.reorderFavoriteModels);
@@ -457,6 +462,7 @@ export function FavoritesSection({ tab, models }: { tab: FavoriteTab; models: Mo
   const use = useUseModel();
   const [dragId, setDragId] = useState<string | null>(null);
 
+  const autoOn = tab === "chat" && !!prefs.auto.since;
   const ids = prefs.favorites[tab];
   const byId = new Map(models.map((m) => [m.id, m]));
   const def = defaultFor(prefs, tab);
@@ -467,6 +473,7 @@ export function FavoritesSection({ tab, models }: { tab: FavoriteTab; models: Mo
         <h2 className="section-title">Favorites</h2>
         {ids.length > 1 && <span className="section-note">Drag to reorder · these lead the model picker</span>}
       </div>
+      {lead}
       {ids.length === 0 ? (
         <p className="add-help">
           Star models you use often. They'll lead the model picker, and I'll fall back to them in
@@ -512,7 +519,7 @@ export function FavoritesSection({ tab, models }: { tab: FavoriteTab; models: Mo
                 <span className="model-row-name">{m?.name ?? prefs.labels[id] ?? id}</span>
                 <span className="fav-where">{m ? whereItRuns(m) : `Not available · ${unavailableReason(id)}`}</span>
                 <span className="model-row-actions">
-                  {isDefault ? (
+                  {isDefault && !autoOn ? (
                     <span className="default-tag">Default</span>
                   ) : (
                     m &&

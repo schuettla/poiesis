@@ -11,6 +11,7 @@ import Rail from "./components/Rail/Rail";
 import Workbench from "./components/Workbench/Workbench";
 import ItemView from "./components/Workbench/ItemView";
 import Chat from "./routes/Chat";
+import Start from "./routes/Start";
 import SettingsHub, { isHubView } from "./routes/SettingsHub";
 import Library from "./routes/Library";
 import ProjectView from "./routes/ProjectView";
@@ -82,7 +83,7 @@ export default function App() {
       // Switches between voice and chat; the conversation stays live, and the
       // top bar and composer say so while the mic is open. End is in the surface.
       if (useVoiceStore.getState().shown) hideVoiceSurface();
-      else if (useAppStore.getState().view === "chat") void openVoice();
+      else if (useAppStore.getState().view === "chat" && useAppStore.getState().activeConversationId) void openVoice();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -133,8 +134,10 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // `START-1`: with no chat open, the chat's place is the Start page.
+  const onStart = useAppStore((s) => s.view === "chat" && !s.activeConversationId);
   // A route takes the whole window, so it takes the sidebar with it.
-  const showDock = view === "chat";
+  const showDock = view === "chat" && !onStart;
   // Driving the width from here (rather than a CSS class) is what lets the
   // same property serve both the show/hide animation and the drag.
   const width = showDock && dockOpen ? dockWidth : 0;
@@ -167,7 +170,7 @@ export default function App() {
     >
       <TopBar />
       <Rail />
-      {view === "chat" && <Chat />}
+      {view === "chat" && (onStart ? <Start /> : <Chat />)}
       {showItem && <ItemView />}
       {/* Asked of the hub rather than restated here. The copy of this list that
           used to live in this file was missing "usage", so that tab rendered an

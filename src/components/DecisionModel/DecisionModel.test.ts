@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CalibrationReport, DecideStatus } from "../../lib/api";
-import { calibrationSummary, calibrationText, fitText, panelState, statusLine } from "./DecisionModel";
+import { calibrateLabel, calibrationSummary, calibrationText, fitText, lastRunText, panelState, statusLine } from "./DecisionModel";
 
 const status = (over: Partial<DecideStatus> = {}): DecideStatus => ({
   state: "idle",
@@ -109,5 +109,20 @@ describe("calibrationSummary (CTL-4)", () => {
       "Measured for 1 of 2 questions. For the rest a quick decision can only make me more careful."
     );
     expect(calibrationSummary([fitted(true), fitted(true)])).toContain("every question");
+  });
+});
+
+describe("the calibration button and its line", () => {
+  const fitted = report({ fit: { t: 1, ece: 0.05, n: 40, fitted_at: new Date(2026, 11, 10, 14, 32).getTime() }, calibrated: true });
+
+  it("continues a run cut off, and calibrates again once measured", () => {
+    expect(calibrateLabel([report()], false)).toBe("Calibrate now");
+    expect(calibrateLabel([fitted], false)).toBe("Calibrate again");
+    expect(calibrateLabel([fitted], true)).toBe("Continue calibrating");
+  });
+
+  it("says when the last run finished", () => {
+    expect(lastRunText([report()])).toBe("");
+    expect(lastRunText([fitted])).toMatch(/^Last run .*10.*14.32\.$/);
   });
 });

@@ -45,6 +45,8 @@ export interface Model {
    * silently remapped. */
   supportedResolutions?: string[];
   maxDurationSecs?: number;
+  /** `PICK-4`: OpenRouter's intelligence score, a hint where a model has one. */
+  score?: number;
   /** Cloud chat only: USD per million tokens in / out, when known. */
   promptPerMtok?: number;
   outputPerMtok?: number;
@@ -349,6 +351,13 @@ export interface Message {
    * Absent for a turn that never planned — most of them. Persisted with the
    * turn (`PLN-UI-5`), so reopening the conversation brings it back. */
   plan?: import("./api").PlanView;
+  /** `PICK-6`: Auto is choosing the model for this answer. */
+  choosing?: boolean;
+  /** `PICK-6`: Auto chose it, and why. In memory only, like `thought`. */
+  autoPick?: { level: import("./autoModel").Level; modelId: string; decision: string };
+  /** `PICK-7`: a later message read as harder than the chat's level: the stronger model
+   * offered under this answer. `taken` once the person switched to it. */
+  autoOffer?: { level: import("./autoModel").Level; modelId: string; taken?: boolean };
   /** `SEE-2`: what the quick decisions understood before the first word, and, once
    * the run ended, the decisions behind the receipt. In memory only. */
   thought?: import("./thought").TurnThought;
@@ -365,6 +374,9 @@ export interface Conversation {
   messages: Message[];
   /** Persona applied to this conversation (CHT-4), if any. */
   personaId?: string | null;
+  /** `PICK-3`: the model this chat goes on with, `auto` when the person asked Auto to
+   * choose for it, or `null` when nothing was decided. */
+  modelId?: string | null;
   /** One-off per-conversation overrides (CHT-7). */
   overrides?: { temperature?: number };
   /** Pinned to workspace mode (W): the composed interface is this session's

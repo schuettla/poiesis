@@ -113,6 +113,21 @@
 }
 /* `WRK-15`: while a run is going the mark is a button that opens how I am organised.
    It looks like the mark and nothing else: no frame, just the pointer. */
+.brand-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+.brand-home:hover {
+  opacity: 0.7;
+}
 .brand-mark {
   display: inline-flex;
   align-items: center;

@@ -121,13 +121,33 @@ pub async fn execute(
     }
 }
 
+/// Saved notes and chat messages, best of each first, taking turns, a note first.
+/// The two lists are ranked by separate indexes whose scores do not compare, so
+/// each keeps its own order. Chats first and a cut at `limit` left out every saved
+/// note whenever enough messages matched, and the index's own footer sends the
+/// model here to find the notes that did not fit.
+fn take_turns(notes: Vec<crate::db::SearchHit>, chats: Vec<crate::db::SearchHit>, limit: usize) -> Vec<crate::db::SearchHit> {
+    let mut out = Vec::with_capacity(limit);
+    let (mut notes, mut chats) = (notes.into_iter(), chats.into_iter());
+    loop {
+        let before = out.len();
+        out.extend(notes.next());
+        out.extend(chats.next());
+        if out.len() == before {
+            break;
+        }
+    }
+    out.truncate(limit);
+    out
+}
+
 /// The search itself, apart from the run that asked: the matches, and the text a
 /// model reads for them. An agent app's `recall` (`MCPS-2`) runs the same query.
 pub fn search_text(db: &crate::db::Db, query: &str, limit: usize) -> Result<(Vec<crate::db::SearchHit>, String), String> {
     let limit = limit.clamp(1, MAX_LIMIT);
-    let mut hits = db.search_messages_fts(query, limit).map_err(|e| e.to_string())?;
-    hits.extend(db.search_memory_fts(query, limit).map_err(|e| e.to_string())?);
-    hits.truncate(limit);
+    let chats = db.search_messages_fts(query, limit).map_err(|e| e.to_string())?;
+    let notes = db.search_memory_fts(query, limit).map_err(|e| e.to_string())?;
+    let hits = take_turns(notes, chats, limit);
 
     if hits.is_empty() {
         return Ok((hits, format!("No matches for '{query}' in past conversations or saved memories.")));
@@ -208,6 +228,30 @@ mod tests {
         assert_eq!(as_date(0), "saved", "memory entries carry no timestamp");
         assert_eq!(as_date(1_752_624_000_000), "2025-07-16");
         assert_eq!(as_date(1_000), "1970-01-01");
+    }
+
+    fn hit(source: &str, title: &str) -> crate::db::SearchHit {
+        crate::db::SearchHit {
+            source: source.into(),
+            conversation_id: None,
+            title: title.into(),
+            created_at: 0,
+            snippet: String::new(),
+            kind: None,
+            path: None,
+            why: None,
+        }
+    }
+
+    /// Many matching messages no longer push every saved note out of the results.
+    #[test]
+    fn notes_and_chats_take_turns_up_to_the_limit() {
+        let chats: Vec<_> = (0..5).map(|i| hit("chat", &format!("c{i}"))).collect();
+        let notes = vec![hit("memory", "n0"), hit("memory", "n1")];
+        let titles = |v: Vec<crate::db::SearchHit>| v.into_iter().map(|h| h.title).collect::<Vec<_>>();
+        assert_eq!(titles(take_turns(notes.clone(), chats.clone(), 5)), ["n0", "c0", "n1", "c1", "c2"]);
+        assert_eq!(titles(take_turns(Vec::new(), chats.clone(), 3)), ["c0", "c1", "c2"]);
+        assert_eq!(titles(take_turns(notes, Vec::new(), 5)), ["n0", "n1"]);
     }
 
     #[test]

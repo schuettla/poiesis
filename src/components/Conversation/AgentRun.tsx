@@ -29,6 +29,8 @@ import Ticker from "../Ticker/Ticker";
 import RollingNumber from "../Ticker/RollingNumber";
 import type { OrbState } from "thinking-orbs";
 import { busyIn, openQuestions, shownRun } from "../../lib/runs";
+import { stepsOpen } from "../../lib/detail";
+import { LEVEL_WHY, autoChoices, otherChoices } from "../../lib/autoModel";
 import "../Context/Context.css";
 
 /** The working orb, shown while the turn is live but nothing else on screen is
@@ -172,7 +174,7 @@ export function RunMeter({
  *
  * A reasoning model can spend minutes here before its first word, and the meter
  * above it was the only sign of life — a clock ticking beside an empty screen,
- * which reads as a hang. This is folded shut by default because thinking is not
+ * which reads as a hang. This is folded shut unless Chat detail asks for it, because thinking is not
  * the answer and should not compete with it, but it is openable, because the
  * only thing worse than a wall of reasoning is no evidence at all.
  *
@@ -180,11 +182,18 @@ export function RunMeter({
  * token count flaps upward. The count is an estimate, hence the "~". The reasoning
  * itself never moves: it is there to be read. */
 function ThinkingTrace({ text, live }: { text: string; live: boolean }) {
-  const [open, setOpen] = useState(false);
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const openByDefault = useAppStore(stepsOpen);
+  const open = chosen ?? openByDefault;
   if (!text) return null;
   const tokens = estimateTokens(text);
   return (
-    <details className="run-thinking" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details
+      className="run-thinking"
+      open={open}
+      // The browser also says "toggle" when we open it ourselves: that is not a choice.
+      onToggle={(e) => e.currentTarget.open !== open && setChosen(e.currentTarget.open)}
+    >
       <summary>
         <span className="run-thinking-twisty" aria-hidden="true">
           <ChevronIcon dir="right" size={11} strokeWidth={1.6} />
@@ -299,7 +308,9 @@ function ChangedFiles({ ids }: { ids: string[] }) {
   const setDockOpen = useAppStore((s) => s.setDockOpen);
   const undoFileOp = useAppStore((s) => s.undoFileOp);
 
-  const [open, setOpen] = useState(false);
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const openByDefault = useAppStore(stepsOpen);
+  const open = chosen ?? openByDefault;
   const entries = ids.map((id) => trash.find((t) => t.id === id)).filter(Boolean);
   if (entries.length === 0) return null;
   // One file is its own row; more fold into one line that opens to the list.
@@ -309,7 +320,7 @@ function ChangedFiles({ ids }: { ids: string[] }) {
   return (
     <div className={`changed-files${folds ? " folds" : ""}${open ? " open" : ""}`}>
       {folds && (
-        <button className="changed-files-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <button className="changed-files-head" aria-expanded={open} onClick={() => setChosen(!open)}>
           <span className="changed-files-twisty" aria-hidden="true">
             <ChevronIcon dir="right" size={11} strokeWidth={1.6} />
           </span>
@@ -491,6 +502,61 @@ export function RunAsks({ message }: { message: Message }) {
   );
 }
 
+/** `PICK-6`: the one muted line that says Auto chose, why, and the other way to answer. */
+function AutoPickLine({ message, last }: { message: Message; last: boolean }) {
+  const models = useAppStore((s) => s.models);
+  const library = useAppStore((s) => s.libraryModels);
+  const prefs = useAppStore((s) => s.modelPrefs);
+  const busy = useAppStore((s) => busyIn(s, s.activeConversationId));
+  const answerAgain = useAppStore((s) => s.answerAgainWith);
+  const pick = message.autoPick;
+  if (!pick || message.streaming) return null;
+  const name = models.find((m) => m.id === pick.modelId)?.name ?? message.model?.name;
+  const choices = autoChoices(models, library, prefs);
+  const offers = last && !busy && isPersistedId(message.id) && choices ? otherChoices(choices, pick.level, pick.modelId) : [];
+  return (
+    <p className="auto-pick">
+      <span className="auto-glyph" aria-hidden="true">
+        ✦
+      </span>{" "}
+      Auto picked {name}: {LEVEL_WHY[pick.level]}.
+      {offers.map((o) => (
+        <button key={o.model.id} className="link-button" onClick={() => void answerAgain(message.id, o.model.id, o.tooWeak)}>
+          Answer again with {o.model.name}
+        </button>
+      ))}
+    </p>
+  );
+}
+
+/** `PICK-7`: a later message read harder than the chat's level. One quiet offer under the
+ * newest answer; Auto never switches by itself. */
+function AutoOfferLine({ message, last }: { message: Message; last: boolean }) {
+  const models = useAppStore((s) => s.models);
+  const busy = useAppStore((s) => busyIn(s, s.activeConversationId));
+  const take = useAppStore((s) => s.takeAutoOffer);
+  const offer = message.autoOffer;
+  if (!offer || message.streaming || (!offer.taken && (!last || busy))) return null;
+  const name = models.find((m) => m.id === offer.modelId)?.name ?? "a stronger model";
+  return (
+    <p className="auto-pick">
+      <span className="auto-glyph" aria-hidden="true">
+        ✦
+      </span>{" "}
+      {offer.taken ? (
+        `Switched to ${name} for this chat.`
+      ) : (
+        <>
+          This got harder.
+          <button className="link-button" onClick={() => void take(message.id)}>
+            Switch to {name}
+          </button>
+        </>
+      )}
+    </p>
+  );
+}
+
 /** `/focus`: an answer as its words and nothing around them. What it made (a
  * picture, a clip) is part of what it said, so that stays. A question the run is
  * waiting on stays too: hidden, the run would wait for ever on something nobody can
@@ -622,12 +688,23 @@ function FullRun({ message, last }: { message: Message; last: boolean }) {
 
   return (
     <div className="agent-run" data-message-id={message.id}>
-      {model && !sameModel && (
-        <div className="run-header">
-          <span className={`provenance-dot ${model.provenance}`} aria-hidden="true" />
+      {message.choosing ? (
+        <div className="run-header" role="status">
+          <span className="auto-glyph" aria-hidden="true">
+            ✦
+          </span>
           <span className="agent-label">Agent</span>
-          <span className="model-tag">{model.name}</span>
+          <span className="model-tag">Choosing a model…</span>
         </div>
+      ) : (
+        model &&
+        !sameModel && (
+          <div className="run-header">
+            <span className={`provenance-dot ${model.provenance}`} aria-hidden="true" />
+            <span className="agent-label">Agent</span>
+            <span className="model-tag">{model.name}</span>
+          </div>
+        )
       )}
       {/* `PLN-UI-1`: above the timeline, because the plan is what the steps
           below it are for. */}
@@ -691,6 +768,8 @@ function FullRun({ message, last }: { message: Message; last: boolean }) {
       {message.fileChangeIds && message.fileChangeIds.length > 0 && (
         <ChangedFiles ids={message.fileChangeIds} />
       )}
+      <AutoPickLine message={message} last={last} />
+      <AutoOfferLine message={message} last={last} />
       {/* `SEE-2` receipt on the left, the hover actions and time on the right:
           one line at the foot of the answer. */}
       <div className="turn-foot">

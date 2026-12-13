@@ -2766,3 +2766,16 @@ button.plan-mark.ringed:hover {
   color: var(--ink-faint);
   text-align: right;
 }
+
+/* `PICK-6`: why Auto chose, one muted line under the answer. */
+.auto-pick {
+  margin: 8px 0 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-footnote);
+  color: var(--ink-faint);
+}
+.auto-pick .link-button {
+  margin: 0 0 0 12px;
+  padding: 0;
+  font-size: inherit;
+}

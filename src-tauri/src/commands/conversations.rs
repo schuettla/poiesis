@@ -44,6 +44,13 @@ pub fn set_conversation_workspace_cmd(
     db.set_conversation_workspace(&id, workspace).map_err(err)
 }
 
+/// `PICK-3`: the model this chat goes on with. `None` is not decided: the default, or
+/// Auto, says which.
+#[tauri::command]
+pub fn set_conversation_model_cmd(db: State<'_, Db>, id: String, model_id: Option<String>) -> Cmd<()> {
+    db.set_conversation_model(&id, model_id.as_deref()).map_err(err)
+}
+
 #[tauri::command]
 pub fn rename_conversation_cmd(db: State<'_, Db>, id: String, title: String) -> Cmd<()> {
     db.rename_conversation(&id, &title).map_err(err)

@@ -7,13 +7,14 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CloudDecisionCatalog, CloudDecisionStatus, DecideModels } from "../../lib/api";
+import type { CalibrationReport, CloudDecisionCatalog, CloudDecisionStatus, DecideModels } from "../../lib/api";
 
 const decideModels = vi.fn<() => Promise<DecideModels>>();
 const decideCloudStatus = vi.fn<() => Promise<CloudDecisionStatus>>();
 const decideCloudCatalog = vi.fn<() => Promise<CloudDecisionCatalog>>();
 const setDecideBackend = vi.fn<(b: "local" | "cloud") => Promise<void>>();
 const setDefaultDecideModel = vi.fn<(id: string) => Promise<void>>();
+const calibrateDecide = vi.fn<() => Promise<CalibrationReport[]>>();
 vi.mock("../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/api")>()),
   inTauri: () => true,
@@ -22,6 +23,9 @@ vi.mock("../../lib/api", async (importOriginal) => ({
   decideCloudCatalog: () => decideCloudCatalog(),
   setDecideBackend: (b: "local" | "cloud") => setDecideBackend(b),
   setDefaultDecideModel: (id: string) => setDefaultDecideModel(id),
+  decideCalibration: () => Promise.resolve([]),
+  decideCalibrationUnfinished: () => Promise.resolve(false),
+  calibrateDecide: () => calibrateDecide(),
 }));
 
 import { DecisionModelGroup } from "./DecisionModel";
@@ -75,6 +79,7 @@ beforeEach(() => {
   });
   setDecideBackend.mockReset().mockResolvedValue(undefined);
   setDefaultDecideModel.mockReset().mockResolvedValue(undefined);
+  calibrateDecide.mockReset().mockResolvedValue([]);
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -96,7 +101,7 @@ describe("the Decision model tab", () => {
       placement: "auto",
     });
     await mount();
-    expect(titles()).toEqual(["Decision model", "On this PC", "Via OpenRouter", "Add models"]);
+    expect(titles()).toEqual(["Decision model", "On this PC", "Via OpenRouter", "Calibration", "Add models"]);
     expect(names()).toEqual(["Clef-flash"]);
     expect(container.querySelector(".rt-choice")).toBeNull();
 
@@ -144,5 +149,17 @@ describe("the Decision model tab", () => {
     await flush();
     expect(setDefaultDecideModel).toHaveBeenCalledWith("m1");
     expect(setDecideBackend).toHaveBeenCalledWith("local");
+  });
+  it("calibrates the model in use here, the cloud one too, with no model on this PC", async () => {
+    await mount();
+    expect(titles()).not.toContain("Calibration");
+    decideCloudStatus.mockResolvedValue(cloudStatus({ backend: "cloud" }));
+    await mount();
+    expect(titles()).toContain("Calibration");
+    const run = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Calibrate now")!;
+    expect(run.disabled).toBe(false);
+    await act(async () => run.click());
+    await flush();
+    expect(calibrateDecide).toHaveBeenCalledTimes(1);
   });
 });

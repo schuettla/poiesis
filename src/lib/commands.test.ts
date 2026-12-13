@@ -473,3 +473,30 @@ describe("/rewind (RWD-UI-3)", () => {
     expect(useAppStore.getState().rewindRequest).toBeNull();
   });
 });
+
+describe("/model auto (PICK-6)", () => {
+  const m = (id: string) => ({ id, name: id, provenance: "cloud" as const, available: true });
+  const given = (models: ReturnType<typeof m>[]) =>
+    useAppStore.setState({
+      models,
+      libraryModels: [],
+      activeConversationId: "c1",
+      conversations: [{ id: "c1", title: "t", updatedAt: 0, messages: [] }],
+      modelPrefs: { ...useAppStore.getState().modelPrefs, defaults: { chat: "a", image: null }, favorites: { chat: ["a", "b"], media: [] } },
+    } as never);
+
+  it("refuses with the reason when Auto cannot choose, and leaves the chat as it is", async () => {
+    given([m("a")]);
+    const out = await HANDLERS.model("auto", useAppStore.getState());
+    expect(out).toEqual({ kind: "error", message: "Auto can't choose here. Choose at least two different models." });
+    expect(useAppStore.getState().conversations[0].modelId).toBeUndefined();
+  });
+
+  it("gives the chat to Auto when it can", async () => {
+    given([m("a"), m("b")]);
+    useAppStore.setState({ modelPrefs: { ...useAppStore.getState().modelPrefs, auto: { since: null, quick: null, deep: "b" } } } as never);
+    const out = await HANDLERS.model("auto", useAppStore.getState());
+    expect(out).toEqual({ kind: "done", note: "Auto chooses with your next message" });
+    expect(useAppStore.getState().conversations[0].modelId).toBe("auto");
+  });
+});

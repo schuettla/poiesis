@@ -173,6 +173,9 @@ pub struct CloudModel {
     /// How many tokens the model can hold, when known (`TIER-3`): OpenRouter's
     /// `context_length`, else the price table's. `None` is unknown, never small.
     pub window: Option<u32>,
+    /// `PICK-4`: OpenRouter's Artificial Analysis intelligence score, where it gives one.
+    /// A hint for the person choosing a model, never a reason to choose one for them.
+    pub score: Option<f64>,
 }
 
 impl CloudModel {
@@ -389,6 +392,7 @@ fn anthropic_models(list: AnthropicModelList) -> Vec<CloudModel> {
             prompt_per_mtok: None,
             output_per_mtok: None,
             window: None,
+            score: None,
         }
         .priced())
         .collect()
@@ -438,6 +442,7 @@ async fn discover_openai(
                 prompt_per_mtok: None,
                 output_per_mtok: None,
                 window: None,
+                score: None,
             }
             .priced()
         })
@@ -468,6 +473,9 @@ struct OrModel {
     /// Tokens the model can hold, as OpenRouter reports it (`TIER-3`).
     #[serde(default)]
     context_length: Option<u64>,
+    /// Kept loose: the shape under it is OpenRouter's to change, and only one number is read.
+    #[serde(default)]
+    benchmarks: Option<serde_json::Value>,
 }
 #[derive(Deserialize)]
 struct OrPricing {
@@ -539,6 +547,7 @@ async fn discover_openrouter(client: &reqwest::Client) -> Result<Vec<CloudModel>
                 prompt_per_mtok,
                 output_per_mtok,
                 window,
+                score: m.benchmarks.as_ref().and_then(|b| b.pointer("/artificial_analysis/intelligence_index")).and_then(serde_json::Value::as_f64),
             }
         })
         .collect();
@@ -568,6 +577,7 @@ fn curated_anthropic() -> Vec<CloudModel> {
             prompt_per_mtok: None,
             output_per_mtok: None,
             window: None,
+            score: None,
         }
         .priced())
         .collect()

@@ -134,23 +134,55 @@ impl MemoryStore {
         found.into_iter().take(TOP).map(|(_, f, r)| (f, r)).collect()
     }
 
+    /// The entries a decision model is asked about for `new`, closest first, at
+    /// most `TOP`: the ones nearest in meaning (`near`, names from the note
+    /// vectors, closest first), then the ones that share any of its words. Words
+    /// alone cannot find "Moved to Berlin" for "Lives in Hamburg"; the vectors can.
+    pub fn candidates(&self, new: &Fact, near: &[String]) -> Vec<Fact> {
+        let live: Vec<Fact> = self
+            .list_in(FACTS)
+            .into_iter()
+            .filter(|f| f.in_prompt() && f.name != new.name && (f.persona.is_none() || f.persona == new.persona))
+            // A belief in one project says nothing about the same words in another.
+            .filter(|f| !(new.project.is_some() && f.project.is_some() && new.project != f.project))
+            .collect();
+        let mut out: Vec<Fact> = near.iter().filter_map(|n| live.iter().find(|f| &f.name == n).cloned()).collect();
+        let mut by_words: Vec<(f32, &Fact)> =
+            live.iter().map(|f| (overlap(new, f), f)).filter(|(o, f)| *o > 0.0 && !out.iter().any(|x| x.name == f.name)).collect();
+        by_words.sort_by(|a, b| b.0.total_cmp(&a.0));
+        out.extend(by_words.into_iter().map(|(_, f)| f.clone()));
+        out.truncate(TOP);
+        out
+    }
+
     /// Save a fact the way the three write sites should: held against what is
     /// believed already (III.4). `by_user` says the person is the newer source
     /// (`/remember`, or the `memory` tool in a turn the person is in): then a
     /// contradicting answer replaces the old one. Otherwise both are contested.
+    ///
+    /// This is the word rule. `agent::memory_skill::save_decided` asks the decision
+    /// model first and comes here when none answers.
     pub fn save_checked(&self, db: &Db, f: &Fact, by_user: bool) -> Result<Saved, String> {
-        let related = self.related_to(f);
+        let judged = self.related_to(f).into_iter().map(|(old, r)| (old, r, false)).collect();
+        self.save_judged(db, f, judged, by_user)
+    }
+
+    /// Save `f` given how it stands to the entries it was held against, closest
+    /// first, leaving out the unrelated ones. `decided` marks a relation the
+    /// decision model gave: a contradiction it is sure of replaces on the person's
+    /// word, where one the word rule guessed needs a close match to.
+    pub fn save_judged(&self, db: &Db, f: &Fact, judged: Vec<(Fact, Relation, bool)>, by_user: bool) -> Result<Saved, String> {
         // A repeat beats everything: say where it was said again and stop.
-        if let Some((old, _)) = related.iter().find(|(_, r)| *r == Relation::Same) {
+        if let Some((old, _, _)) = judged.iter().find(|(_, r, _)| *r == Relation::Same) {
             if let Some(conversation) = f.source_conversation.as_deref() {
                 self.add_evidence(db, FACTS, &old.name, conversation)?;
             }
             return Ok(Saved { name: old.name.clone(), outcome: Outcome::Merged(old.name.clone()) });
         }
-        let Some((old, relation)) = related.into_iter().next() else {
+        let Some((old, relation, decided)) = judged.into_iter().find(|(_, r, _)| *r != Relation::Unrelated) else {
             return Ok(Saved { name: self.save(db, f)?, outcome: Outcome::New });
         };
-        if relation == Relation::Refines || (by_user && overlap(f, &old) >= REPLACE_BY_USER) {
+        if relation == Relation::Refines || (by_user && (decided || overlap(f, &old) >= REPLACE_BY_USER)) {
             let name = self.replace_fact(db, &old.name, f)?;
             Ok(Saved { name, outcome: Outcome::Replaced(old.name) })
         } else {
@@ -484,6 +516,42 @@ mod tests {
         assert_eq!(saved.outcome, Outcome::Replaced("prefers-tea".into()));
         assert_eq!(s.read("prefers-tea-morning").unwrap().evidence, vec!["c-old".to_string(), "c-new".to_string()]);
         assert_eq!(s.list().len(), 1);
+    }
+
+    /// What the decision model would give for the pair word overlap cannot see.
+    #[test]
+    fn a_decided_contradiction_replaces_on_the_persons_word_without_shared_words() {
+        let (_d, s, db) = store();
+        s.save(&db, &fact("lives-in-hamburg", "Lives in Hamburg", "User lives in Hamburg.")).unwrap();
+        let moved = fact("moved-to-berlin", "Moved to Berlin", "User moved to Berlin.");
+        assert_eq!(relation(&moved, &s.read("lives-in-hamburg").unwrap()), Relation::Unrelated, "the word rule misses it");
+
+        // No shared word, so only the vectors bring it forward.
+        assert!(s.candidates(&moved, &[]).is_empty());
+        let near = s.candidates(&moved, &["lives-in-hamburg".to_string()]);
+        assert_eq!(near.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["lives-in-hamburg"]);
+
+        let judged = vec![(near[0].clone(), Relation::Contradicts, true)];
+        let saved = s.save_judged(&db, &moved, judged.clone(), true).unwrap();
+        assert_eq!(saved.outcome, Outcome::Replaced("lives-in-hamburg".into()));
+        assert!(s.read("lives-in-hamburg").unwrap().is_superseded());
+
+        // Not the person's word: both are asked about instead.
+        let (_d2, s2, db2) = store();
+        s2.save(&db2, &fact("lives-in-hamburg", "Lives in Hamburg", "User lives in Hamburg.")).unwrap();
+        let saved = s2.save_judged(&db2, &moved, judged, false).unwrap();
+        assert_eq!(saved.outcome, Outcome::Contested("lives-in-hamburg".into()));
+    }
+
+    #[test]
+    fn candidates_put_the_nearest_first_and_keep_other_projects_out() {
+        let (_d, s, db) = store();
+        s.save(&db, &fact("prefers-tea", "Prefers tea", "Prefers tea.")).unwrap();
+        s.save(&db, &fact("tea-in-the-morning", "Tea in the morning", "Tea in the morning.")).unwrap();
+        s.save(&db, &Fact { project: Some("p2".into()), ..fact("tea-p2", "Prefers tea", "Prefers tea.") }).unwrap();
+        let new = Fact { project: Some("p1".into()), ..fact("coffee", "Prefers coffee", "Prefers coffee.") };
+        let names: Vec<String> = s.candidates(&new, &["tea-in-the-morning".to_string()]).into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["tea-in-the-morning", "prefers-tea"], "nearest first, then shared words, not p2's");
     }
 
     #[test]

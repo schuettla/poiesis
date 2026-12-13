@@ -21,6 +21,7 @@ import { proposedDraft, scheduleDraft } from "./when";
 import { workspaceAvailable } from "./experiments";
 import { openVoice } from "./voice/controller";
 import type { Model } from "./types";
+import { AUTO_ID, autoBlocked, autoChoices } from "./autoModel";
 import { busyIn, shownRun } from "./runs";
 
 export type CommandKind = "ui" | "action" | "modifier" | "skill";
@@ -461,7 +462,8 @@ export function argChoices(
       const favourites = new Set(s.modelPrefs.favorites.chat);
       const chat = s.models.filter(isChatModel);
       const sorted = [...chat].sort((a, b) => Number(favourites.has(b.id)) - Number(favourites.has(a.id)));
-      return filter(sorted.map((m) => ({ value: m.name, label: m.name, hint: m.provenance })));
+      const auto = [{ value: "auto", label: "Auto", hint: "choose for me" }];
+      return filter([...auto, ...sorted.map((m) => ({ value: m.name, label: m.name, hint: m.provenance }))]);
     }
     case "styles": {
       // `WRK-3`: the name is what is typed, so `/style lean` and the row say the same.
@@ -1195,12 +1197,21 @@ export const HANDLERS: Record<string, Handler> = {
     s.setTurnModifier({ addressed: hit.member.role });
     return hit.rest ? { kind: "modifier", send: hit.rest } : done(`your next message goes to ${hit.member.name}`);
   },
-  model: (args, s) => {
+  model: async (args, s) => {
     const typed = args.trim();
     if (!typed) return { kind: "needsArg" };
+    // `PICK-6`: let Auto choose for this chat, from the next message. Not when it cannot:
+    // every message would then go to the default with the wrong reason.
+    if (typed.toLowerCase() === "auto" && s.activeConversationId) {
+      const ready = api.inTauri() ? await api.modelPickReady().catch(() => "none" as const) : "ready";
+      const blocked = autoBlocked(autoChoices(s.models, s.libraryModels, s.modelPrefs), ready);
+      if (blocked) return fail(`Auto can't choose here. ${blocked}`);
+      void s.setConversationModel(s.activeConversationId, AUTO_ID);
+      return done("Auto chooses with your next message");
+    }
     const model = findByName(s.models.filter(isChatModel), typed);
     if (!model) return fail(`I don't have a model called "${typed}".`);
-    s.selectModel(model.id);
+    s.pickModel(model.id);
     return done(`switched to ${model.name}`);
   },
 

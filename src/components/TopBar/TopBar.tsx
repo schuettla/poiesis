@@ -51,7 +51,8 @@ function WorkbenchToggle() {
       : 0;
     return artifacts > 0 || Object.keys(s.touchedFiles).length > 0;
   });
-  if (view !== "chat") return null;
+  const onStart = useAppStore((s) => !s.activeConversationId);
+  if (view !== "chat" || onStart) return null;
 
   const label = dockOpen ? "Hide files and canvas" : "Show files and canvas";
   return (
@@ -84,11 +85,13 @@ function Location() {
   const projectName = useAppStore((s) =>
     view === "project" ? s.projects.find((p) => p.id === s.activeProjectId)?.name : undefined
   );
-  const chat = view === "chat";
+  const chat = view === "chat" && !!conversation;
   // A settings section names its place inside Settings: "Settings > General".
   const hubSection = HUB_SECTIONS.find((s) => s.view === view);
   const label = chat
     ? conversation?.title || "New chat"
+    : view === "chat"
+      ? "Start"
     : view === "project"
       ? (projectName ?? "Project")
       : view === "library"
@@ -142,6 +145,7 @@ export default function TopBar() {
   const view = useAppStore((s) => s.view);
   const runLive = useAppStore((s) => !!(s.activeConversationId && s.runSummaries[s.activeConversationId]?.live));
   const openOrganization = useAppStore((s) => s.openOrganization);
+  const openStart = useAppStore((s) => s.openStart);
   const { items } = useLiveItems();
   // Exactly the condition `TabStrip` draws under, asked here so the two cannot
   // both claim the row — the strip names this chat when it is showing.
@@ -153,18 +157,20 @@ export default function TopBar() {
     <div className={`topbar ${framelessWindow() ? "is-titlebar" : ""}`} onMouseDown={onTitleBarMouseDown}>
       <div className="topbar-left">
         <div className="brand">
-          {runLive ? (
+          {runLive && (
             // `WRK-15`: while a run is going, the mark opens how I am organised.
             <button className="brand-mark" aria-label="Show how this chat is coordinated" onClick={openOrganization}>
               <PoiesisMark />
             </button>
-          ) : (
-            <PoiesisMark />
           )}
-          {/* Matches the mockup's compact wordmark — the fuller "Poiesis
-              Agent" name still applies everywhere outside this cramped
-              232px-wide segment (About, window title, and so on). */}
-          <span>Poiesis</span>
+          {/* `START-1`: the logo leads to the Start page. */}
+          <button className="brand-home" aria-label="Start page" title="Start page" onClick={openStart}>
+            {!runLive && <PoiesisMark />}
+            {/* Matches the mockup's compact wordmark — the fuller "Poiesis
+                Agent" name still applies everywhere outside this cramped
+                232px-wide segment (About, window title, and so on). */}
+            <span>Poiesis</span>
+          </button>
         </div>
         <SidebarToggle />
       </div>

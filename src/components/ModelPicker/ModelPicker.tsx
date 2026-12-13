@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useAppStore, useSelectedModel } from "../../lib/store";
+import { inTauri, modelPickReady, type PickReady } from "../../lib/api";
 import type { Model } from "../../lib/types";
 import { availableFavorites, isMediaModel } from "../../lib/modelPrefs";
+import { AUTO_ID, autoBlocked, autoChoices, chatNeedsPick } from "../../lib/autoModel";
 import { StarButton } from "../Models/ModelRows";
 import { tierTag } from "../../lib/tier";
 import { ChevronIcon } from "../Icons/Icons";
@@ -76,16 +78,20 @@ export default function ModelPicker({
 
 /** The filter, favorites and grouped rows — shared by this picker and the
  * composer's combined model control. `onDone` runs after a choice. */
-export function ModelList({ onDone }: { onDone: () => void }) {
+export function ModelList({ onDone, auto }: { onDone: () => void; auto?: boolean }) {
   const models = useAppStore((s) => s.models);
   const selected = useSelectedModel();
-  const selectModel = useAppStore((s) => s.selectModel);
+  const pickModel = useAppStore((s) => s.pickModel);
   const filter = useAppStore((s) => s.modelFilter);
   const setFilter = useAppStore((s) => s.setModelFilter);
   const openProviders = useAppStore((s) => s.openProviders);
   const openRuntime = useAppStore((s) => s.openRuntime);
   const prefs = useAppStore((s) => s.modelPrefs);
   const [cloudQuery, setCloudQuery] = useState("");
+  const autoChosen = useAppStore(
+    (s) => !!auto && chatNeedsPick(s.conversations.find((c) => c.id === s.activeConversationId), s.modelPrefs, s.personas)
+  );
+  const isChosen = (m: Model) => !autoChosen && m.id === selected.id;
 
   const isMedia = isMediaModel;
   const localOnly = filter === "local";
@@ -123,7 +129,7 @@ export function ModelList({ onDone }: { onDone: () => void }) {
   const cloudHidden = filteredCloud.length - cloudModels.length;
 
   function choose(m: Model) {
-    selectModel(m.id);
+    pickModel(m.id);
     onDone();
   }
 
@@ -158,11 +164,13 @@ export function ModelList({ onDone }: { onDone: () => void }) {
       ))}
     </div>
 
+    {auto && <AutoOption onDone={onDone} />}
+
     {favorites.length > 0 && (
       <>
         <div className="model-group-label">Favorites</div>
         {favorites.map((m) => (
-          <ModelRow key={m.id} model={m} selected={m.id === selected.id} onClick={() => choose(m)} />
+          <ModelRow key={m.id} model={m} selected={isChosen(m)} onClick={() => choose(m)} />
         ))}
       </>
     )}
@@ -171,7 +179,7 @@ export function ModelList({ onDone }: { onDone: () => void }) {
       <>
         <div className="model-group-label">On this PC</div>
         {localModels.map((m) => (
-          <ModelRow key={m.id} model={m} selected={m.id === selected.id} onClick={() => choose(m)} />
+          <ModelRow key={m.id} model={m} selected={isChosen(m)} onClick={() => choose(m)} />
         ))}
       </>
     )}
@@ -183,7 +191,7 @@ export function ModelList({ onDone }: { onDone: () => void }) {
       <>
         <div className="model-group-label">Your servers</div>
         {endpointModels.map((m) => (
-          <ModelRow key={m.id} model={m} selected={m.id === selected.id} onClick={() => choose(m)} />
+          <ModelRow key={m.id} model={m} selected={isChosen(m)} onClick={() => choose(m)} />
         ))}
       </>
     )}
@@ -216,7 +224,7 @@ export function ModelList({ onDone }: { onDone: () => void }) {
               <ModelRow
                 key={m.id}
                 model={m}
-                selected={m.id === selected.id}
+                selected={isChosen(m)}
                 onClick={() => choose(m)}
               />
             ))}
@@ -234,11 +242,70 @@ export function ModelList({ onDone }: { onDone: () => void }) {
       <>
         <div className="model-group-label">Images &amp; video</div>
         {visibleMedia.map((m) => (
-          <ModelRow key={m.id} model={m} selected={m.id === selected.id} onClick={() => choose(m)} />
+          <ModelRow key={m.id} model={m} selected={isChosen(m)} onClick={() => choose(m)} />
         ))}
       </>
     )}
     </>
+  );
+}
+
+/** `PICK-6`: Auto as a choice for this chat, first in the composer's list. Chosen here it
+ * is this chat's only, whatever the default is. */
+function AutoOption({ onDone }: { onDone: () => void }) {
+  const models = useAppStore((s) => s.models);
+  const library = useAppStore((s) => s.libraryModels);
+  const prefs = useAppStore((s) => s.modelPrefs);
+  const personas = useAppStore((s) => s.personas);
+  const conv = useAppStore((s) => s.conversations.find((c) => c.id === s.activeConversationId));
+  const setConversationModel = useAppStore((s) => s.setConversationModel);
+  const [ready, setReady] = useState<PickReady | null>(null);
+  useEffect(() => {
+    if (!inTauri()) return;
+    modelPickReady()
+      .then(setReady)
+      .catch(() => setReady("none"));
+  }, []);
+  if (!conv) return null;
+  const choices = autoChoices(models, library, prefs);
+  const undecided = chatNeedsPick(conv, prefs, personas);
+  const blocked = ready === null ? null : autoBlocked(choices, ready);
+  const off = !undecided && (ready === null || !!blocked);
+  const picked = conv.messages.some((m) => m.autoPick && m.autoPick.modelId === conv.modelId);
+  const name = models.find((m) => m.id === conv.modelId)?.name;
+  const line =
+    !undecided && blocked
+      ? blocked
+      : !undecided && picked && name
+        ? `picked ${name} for this chat`
+        : choices && [choices.quick, choices.everyday, choices.deep].map((m) => m.name).join(" · ");
+  function choose() {
+    if (off) return;
+    if (!undecided) void setConversationModel(conv!.id, AUTO_ID);
+    onDone();
+  }
+  return (
+    <div
+      className={`model-option ${undecided ? "selected" : ""} ${off ? "disabled" : ""}`}
+      role="option"
+      aria-selected={undecided}
+      aria-disabled={off || undefined}
+      title={blocked ? `${blocked} Set it up in Models.` : undefined}
+      tabIndex={0}
+      onClick={choose}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          choose();
+        }
+      }}
+    >
+      <span className="auto-glyph" aria-hidden="true">
+        ✦
+      </span>
+      <span className="name">Auto</span>
+      <span className="meta">{line}</span>
+    </div>
   );
 }
 

@@ -77,9 +77,19 @@ pub enum Purpose {
     /// `USE-12`: does a connector tool whose name reads as a read or a change really
     /// send something? Asked once a tool a day. It can only make a gate stricter.
     AppKind,
+    /// `PICK-1`: how hard is the first message of a chat, so that Auto can give it the
+    /// person's quick, everyday or deep model. Asked once a chat, while they wait.
+    ModelPick,
+    /// How does a note about to be saved stand to one already believed: the same,
+    /// more detail, a changed answer, or a separate fact? Asked once a close note,
+    /// when a fact is saved.
+    MemRelation,
+    /// Would knowing a note make the answer to this message better? Asked once a
+    /// candidate note, all in one request, before a turn's notes are chosen.
+    MemRelevant,
 }
 
-pub const ALL: [Purpose; 19] = [
+pub const ALL: [Purpose; 22] = [
     Purpose::RetSufficiency,
     Purpose::MemScope,
     Purpose::ReflectCritic,
@@ -99,6 +109,9 @@ pub const ALL: [Purpose; 19] = [
     Purpose::BrowserCheck,
     Purpose::ToolRisk,
     Purpose::AppKind,
+    Purpose::ModelPick,
+    Purpose::MemRelation,
+    Purpose::MemRelevant,
 ];
 
 /// How much a decision is trusted to do on its own (DPAR section 6).
@@ -278,6 +291,9 @@ impl Purpose {
             Purpose::BrowserCheck => "browser-check",
             Purpose::ToolRisk => "tool-risk",
             Purpose::AppKind => "app-kind",
+            Purpose::ModelPick => "model-pick",
+            Purpose::MemRelation => "mem-relation",
+            Purpose::MemRelevant => "mem-relevant",
         }
     }
 
@@ -303,6 +319,9 @@ impl Purpose {
             Purpose::BrowserCheck => "Is the page I just opened a login, a captcha or an error?",
             Purpose::ToolRisk => "Is this what you asked for, and could it not be undone?",
             Purpose::AppKind => "Does this app tool send something, whatever its name says?",
+            Purpose::ModelPick => "How hard is this task, so which of your models should answer?",
+            Purpose::MemRelation => "Does a new note repeat, extend or change one I already have?",
+            Purpose::MemRelevant => "Which of my notes help with this message?",
         }
     }
 
@@ -328,6 +347,9 @@ impl Purpose {
             Purpose::BrowserCheck => "Stops the browser and asks you to take over, up to three times a turn. No picture reader means no check.",
             Purpose::ToolRisk => "Adds nothing. A call it flags gets a question before it runs, or a line on the question that was coming anyway.",
             Purpose::AppKind => "Keeps the kind the name gives. A tool it takes for a send is asked about like one.",
+            Purpose::ModelPick => "Uses your everyday model for this message and asks again at the next.",
+            Purpose::MemRelation => "Compares the words of the two notes, as before.",
+            Purpose::MemRelevant => "Chooses notes by closeness in meaning, as before.",
         }
     }
 
@@ -495,6 +517,34 @@ impl Purpose {
             Purpose::AppKind => Policy {
                 experiment: Some("fast-slow"),
                 ..row(Gate, Irreversible, Measure::Option("send"), 0.6, E::None, false, true, 1, 2_000)
+            },
+            // Making Auto the default model is the opt-in, so no experiment. Two bars
+            // (deep and quick) do not fit one threshold: `modelpick` maps the levels, and
+            // the row's measure names the deep one. A person is waiting on the first
+            // message; 800 ms is also what the cloud is given.
+            Purpose::ModelPick => Policy {
+                deadline: Duration::from_millis(800),
+                ..row(Assisted, Visible, Measure::Level(2), 0.5, E::None, false, true, 1, 4_000)
+            },
+            // Acts by merging, replacing or contesting a belief; every one of those
+            // keeps the old note and can be undone, so a wrong answer is visible, not
+            // lost. Below the bar the word rule decides, as before. Memory must not
+            // need `fast-slow`, so no experiment. Asked while the chat saves a note, so
+            // it follows the backend the person chose, like `MemRelevant`, which
+            // sends the same notes. A cold or processor-only engine is skipped, not
+            // waited for: the word rule saves instead.
+            Purpose::MemRelation => Policy {
+                act_at: Threshold { measure: TopProb, calibrated: 0.6, uncalibrated: 0.7 },
+                deadline: Duration::from_secs(3),
+                ..row(Assisted, Visible, TopProb, 0.6, E::None, false, true, 3, 2_000)
+            },
+            // A note is kept at 0.5 or more. A person is waiting on the turn, so it
+            // follows the backend they chose and is skipped, not waited for; the
+            // notes are then chosen by closeness alone. No experiment, like the rest
+            // of memory.
+            Purpose::MemRelevant => Policy {
+                deadline: Duration::from_millis(1_500),
+                ..row(Assisted, Cheap, PTrue, 0.5, E::None, false, true, 2, 4_000)
             },
         }
     }
@@ -884,6 +934,18 @@ mod tests {
             if let Some(id) = p.policy().experiment {
                 assert!(crate::experiments::find(id).is_some(), "{} names {id}", p.name());
             }
+        }
+    }
+
+    /// Both memory checks follow the one backend choice: no per-task cloud switch.
+    #[test]
+    fn the_memory_checks_follow_the_backend_choice() {
+        for p in [Purpose::MemRelation, Purpose::MemRelevant] {
+            let row = p.policy();
+            assert!(!row.background && row.needs_fast, "{}", p.name());
+            assert_eq!(row.experiment, None, "{}: memory never needs fast-slow", p.name());
+            assert_eq!(resolve_backend(&row, Some("cloud"), None), BackendKind::Cloud, "{}", p.name());
+            assert_eq!(resolve_backend(&row, None, None), BackendKind::Local, "{}", p.name());
         }
     }
 

@@ -12,7 +12,11 @@ use super::AgentEvent;
 use super::leader::Keep;
 use crate::autonomy::{autonomy_gate, Rung};
 use crate::memory::belief::Outcome;
+use crate::commands::embedgen::embed_texts_or_none;
+use crate::db::Db;
 use crate::memory::{Fact, FACTS};
+use crate::runtime::embedserver::EmbedInput;
+use crate::runtime::{EmbedManager, RuntimeManager};
 
 /// `PRJ-8`: the project this turn is happening in, if any.
 ///
@@ -141,6 +145,71 @@ async fn decide_scope(
     let act = if kept.is_some() { super::decide::control::Act::Go } else { super::decide::control::Act::Below };
     super::decide::settle(&verdict, super::decide::Purpose::MemScope, act, opts);
     Some(kept)
+}
+
+/// The saved notes nearest in meaning to `f`, closest first, by the vectors the
+/// notes already have. Empty when nothing embeds right now.
+async fn nearest_notes(mgr: &RuntimeManager, embed_mgr: &EmbedManager, db: &Db, f: &Fact) -> Vec<String> {
+    use crate::db::vectors::ScopeSearch;
+    // Embedded the way `missing_vector_texts` embeds every note, so the two compare.
+    let input = [EmbedInput::document(Some(&f.name), format!("{}\n{}", f.name, f.description))];
+    let Some((vectors, space, dim)) = embed_texts_or_none(mgr, embed_mgr, db, &input).await else { return Vec::new() };
+    match db.search_vectors("memory", FACTS, &space, dim, &vectors[0], 8) {
+        Ok(ScopeSearch::Hits(hits)) => hits.into_iter().map(|h| h.ref_key).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `BLF-2` with the decision model (`Purpose::MemRelation`): the closest saved notes,
+/// by meaning and by words, are each asked about at once, and what they say decides
+/// whether `f` repeats one, adds to it, changes it, or stands apart. A pair the model
+/// is not sure of falls to the word rule; when no decision model answers at all, the
+/// word rule decides the whole save, as before.
+#[allow(clippy::too_many_arguments)]
+pub async fn save_decided(
+    mgr: &RuntimeManager,
+    embed_mgr: &EmbedManager,
+    db: &Db,
+    mem: &crate::memory::MemoryStore,
+    f: &Fact,
+    by_user: bool,
+    conversation_id: Option<&str>,
+) -> Result<crate::memory::belief::Saved, String> {
+    use super::decide::{self, control::Act, memcheck, Purpose};
+    use crate::memory::belief::{self, Relation};
+
+    let near = nearest_notes(mgr, embed_mgr, db, f).await;
+    let candidates = mem.candidates(f, &near);
+    if candidates.is_empty() {
+        return mem.save_judged(db, f, Vec::new(), by_user);
+    }
+    let opts = decide::Opts { conversation_id, run_id: None };
+    let sites: Vec<decide::sites::SiteAsk> = candidates.iter().map(|old| memcheck::relation_ask(old, f)).collect();
+    let asks: Vec<decide::Ask<'_>> = sites.iter().map(decide::sites::SiteAsk::as_ask).collect();
+    let verdicts = futures_util::future::join_all(asks.iter().map(|a| decide::ask(a, Purpose::MemRelation, opts))).await;
+    if verdicts.iter().all(Result::is_err) {
+        return mem.save_checked(db, f, by_user);
+    }
+    let judged: Vec<(Fact, Relation, bool)> = candidates
+        .into_iter()
+        .zip(verdicts)
+        .map(|(old, verdict)| {
+            let decided = verdict.ok().and_then(|v| {
+                let r = memcheck::relation_from(&v);
+                decide::settle(&v, Purpose::MemRelation, if r.is_some() { Act::Go } else { Act::Below }, opts);
+                r
+            });
+            match decided {
+                Some(r) => (old, r, true),
+                None => {
+                    let r = belief::relation(f, &old);
+                    (old, r, false)
+                }
+            }
+        })
+        .filter(|(_, r, _)| *r != Relation::Unrelated)
+        .collect();
+    mem.save_judged(db, f, judged, by_user)
 }
 
 /// The scope of a fact: the decision first, then a chat model: the local engine, or the
@@ -284,8 +353,11 @@ async fn memory_op(ctx: &ToolContext<'_>, args: &serde_json::Value) -> Result<St
 
             // `BLF-2`: held against what is believed already. A turn the person is in
             // makes them the newer source; an unattended run does not.
-            let saved = mem.save_checked(
+            let saved = save_decided(
+                ctx.mgr,
+                ctx.embed_mgr,
                 ctx.db,
+                mem,
                 &Fact {
                     name: name.to_string(),
                     description: description.to_string(),
@@ -304,7 +376,9 @@ async fn memory_op(ctx: &ToolContext<'_>, args: &serde_json::Value) -> Result<St
                     ..Default::default()
                 },
                 !ctx.headless,
-            )?;
+                Some(ctx.conversation_id),
+            )
+            .await?;
             // Where it ended up: an answer that replaces a shared one is shared, too.
             let own = mem.read(&saved.name).is_some_and(|f| f.persona.is_some());
             let where_note = if own {

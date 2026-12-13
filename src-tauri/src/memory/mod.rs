@@ -88,6 +88,19 @@ const SEM_FACT_K: usize = 5;
 /// the fact vector scope but never need a retrieval slot, so the search has to
 /// reach deep enough that they cannot crowd out a topical hit.
 const SEM_FACT_OVERFETCH: usize = 4;
+/// How many facts the decision model is asked about in one turn (`MemRelevant`).
+const FACT_CANDIDATES: usize = 10;
+
+/// May this turn see the entry at all: in a prompt, in its project or shared, and
+/// shared or the leading persona's own (`PRJ-8`, `TEAM-5`).
+fn eligible_for(f: &Fact, project: Option<&str>, persona: Option<&str>) -> bool {
+    f.in_prompt()
+        && match f.project.as_deref() {
+            None => true,
+            Some(tag) => Some(tag) == project,
+        }
+        && f.shown_to(persona)
+}
 
 /// A lesson that has not reached an answer for this long has had no chance to help.
 pub(crate) const PRUNE_IDLE_DAYS: i64 = 120;
@@ -323,6 +336,11 @@ pub struct Cues {
     /// `TEAM-5`: the persona leading this turn, when it remembers. Its own entries are
     /// eligible beside the shared ones; another persona's are not.
     pub persona: Option<String>,
+    /// The facts the decision model said help with this message (`MemRelevant`),
+    /// out of `fact_candidates`. When it answered, this replaces the similarity
+    /// floor for facts: a candidate it kept comes in however far its words are, and
+    /// one it did not stays out however close. `None` when it did not answer.
+    pub relevant: Option<std::collections::HashSet<String>>,
 }
 
 impl Cues {
@@ -1438,6 +1456,7 @@ impl MemoryStore {
     /// `query_vec`. A model mismatch (`VEC-4`) self-heals by clearing the
     /// scope — the next call's backfill re-embeds it — rather than mixing
     /// spaces or serving nothing until someone notices.
+    #[allow(clippy::too_many_arguments)]
     fn retrieve(
         &self,
         db: &Db,
@@ -1448,11 +1467,26 @@ impl MemoryStore {
         dim: i64,
         k: usize,
     ) -> Vec<RecalledEntry> {
+        self.retrieve_above(db, collection, kind, query_vec, model, dim, k, SEM_FLOOR)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn retrieve_above(
+        &self,
+        db: &Db,
+        collection: &str,
+        kind: &str,
+        query_vec: &[f32],
+        model: &str,
+        dim: i64,
+        k: usize,
+        floor: f32,
+    ) -> Vec<RecalledEntry> {
         use crate::db::vectors::ScopeSearch;
         match db.search_vectors("memory", collection, model, dim, query_vec, k) {
             Ok(ScopeSearch::Hits(hits)) => hits
                 .into_iter()
-                .filter(|h| h.score >= SEM_FLOOR)
+                .filter(|h| h.score >= floor)
                 .filter_map(|h| {
                     let entry = self.read_in(collection, &h.ref_key)?;
                     if !entry.in_prompt() {
@@ -1476,6 +1510,43 @@ impl MemoryStore {
             }
             Err(_) => Vec::new(),
         }
+    }
+
+    /// The facts a turn could bring in beside the wholesale block, closest in
+    /// meaning first, with no similarity floor: what the decision model is asked
+    /// about (`MemRelevant`). Facts already in the wholesale block, and those the
+    /// turn may not see, are left out.
+    pub fn fact_candidates(
+        &self,
+        db: &Db,
+        query: (&[f32], &str, i64),
+        project: Option<&str>,
+        cues: &Cues,
+    ) -> Vec<Fact> {
+        let (query_vec, model, dim) = query;
+        let eligible = |f: &Fact| eligible_for(f, project, cues.persona.as_deref());
+        let fits = self.wholesale_fit(db, project, cues);
+        self.retrieve_above(db, FACTS, "fact", query_vec, model, dim, FACT_CANDIDATES * SEM_FACT_OVERFETCH, f32::MIN)
+            .into_iter()
+            .filter_map(|h| self.read(&h.name))
+            .filter(|f| !fits.contains(&f.name) && eligible(f))
+            .take(FACT_CANDIDATES)
+            .collect()
+    }
+
+    /// The global (and unclassified) facts the wholesale block has room for, the
+    /// most useful first, the same choice `recall_with_cues` makes.
+    fn wholesale_fit(&self, db: &Db, project: Option<&str>, cues: &Cues) -> std::collections::HashSet<String> {
+        let credit = db.memory_credit_map(FACTS).unwrap_or_default();
+        let mut global: Vec<Fact> = self
+            .list_in(FACTS)
+            .into_iter()
+            .filter(|f| eligible_for(f, project, cues.persona.as_deref()) && f.scope.as_deref() != Some("topical"))
+            .collect();
+        global.sort_by(|a, b| {
+            usefulness_factor(credit.get(&b.name)).partial_cmp(&usefulness_factor(credit.get(&a.name))).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        Self::index_section(&global, INDEX_CAP_FACTS).1.into_iter().collect()
     }
 
     /// Replaces wholesale index injection (SEM-3). Global-scoped facts (and
@@ -1525,14 +1596,7 @@ impl MemoryStore {
         project: Option<&str>,
         cues: &Cues,
     ) -> RecallSet {
-        let eligible = |f: &Fact| {
-            f.in_prompt()
-                && match f.project.as_deref() {
-                    None => true,
-                    Some(tag) => Some(tag) == project,
-                }
-                && f.shown_to(cues.persona.as_deref())
-        };
+        let eligible = |f: &Fact| eligible_for(f, project, cues.persona.as_deref());
         let fact_credit = db.memory_credit_map(FACTS).unwrap_or_default();
         let lesson_credit = db.memory_credit_map(LESSONS).unwrap_or_default();
         // Stable: entries of equal usefulness keep their newest-first order.
@@ -1572,26 +1636,31 @@ impl MemoryStore {
         let (topical, global_facts): (Vec<Fact>, Vec<Fact>) =
             all_facts.into_iter().partition(|f| f.scope.as_deref() == Some("topical"));
 
-        let mut index = String::new();
-        let mut injected_facts = Vec::new();
-        if !global_facts.is_empty() {
-            let (block, kept) = Self::index_section(&global_facts, INDEX_CAP_FACTS);
-            index.push_str(&block);
-            injected_facts = kept;
-        }
+        // Which global facts the wholesale block has room for. Those need no
+        // retrieval slot; a global fact the cap leaves out does, or it could only
+        // ever be found by `search_history`.
+        let fits_wholesale: std::collections::HashSet<String> =
+            Self::index_section(&global_facts, INDEX_CAP_FACTS).1.into_iter().collect();
 
-        // The fact vector index carries every fact, not just topical ones
-        // (`missing_vector_texts` doesn't distinguish), so global facts compete
-        // for top-`k` slots they have no use for — they are already wholesale,
-        // above. Truncating to `k` first and filtering after would let a set of
-        // ordinary global facts starve out the one topical fact the question is
-        // actually about, leaving it *less* reachable than before scoping
-        // existed. Over-fetch, drop the globals, rank what is left, then take
-        // the `k` we wanted.
+        // The fact vector index carries every fact, so the facts already in the
+        // wholesale block compete for top-`k` slots they have no use for.
+        // Truncating to `k` first and filtering after would let them starve out
+        // the one fact the question is actually about. Over-fetch, drop what is
+        // already in, rank what is left, then take the `k` we wanted.
+        //
+        // When the decision model judged the candidates, its answer is the gate
+        // instead of the similarity floor (`MemRelevant`).
+        let (floor, fetch) = match &cues.relevant {
+            Some(_) => (f32::MIN, FACT_CANDIDATES * SEM_FACT_OVERFETCH),
+            None => (SEM_FLOOR, SEM_FACT_K * SEM_FACT_OVERFETCH),
+        };
         let mut ranked: Vec<(f32, RecalledEntry, Fact)> = Vec::new();
-        for mut hit in self.retrieve(db, FACTS, "fact", query_vec, model, dim, SEM_FACT_K * SEM_FACT_OVERFETCH) {
+        for mut hit in self.retrieve_above(db, FACTS, "fact", query_vec, model, dim, fetch, floor) {
             let Some(entry) = self.read(&hit.name) else { continue };
-            if entry.scope.as_deref() != Some("topical") || !eligible(&entry) {
+            if fits_wholesale.contains(&entry.name) || !eligible(&entry) {
+                continue;
+            }
+            if cues.relevant.as_ref().is_some_and(|keep| !keep.contains(&entry.name)) {
                 continue;
             }
             hit.why = why_of(&entry, project, cues);
@@ -1631,13 +1700,27 @@ impl MemoryStore {
 
         // Both fact blocks share the one budget. Handing each a full
         // `INDEX_CAP_FACTS` would let the fact section reach twice its cap and
-        // print the "…and N older entries" footer twice.
-        let remaining = INDEX_CAP_FACTS.saturating_sub(index.chars().count());
-        if !retrieved_fact_entries.is_empty() && remaining > 0 {
-            let (block, kept) = Self::index_section(&retrieved_fact_entries, remaining);
+        // print the "…and N older entries" footer twice. The facts this turn
+        // matched are given their room first: they are why it is asked, and a
+        // full wholesale block used to leave them none. The wholesale block still
+        // comes first in the text.
+        let (retrieved_block, retrieved_kept) = if retrieved_fact_entries.is_empty() {
+            (String::new(), Vec::new())
+        } else {
+            Self::index_section(&retrieved_fact_entries, INDEX_CAP_FACTS)
+        };
+        let global_facts: Vec<Fact> =
+            global_facts.into_iter().filter(|f| !retrieved_kept.contains(&f.name)).collect();
+        let mut index = String::new();
+        let mut injected_facts = Vec::new();
+        if !global_facts.is_empty() {
+            let room = INDEX_CAP_FACTS.saturating_sub(retrieved_block.chars().count());
+            let (block, kept) = Self::index_section(&global_facts, room);
             index.push_str(&block);
-            injected_facts.extend(kept);
+            injected_facts = kept;
         }
+        index.push_str(&retrieved_block);
+        injected_facts.extend(retrieved_kept);
 
         let mut retrieved = retrieved_facts;
         // `PRJ-8`: the vector index carries every lesson, tagged or not, so the
@@ -2971,6 +3054,57 @@ mod tests {
             "wholesale and retrieved facts must share one cap, not take one each: {}",
             set.index.chars().count()
         );
+        assert!(
+            set.injected_facts.contains(&"pricing-currency".to_string()),
+            "a full wholesale block leaves the matched fact its room:\n{}",
+            set.index
+        );
+    }
+
+    /// When the decision model answered, its set is the gate for facts: a far one it
+    /// kept comes in, a close one it left out stays out.
+    #[test]
+    fn the_decided_set_replaces_the_similarity_floor_for_facts() {
+        let (s, db, _tmp) = store();
+        for (name, v) in [("dog-rex", vec![0.3, 0.954]), ("dark-mode", vec![0.95, 0.312])] {
+            s.save(&db, &fact(name, "a note")).unwrap();
+            s.set_fact_scope(&db, name, "topical").unwrap();
+            db.insert_vectors(&[vector(FACTS, name, "m1", v)]).unwrap();
+        }
+        let query = vec![1.0, 0.0];
+        let floor_only = s.recall_for(&db, Some((&query, "m1", 2)));
+        assert!(floor_only.injected_facts.contains(&"dark-mode".to_string()) && !floor_only.injected_facts.contains(&"dog-rex".to_string()));
+
+        let cues = Cues::default();
+        let candidates: Vec<String> = s.fact_candidates(&db, (&query, "m1", 2), None, &cues).into_iter().map(|f| f.name).collect();
+        assert_eq!(candidates, ["dark-mode", "dog-rex"], "closest first, no floor");
+
+        let decided = Cues { relevant: Some(["dog-rex".to_string()].into_iter().collect()), ..Default::default() };
+        let set = s.recall_with_cues(&db, Some((&query, "m1", 2)), None, &decided);
+        assert!(set.injected_facts.contains(&"dog-rex".to_string()), "kept, however far:\n{}", set.index);
+        assert!(!set.injected_facts.contains(&"dark-mode".to_string()), "left out, however close:\n{}", set.index);
+    }
+
+    /// A global fact the wholesale cap leaves out is found by meaning when the turn
+    /// is about it, instead of only ever by `search_history`.
+    #[test]
+    fn a_global_fact_the_cap_left_out_is_retrieved_when_it_matches() {
+        let (s, db, _tmp) = store();
+        for i in 0..60 {
+            let name = format!("global-note-{i:03}");
+            s.save(&db, &Fact { created: format!("2026-08-{:02}", i % 28 + 1), ..fact(&name, "a global note") }).unwrap();
+            s.set_fact_scope(&db, &name, "global").unwrap();
+        }
+        // The oldest of all, so the wholesale block has no room for it.
+        s.save(&db, &Fact { created: "2020-01-01".into(), ..fact("dog-rex", "The dog is called Rex.") }).unwrap();
+        s.set_fact_scope(&db, "dog-rex", "global").unwrap();
+        db.insert_vectors(&[vector(FACTS, "dog-rex", "m1", vec![1.0, 0.0])]).unwrap();
+
+        assert!(!s.recall_for(&db, None).injected_facts.contains(&"dog-rex".to_string()), "the cap leaves it out");
+        let set = s.recall_for(&db, Some((&vec![1.0, 0.0], "m1", 2)));
+        assert!(set.injected_facts.contains(&"dog-rex".to_string()), "got:\n{}", set.index);
+        assert!(set.retrieved.iter().any(|r| r.name == "dog-rex"));
+        assert_eq!(set.index.matches("[dog-rex]").count(), 1, "once, not in both blocks");
     }
 
     #[test]

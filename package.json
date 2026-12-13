@@ -11,6 +11,7 @@
     "tauri": "tauri",
     "build:local": "tauri build --config src-tauri/tauri.local.conf.json",
     "build:release": "tauri build",
+    "clean": "node -e \"for (const d of ['src-tauri', 'mobile/src-tauri']) require('fs').rmSync(d + '/target/debug/incremental', { recursive: true, force: true })\"",
     "clean:rust": "cargo clean --profile dev --manifest-path src-tauri/Cargo.toml"
   },
   "dependencies": {

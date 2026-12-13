@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { inTauri, pickFiles, stashDroppedFile, stillWorking } from "../../lib/api";
-import { useAppStore, useExpert, useSelectedModel } from "../../lib/store";
+import { inTauri, modelPickWarm, pickFiles, stashDroppedFile, stillWorking } from "../../lib/api";
+import { useAppStore, useExpert, useSelectedModel, willPick } from "../../lib/store";
+import { chatNeedsPick } from "../../lib/autoModel";
 import { detectIntent } from "../../lib/mediaIntent";
 import type { Attachment, ContextRef, Model, SendOptions } from "../../lib/types";
 import ModelControl from "./ModelControl";
@@ -236,7 +237,9 @@ export default function Composer({
 
   function sendWithExtras(text: string, opts?: SendOptions) {
     // `PAR-8`: one local run at a time. Asked before the box is cleared, so nothing is lost.
-    const held = !!localModelNotice(useAppStore.getState(), activeConversationId, selected);
+    // A chat Auto chooses for is asked about after the choice, which may not be local.
+    const state = useAppStore.getState();
+    const held = !willPick(state, activeConversationId, text) && !!localModelNotice(state, activeConversationId, selected);
     setSendHeld(held);
     if (held) {
       setValue(opts?.skill ? value : text);
@@ -284,6 +287,15 @@ export default function Composer({
     cmd.tryRun(commandRequest.text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [commandNonce]);
+
+  // `PICK-2`: Auto is about to be asked, so a local decision engine starts with the first key.
+  const undecided = useAppStore((s) =>
+    chatNeedsPick(s.conversations.find((c) => c.id === s.activeConversationId), s.modelPrefs, s.personas)
+  );
+  const typing = value.length > 0;
+  useEffect(() => {
+    if (undecided && typing && inTauri()) void modelPickWarm().catch(() => {});
+  }, [undecided, typing, activeConversationId]);
 
   function backToChat() {
     selectModel(lastChatModelId);

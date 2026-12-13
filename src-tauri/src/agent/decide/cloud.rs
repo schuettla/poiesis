@@ -22,13 +22,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Manager};
 
-use super::policy::Policy;
+use super::policy::{override_key, resolve_backend, BackendKind, Policy};
 use super::{local, Answer, Ask, BackendId, DecideError, Opts, Purpose, Verdict};
 use crate::db::{now_ms, Db};
 use crate::runtime::RuntimeManager;
 
-/// The default cloud model: the same weights as the local default (decision 2).
-pub const DEFAULT_MODEL: &str = "cloudflare/clef-flash";
+/// The default cloud model, pinned to its dated version (decision 10). Jev 1.14 since
+/// 2026-12-13: it measured better than Clef Flash on the memory checks
+/// (`plans/DECISION_MODEL_COMPARISON.md`). Until then it had the same weights as the
+/// local default (decision 2); the local default is still Clef.
+pub const DEFAULT_MODEL: &str = "typesafe/jev-1.14-20261014";
 const DEFAULT_BASE: &str = "https://openrouter.ai/api";
 
 /// `local` | `cloud`. Read by `policy::resolve_backend`.
@@ -88,6 +91,16 @@ pub fn chosen(db: &Db) -> bool {
 pub fn allowed_for(db: &Db, purpose: Purpose) -> bool {
     db.get_setting(&super::policy::override_key(purpose)).ok().flatten().as_deref() == Some("cloud")
         && api_key(db).is_some()
+}
+
+/// Whether this purpose is answered by the cloud as things are set: its backend, with a key.
+pub fn answers(db: &Db, purpose: Purpose) -> bool {
+    let backend = resolve_backend(
+        &purpose.policy(),
+        db.get_setting(BACKEND_KEY).ok().flatten().as_deref(),
+        db.get_setting(&override_key(purpose)).ok().flatten().as_deref(),
+    );
+    backend == BackendKind::Cloud && api_key(db).is_some()
 }
 
 /// The pinned model, or the default.
@@ -530,6 +543,23 @@ fn account_words(fault: &Fault) -> String {
     }
 }
 
+/// `CTL-4`: one seed row, asked for its numbers alone: no budget, no log, and no
+/// falling back to this computer, whose numbers are another model's.
+pub(super) async fn measure_row(
+    client: &reqwest::Client,
+    db: &Db,
+    ask: &Ask<'_>,
+    state_cap_tokens: u32,
+    deadline: Duration,
+) -> Result<Parsed, Fault> {
+    let key = api_key(db).ok_or(Fault::KeyRejected)?;
+    let model = selected_model(db);
+    let (state, _) = super::truncate_middle(ask.state, state_cap_tokens.min(context_of(db, &model)));
+    let body = build_body(ask, &state, &model, &session_id(None));
+    let reply = post(client, &base(db), &key, &body, deadline).await?;
+    parse_response(ask, &reply).map_err(|e| Fault::Other(200, e))
+}
+
 // ---- the catalog ----
 
 /// One decision model in OpenRouter's catalog (`DEC-5a`).
@@ -555,9 +585,23 @@ pub struct CloudModel {
     pub featured: bool,
 }
 
-/// The three Clef models and both Jev versions (`DEC-UI-1`).
-const FEATURED: [&str; 5] =
-    ["cloudflare/clef-flash", "cloudflare/clef", "cloudflare/clef-omni", "typesafe/jev-1.14", "typesafe/jev-1.13"];
+/// Shown without "Show all", in this order (`DEC-UI-1`): the three Clef models and
+/// both Jev versions, then the models measured on the memory checks on 2026-12-13,
+/// best first (`plans/DECISION_MODEL_COMPARISON.md`). A model OpenRouter no longer
+/// lists is simply not shown.
+const FEATURED: [&str; 11] = [
+    "cloudflare/clef-flash",
+    "cloudflare/clef",
+    "cloudflare/clef-omni",
+    "typesafe/jev-1.14",
+    "typesafe/jev-1.13",
+    "liquid/d1.3-ultra",
+    "perplexity/pplx-decider-v1.3:free",
+    "openai/gpt-6-luna-decisions",
+    "cloudflare/clef-2",
+    "baseten/bison-1",
+    "microsoft/microsoft-decision-1.1",
+];
 
 fn same_as_local(id: &str) -> Option<&'static str> {
     match id {
@@ -609,15 +653,24 @@ pub fn parse_catalog(catalog: &Value, zdr: &Value) -> Vec<CloudModel> {
                 price_per_mtok: price,
                 zdr: zdr_ids.contains(id) || zdr_ids.contains(slug),
                 same_as_local: same_as_local(id).map(str::to_string),
-                featured: FEATURED.contains(&id),
+                featured: false,
             })
         })
         .collect();
-    out.sort_by(|a, b| {
+    mark_featured(&mut out);
+    out
+}
+
+/// Mark the short list and put it first in its order, the rest by name. Also run on a
+/// cached list, so a change to `FEATURED` shows without waiting a day for a new read.
+fn mark_featured(models: &mut [CloudModel]) {
+    for m in models.iter_mut() {
+        m.featured = FEATURED.contains(&m.id.as_str());
+    }
+    models.sort_by(|a, b| {
         let rank = |m: &CloudModel| FEATURED.iter().position(|f| *f == m.id).unwrap_or(FEATURED.len());
         rank(a).cmp(&rank(b)).then_with(|| a.name.cmp(&b.name))
     });
-    out
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -627,7 +680,9 @@ pub struct CatalogCache {
 }
 
 pub fn cached_catalog(db: &Db) -> Option<CatalogCache> {
-    serde_json::from_str(&db.get_setting(CATALOG_KEY).ok().flatten()?).ok()
+    let mut cache: CatalogCache = serde_json::from_str(&db.get_setting(CATALOG_KEY).ok().flatten()?).ok()?;
+    mark_featured(&mut cache.models);
+    Some(cache)
 }
 
 async fn get_public(client: &reqwest::Client, url: &str) -> Result<Value, String> {
@@ -1016,7 +1071,26 @@ pub(crate) mod tests {
             head,
             ["cloudflare/clef-flash", "cloudflare/clef", "cloudflare/clef-omni", "typesafe/jev-1.14", "typesafe/jev-1.13"]
         );
-        assert_eq!(all.iter().filter(|m| m.featured).count(), 5);
+        // Of the models measured later, the recorded catalog has only GPT-6 Luna; it
+        // comes after the five, before the rest.
+        assert_eq!(all[5].id, "openai/gpt-6-luna-decisions");
+        assert_eq!(all.iter().filter(|m| m.featured).count(), 6);
+    }
+
+    /// A list read before the short list changed shows the new one at once.
+    #[test]
+    fn a_cached_list_is_marked_with_todays_short_list() {
+        let db = Db::open_in_memory().unwrap();
+        let mut old = models();
+        for m in old.iter_mut() {
+            m.featured = false;
+        }
+        old.reverse();
+        let json = serde_json::to_string(&CatalogCache { fetched_at: 1, models: old }).unwrap();
+        db.set_setting(CATALOG_KEY, &json).unwrap();
+        let cached = cached_catalog(&db).unwrap().models;
+        assert_eq!(cached[0].id, "cloudflare/clef-flash");
+        assert!(cached.iter().find(|m| m.id == "openai/gpt-6-luna-decisions").unwrap().featured);
     }
 
     #[test]

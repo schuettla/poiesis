@@ -903,18 +903,38 @@ pub struct SearchHit {
     pub why: Option<String>,
 }
 
-/// Quote every term so arbitrary user text can't break FTS5 MATCH syntax.
-/// Turn a user/agent query into a safe FTS5 MATCH string: each whitespace token
-/// becomes a quoted phrase. Tokens with no alphanumeric content are dropped —
-/// a quoted phrase of pure punctuation is an FTS5 syntax error, not a no-match.
+/// Words that match nearly every message and say nothing about what is searched.
+const FTS_STOPWORDS: &[&str] = &[
+    "a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "for", "is", "are", "was", "were", "be", "it",
+    "that", "this", "with", "from", "what", "when", "where", "which", "who", "how", "why", "about", "we", "you",
+    "i", "my", "our", "your", "did", "do", "does", "not", "der", "die", "das", "und", "ist", "ein", "eine", "mit",
+    "von", "wie", "was", "nicht", "zu", "im",
+];
+
+/// Turn a user/agent query into a safe FTS5 MATCH string. Each whitespace token
+/// becomes a quoted phrase, so arbitrary text can't break MATCH syntax; tokens
+/// with no alphanumeric content are dropped (a quoted phrase of pure punctuation
+/// is an FTS5 syntax error, not a no-match).
+///
+/// The terms are joined with OR: a query of six words finds the message that has
+/// four of them, and `ORDER BY rank` (bm25) still puts the one with all six
+/// first. With AND, one word the message happens not to use hid it. Stopwords
+/// are dropped unless they are all there is.
+///
 /// Returns `""` when nothing usable remains, which callers treat as no hits.
 fn fts_escape(q: &str) -> String {
-    q.split_whitespace()
+    let terms: Vec<String> = q
+        .split_whitespace()
         .map(|t| t.replace('"', ""))
         .filter(|t| t.chars().any(|c| c.is_alphanumeric()))
-        .map(|t| format!("\"{t}\""))
-        .collect::<Vec<_>>()
-        .join(" ")
+        .collect();
+    let is_stop = |t: &String| {
+        let w = t.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+        FTS_STOPWORDS.contains(&w.as_str())
+    };
+    let kept: Vec<&String> = terms.iter().filter(|t| !is_stop(t)).collect();
+    let chosen: Vec<&String> = if kept.is_empty() { terms.iter().collect() } else { kept };
+    chosen.iter().map(|t| format!("\"{t}\"")).collect::<Vec<_>>().join(" OR ")
 }
 
 pub fn now_ms() -> i64 {
@@ -1652,6 +1672,13 @@ impl Db {
     }
 
     /// Pin (or unpin) a conversation to workspace mode.
+    /// `PICK-3`: the chat's own model; `None` clears it.
+    pub fn set_conversation_model(&self, id: &str, model_id: Option<&str>) -> Result<(), DbError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE conversations SET model_id = ?2 WHERE id = ?1", params![id, model_id])?;
+        Ok(())
+    }
+
     pub fn set_conversation_workspace(&self, id: &str, workspace: bool) -> Result<(), DbError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
@@ -6610,6 +6637,33 @@ mod tests {
         // Raw user text must not break MATCH syntax (fts_escape).
         assert!(db.search_messages_fts("what about \"ZFS\" ?", 5).is_ok());
         assert!(db.search_messages_fts("NOT (broken", 5).unwrap().is_empty());
+    }
+
+    /// A query with a word the message does not use still finds it, and the message
+    /// that has more of the words comes first.
+    #[test]
+    fn a_search_finds_what_matches_some_of_the_words_best_first() {
+        let db = Db::open_in_memory().unwrap();
+        let a = db.create_conversation("NAS build", None, false).unwrap();
+        let b = db.create_conversation("Backups", None, false).unwrap();
+        for (conv, text) in [(&a, "we settled on ZFS mirrored vdevs for the NAS"), (&b, "the NAS backs up nightly")] {
+            let m = NewMessage {
+                role: "user".into(),
+                content: text.into(),
+                model_name: None,
+                model_provenance: None,
+                steps_json: None,
+                attachments: Vec::new(),
+            };
+            db.append_message(&conv.id, &m).unwrap();
+        }
+        // "decided" is in neither message: with every word required, nothing came back.
+        let hits = db.search_messages_fts("what we decided about ZFS on the NAS", 5).unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].title, "NAS build", "ZFS and NAS beat NAS alone");
+        // Only stopwords: they are searched for rather than nothing.
+        assert_eq!(fts_escape("what about"), "\"what\" OR \"about\"");
+        assert_eq!(fts_escape("the ZFS pool"), "\"ZFS\" OR \"pool\"");
     }
 
     /// SEM-UI-4: "last surfaced" is tracked per collection+entry and updates

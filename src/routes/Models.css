@@ -752,3 +752,25 @@
 .catalog-row .model-row-details {
   padding-left: 6px;
 }
+
+/* `PICK-4`: Auto and its three choices, above the chat favorites. */
+.auto-row {
+  border-top: 1px solid var(--paper-edge);
+}
+.auto-choices {
+  padding: 8px 6px 10px 23px;
+  border-bottom: 1px solid var(--paper-edge);
+}
+.auto-choice {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 320px) 70px;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+}
+.auto-score {
+  font-size: var(--fs-footnote);
+  color: var(--ink-faint);
+}

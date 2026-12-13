@@ -19,6 +19,7 @@ import {
 } from "../lib/api";
 import { useAppStore, READING_SCALES, MESSAGE_FONTS, CHAT_WIDTHS, type PlanMode } from "../lib/store";
 import Select from "../components/Select/Select";
+import { DETAIL_LEVELS, detailLevel } from "../lib/detail";
 import { spaceModelName } from "../components/Embedding/folderReading";
 import SoulEditor from "../components/Personas/SoulEditor";
 import NotifyWaiting from "../components/Waiting/NotifyWaiting";
@@ -205,6 +206,52 @@ function PlanFirst() {
   );
 }
 
+/** How much the chat shows, in steps from the messages alone to everything there is. */
+function ChatDetail() {
+  const level = useAppStore(detailLevel);
+  const setDetail = useAppStore((s) => s.setDetail);
+  const resetFirstTimeExplanations = useAppStore((s) => s.resetFirstTimeExplanations);
+
+  const at = DETAIL_LEVELS.findIndex((l) => l.id === level);
+  const last = DETAIL_LEVELS.length - 1;
+
+  return (
+    <section className="setting-block">
+      <h2 className="setting-title">Chat detail</h2>
+      <p className="setting-help">
+        How much I show around the messages. Your messages and my answers always stay.
+      </p>
+      <div className="detail-slider" style={{ "--fill": at / last } as React.CSSProperties}>
+        <div className="detail-track" aria-hidden="true">
+          {DETAIL_LEVELS.map((l, i) => (
+            <span key={l.id} className={i <= at ? "on" : ""} style={{ left: `${(i / last) * 100}%` }} />
+          ))}
+        </div>
+        <input
+          type="range"
+          aria-label="Chat detail"
+          aria-valuetext={DETAIL_LEVELS[at].label}
+          min={0}
+          max={last}
+          step={1}
+          value={at}
+          onChange={(e) => setDetail(DETAIL_LEVELS[Number(e.target.value)].id)}
+        />
+      </div>
+      <p className="detail-says">
+        <strong>{DETAIL_LEVELS[at].label}:</strong> {DETAIL_LEVELS[at].says}
+      </p>
+      {level === "everything" && (
+        <div className="setting-actions">
+          <button className="btn-text" onClick={() => resetFirstTimeExplanations()}>
+            Explain things to me again
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function Settings() {
   const setView = useAppStore((s) => s.setView);
   const openPersonas = useAppStore((s) => s.openPersonas);
@@ -223,8 +270,6 @@ export default function Settings() {
   const autoCompact = useAppStore((s) => s.autoCompact);
   const setAutoCompact = useAppStore((s) => s.setAutoCompact);
   const expert = useAppStore((s) => s.expert);
-  const setExpert = useAppStore((s) => s.setExpert);
-  const resetFirstTimeExplanations = useAppStore((s) => s.resetFirstTimeExplanations);
 
   useEffect(() => {
     if (!inTauri()) return;
@@ -275,34 +320,17 @@ export default function Settings() {
 
         {inTauri() && <PlanFirst />}
 
-        <section className="setting-block">
-          <h2 className="setting-title">Interface</h2>
-          <p className="setting-help">
-            Poiesis Agent arrives with everything switched on but most of the machinery out of sight.
-          </p>
-          <label className="toggle-line">
-            <input
-              type="checkbox"
-              checked={expert}
-              onChange={(e) => setExpert(e.target.checked)}
-            />
-            <span>
-              Show me everything — every engine, every control, every setting I usually keep out
-              of your way
-            </span>
-          </label>
-          {/* `TEAM-21`: the one notification there is. */}
-          {inTauri() && <NotifyWaiting />}
-          {/* `REM-UI-2`: staying in the tray, and starting at sign-in, so a phone can reach me. */}
-          {inTauri() && <StayAlive />}
-          {expert && (
-            <div className="setting-actions">
-              <button className="btn-text" onClick={() => resetFirstTimeExplanations()}>
-                Explain things to me again
-              </button>
-            </div>
-          )}
-        </section>
+        <ChatDetail />
+
+        {inTauri() && (
+          <section className="setting-block">
+            <h2 className="setting-title">Interface</h2>
+            {/* `TEAM-21`: the one notification there is. */}
+            <NotifyWaiting />
+            {/* `REM-UI-2`: staying in the tray, and starting at sign-in, so a phone can reach me. */}
+            <StayAlive />
+          </section>
+        )}
 
         <section className="setting-block">
           <h2 className="setting-title">Theme</h2>

@@ -58,6 +58,75 @@
   color: var(--ok);
 }
 
+/* Chat detail: a stepped slider, ink up to the thumb, a dot at each stop. The
+   thumb is the voice speed slider's. `--fill` is 0 to 1. */
+.detail-slider {
+  position: relative;
+  max-width: 420px;
+  height: 20px;
+}
+/* The track ends half a thumb in from each side, where the thumb's centre stops. */
+.detail-track {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 8px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    to right,
+    var(--ink) calc(var(--fill) * 100%),
+    var(--paper-edge) calc(var(--fill) * 100%)
+  );
+}
+.detail-track span {
+  position: absolute;
+  top: -2px;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  border-radius: 50%;
+  background: var(--paper-edge-2);
+}
+.detail-track span.on {
+  background: var(--ink);
+}
+.detail-slider input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.detail-slider input::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ink);
+  border: 3px solid var(--paper);
+  box-shadow: 0 0 0 1px var(--ink), var(--shadow-xs);
+}
+.detail-slider input:focus-visible {
+  outline: none;
+}
+.detail-slider input:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 1px var(--ink), var(--ring);
+}
+.detail-says {
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  color: var(--ink-muted);
+  margin: 8px 0 0;
+  line-height: 1.55;
+}
+.detail-says strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 /* cloud provider key entry (Phase 7) */
 .provider-row {
   border-top: 1px solid var(--paper-edge-2);

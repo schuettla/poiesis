@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useSelectedModel } from "../../lib/store";
+import { useAppStore, useSelectedModel } from "../../lib/store";
+import { LEVEL_EFFORT, LEVEL_NAMES, chatLevel, chatNeedsPick } from "../../lib/autoModel";
 import { isMediaModel } from "../../lib/modelPrefs";
 import { ModelList } from "../ModelPicker/ModelPicker";
 import { ChevronIcon } from "../Icons/Icons";
@@ -45,7 +46,23 @@ export default function ModelControl({
 }) {
   const selected = useSelectedModel();
   const media = isMediaModel(selected);
-  const { current, standing, chipped, choose } = useEffort(effortChip, onEffortPick);
+  // `PICK-6`: a chat Auto has not chosen for yet says so. It does not change while typing.
+  const auto = useAppStore((s) =>
+    chatNeedsPick(s.conversations.find((c) => c.id === s.activeConversationId), s.modelPrefs, s.personas)
+  );
+  const name = auto && !media ? "Auto" : selected.name;
+  // `PICK-7`: in a chat Auto chose for, its level sets the effort until the person sets one.
+  const convId = useAppStore((s) => s.activeConversationId);
+  const level = useAppStore((s) =>
+    convId && !s.effortByHand.includes(convId) ? chatLevel(s.conversations.find((c) => c.id === convId)) : null
+  );
+  const markEffortByHand = useAppStore((s) => s.markEffortByHand);
+  const autoEffort = (level && LEVEL_EFFORT[level]) || undefined;
+  const { current, standing, chipped, choose } = useEffort(effortChip ?? autoEffort, () => {
+    onEffortPick?.();
+    if (autoEffort && convId) markEffortByHand(convId);
+  });
+  const byAuto = !!chipped && !effortChip && !!autoEffort;
   const usage = useContextUsage(draft);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -67,7 +84,7 @@ export default function ModelControl({
   }, [open]);
 
   const showRing = !!usage && usage.fill >= 0.5;
-  const effortLabel = `${current.label}${chipped ? " (just this message)" : ""}`;
+  const effortLabel = `${current.label}${byAuto ? " (set by Auto)" : chipped ? " (just this message)" : ""}`;
 
   return (
     <div className="model-control" ref={ref}>
@@ -75,9 +92,9 @@ export default function ModelControl({
         className="mc-trigger"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Model: ${selected.name}${media ? "" : `, ${effortLabel}`}${showRing ? `, context ${usage!.label}` : ""}`}
+        aria-label={`Model: ${name}${media ? "" : `, ${effortLabel}`}${showRing ? `, context ${usage!.label}` : ""}`}
         title={[
-          `Model: ${selected.name}`,
+          `Model: ${name}`,
           media ? null : `Effort: ${effortLabel}`,
           usage ? `Context: ${usage.label}` : null,
         ]
@@ -86,8 +103,14 @@ export default function ModelControl({
         onClick={() => setOpen((o) => !o)}
       >
         {showRing && <Ring fill={usage!.fill} />}
-        <span className={`provenance-dot ${selected.provenance}`} aria-hidden="true" />
-        <span className="mc-model">{selected.name}</span>
+        {name === selected.name ? (
+          <span className={`provenance-dot ${selected.provenance}`} aria-hidden="true" />
+        ) : (
+          <span className="auto-glyph" aria-hidden="true">
+            ✦
+          </span>
+        )}
+        <span className="mc-model">{name}</span>
         {!media && (
           <span className="mc-effort">
             {current.label}
@@ -102,7 +125,7 @@ export default function ModelControl({
       {open && (
         <div className="mc-panel" role="dialog" aria-label="Model, effort and context">
           <div className="mc-list" role="listbox" aria-label="Choose a model">
-            <ModelList onDone={() => setOpen(false)} />
+            <ModelList onDone={() => setOpen(false)} auto />
           </div>
 
           {/* Hidden for an image or video model: there is nothing to think about. */}
@@ -111,7 +134,11 @@ export default function ModelControl({
               <div className="mc-section-head">
                 <span>Effort</span>
                 <span className="mc-section-hint">
-                  {chipped ? `Just this message · default ${standing.label.toLowerCase()}` : current.hint}
+                  {byAuto && level
+                    ? `Set by Auto for ${LEVEL_NAMES[level]} · your default ${standing.label.toLowerCase()}`
+                    : chipped
+                      ? `Just this message · default ${standing.label.toLowerCase()}`
+                      : current.hint}
                 </span>
               </div>
               <div className="mc-efforts" role="radiogroup" aria-label="Effort">

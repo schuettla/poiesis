@@ -14,7 +14,7 @@ import {
 } from "../lib/api";
 import { useAppStore } from "../lib/store";
 import type { Model } from "../lib/types";
-import { isMediaModel, isChatModel, favoriteTabOf, defaultFor, type FavoriteTab } from "../lib/modelPrefs";
+import { isMediaModel, isChatModel, favoriteTabOf, type FavoriteTab } from "../lib/modelPrefs";
 import { classifyModelLink, noGgufMessage } from "../lib/addLink";
 import { cardSize, downloadMb } from "../lib/firstSteps";
 import {
@@ -26,6 +26,7 @@ import {
   StarButton,
   capabilityChips,
   hasTierControls,
+  isShownDefault,
   useFocusedRow,
   useUseModel,
 } from "../components/Models/ModelRows";
@@ -39,6 +40,7 @@ import {
   type ImageLibrary,
 } from "../components/ImageModels/ImageModels";
 import ConfirmDialog from "../components/Confirm/ConfirmDialog";
+import AutoRow from "../components/Models/AutoRow";
 import { DecisionModelGroup } from "../components/DecisionModel/DecisionModel";
 import EmbeddingModels from "../components/Embedding/EmbeddingModels";
 import AddModels, { type Door } from "../components/Models/AddModels";
@@ -258,7 +260,7 @@ export default function Models() {
           />
         )}
 
-        <FavoritesSection tab={tab} models={favoriteModels} />
+        <FavoritesSection tab={tab} models={favoriteModels} lead={tab === "chat" && inTauri() && <AutoRow />} />
 
         {/* On this PC */}
         {showLocal && tab === "chat" && chatLibrary.length > 0 && (
@@ -367,7 +369,7 @@ function LocalRow({
   const use = useUseModel();
   const [open, setOpen] = useState(false);
   const { focused, ref } = useFocusedRow(model, setOpen);
-  const isDefault = defaultFor(prefs, favoriteTabOf(model)) === model.id;
+  const isDefault = isShownDefault(prefs, model.id, favoriteTabOf(model));
   const active = model.id === selectedModelId;
   const setVisionFile = useAppStore((s) => s.setModelVisionFile);
   const fetchVisionFile = useAppStore((s) => s.fetchVisionFile);

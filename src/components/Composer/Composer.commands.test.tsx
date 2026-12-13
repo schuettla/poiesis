@@ -390,7 +390,7 @@ describe("settings on the rows", () => {
     const picks = Array.from(container.querySelectorAll<HTMLElement>(".command-menu-choice")).map(
       (c) => c.textContent
     );
-    expect(picks).toEqual(["Alpha", "Beta"]);
+    expect(picks).toEqual(["Auto", "Alpha", "Beta"]);
     expect(container.querySelectorAll(".command-menu-check")).toHaveLength(1);
     const beta = Array.from(container.querySelectorAll<HTMLElement>('[role="option"]')).find((o) =>
       o.textContent?.startsWith("Beta")

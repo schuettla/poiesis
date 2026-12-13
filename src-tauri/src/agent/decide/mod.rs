@@ -30,7 +30,8 @@
 //! and whether a login or a captcha hands the browser to the person (`USE-11`);
 //! `toolgate` how risky and how asked-for a tool call is before it runs, and
 //! whether a connector tool sends (`USE-12`); `typing` what the composer says about a
-//! message while it is typed, and the answers the send reuses (`SEE-3`).
+//! message while it is typed, and the answers the send reuses (`SEE-3`); `modelpick`
+//! how hard the first message of a chat is, so that Auto can give it a model (`PICK-1`).
 //! The `classify` tool (`USE-9`) is `agent::classify`; it asks
 //! `Purpose::Classify` here, and the check of an answer is `agent::verify`.
 
@@ -46,6 +47,8 @@ pub mod lane;
 pub mod local;
 pub mod loopctl;
 pub mod mailtriage;
+pub mod memcheck;
+pub mod modelpick;
 pub mod outcomes;
 pub mod pagecheck;
 pub mod policy;
@@ -227,6 +230,10 @@ impl Opts<'_> {
     /// of an answer (`SEE-1`) carries its run and counts apart, so a deep check started in
     /// the same chat while it runs never resets its counts, nor it the deep check's.
     pub(crate) fn count_key(&self, purpose: Purpose) -> Option<String> {
+        // `PICK-1`: asked before the turn it is about begins, so it counts against none.
+        if purpose == Purpose::ModelPick {
+            return None;
+        }
         let conversation = self.conversation_id?;
         Some(match (purpose.is_check(), self.run_id) {
             (true, Some(_)) => format!("{conversation}{AUTO_CHECK_KEY}"),
@@ -806,7 +813,7 @@ mod tests {
         let db = app.state::<Db>();
         let rows = db.decisions_recent(5, None).unwrap();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].model, "cloudflare/clef-flash", "keyed by the pinned model, not a file");
+        assert_eq!(rows[0].model, cloud::DEFAULT_MODEL, "keyed by the pinned model, not a file");
         assert_eq!(rows[0].backend, "openrouter:cloudflare/clef-flash@DeepInfra");
         let usage = db.decision_usage_since(0).unwrap();
         assert_eq!((usage[0].backend.as_str(), usage[0].count), ("openrouter", 1));

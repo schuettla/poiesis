@@ -1,0 +1,183 @@
+{
+ "notes": [
+  {
+   "name": "prefers-dark-mode",
+   "description": "Prefers dark mode in all apps"
+  },
+  {
+   "name": "lives-in-hamburg",
+   "description": "Lives in Hamburg"
+  },
+  {
+   "name": "prefers-concise-answers",
+   "description": "Prefers short, direct answers"
+  },
+  {
+   "name": "uses-windows-11",
+   "description": "Uses Windows 11"
+  },
+  {
+   "name": "daughter-name-lena",
+   "description": "Daughter is called Lena"
+  },
+  {
+   "name": "vegetarian",
+   "description": "Is vegetarian"
+  },
+  {
+   "name": "allergic-to-nuts",
+   "description": "Allergic to nuts"
+  },
+  {
+   "name": "timezone-cet",
+   "description": "Timezone is CET"
+  },
+  {
+   "name": "works-at-siemens",
+   "description": "Works at Siemens"
+  },
+  {
+   "name": "editor-vscode",
+   "description": "Uses VS Code"
+  },
+  {
+   "name": "deadline-dec-20",
+   "description": "Project deadline Dec 20"
+  },
+  {
+   "name": "dog-name-rex",
+   "description": "Dog is called Rex"
+  },
+  {
+   "name": "likes-hiking",
+   "description": "Likes hiking"
+  },
+  {
+   "name": "project-poiesis-tauri",
+   "description": "Poiesis uses Tauri"
+  },
+  {
+   "name": "uses-python-scripts",
+   "description": "Uses Python for scripts"
+  },
+  {
+   "name": "prefers-german-replies",
+   "description": "Wants replies in German"
+  },
+  {
+   "name": "mag-kaffee",
+   "description": "Mag Kaffee am Morgen"
+  }
+ ],
+ "messages": [
+  {
+   "text": "Can you suggest a restaurant for tonight?",
+   "relevant": [
+    "allergic-to-nuts",
+    "lives-in-hamburg",
+    "vegetarian"
+   ]
+  },
+  {
+   "text": "What should I cook for dinner this weekend?",
+   "relevant": [
+    "allergic-to-nuts",
+    "vegetarian"
+   ]
+  },
+  {
+   "text": "Plan a day trip for this Saturday",
+   "relevant": [
+    "likes-hiking",
+    "lives-in-hamburg"
+   ]
+  },
+  {
+   "text": "Write a birthday card for my daughter",
+   "relevant": [
+    "daughter-name-lena"
+   ]
+  },
+  {
+   "text": "Write a script that renames my photos by date",
+   "relevant": [
+    "uses-python-scripts",
+    "uses-windows-11"
+   ]
+  },
+  {
+   "text": "How do I change the theme in my editor?",
+   "relevant": [
+    "editor-vscode",
+    "prefers-dark-mode"
+   ]
+  },
+  {
+   "text": "When is our release due?",
+   "relevant": [
+    "deadline-dec-20"
+   ]
+  },
+  {
+   "text": "What's a good time to call my colleague in New York?",
+   "relevant": [
+    "timezone-cet"
+   ]
+  },
+  {
+   "text": "My dog keeps barking at night, any tips?",
+   "relevant": [
+    "dog-name-rex"
+   ]
+  },
+  {
+   "text": "Draft an email to HR asking for a day off",
+   "relevant": [
+    "works-at-siemens"
+   ]
+  },
+  {
+   "text": "Add a settings page to the app",
+   "relevant": [
+    "project-poiesis-tauri"
+   ]
+  },
+  {
+   "text": "Wie wird das Wetter morgen bei mir?",
+   "relevant": [
+    "lives-in-hamburg"
+   ]
+  },
+  {
+   "text": "Kannst du mir ein Rezept für heute Abend vorschlagen?",
+   "relevant": [
+    "allergic-to-nuts",
+    "vegetarian"
+   ]
+  },
+  {
+   "text": "Wann ist die Deadline für das Release?",
+   "relevant": [
+    "deadline-dec-20"
+   ]
+  },
+  {
+   "text": "Was schenke ich meiner Tochter zum Geburtstag?",
+   "relevant": [
+    "daughter-name-lena"
+   ]
+  },
+  {
+   "text": "Explain how a hash map works",
+   "relevant": []
+  },
+  {
+   "text": "thanks, that worked!",
+   "relevant": []
+  },
+  {
+   "text": "What is the capital of Australia?",
+   "relevant": []
+  }
+ ]
+}

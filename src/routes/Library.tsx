@@ -131,7 +131,7 @@ function providerLabelFor(artifact: Artifact): string | undefined {
   }
 }
 
-function ArtifactCard({
+export function ArtifactCard({
   artifact,
   conversationTitle,
   onClick,

@@ -211,6 +211,7 @@ mod tests {
                 prompt_per_mtok: None,
                 output_per_mtok: None,
                 window: None,
+                score: None,
             }],
             ..Catalog::default()
         };

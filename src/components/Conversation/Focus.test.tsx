@@ -9,6 +9,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import AgentRun from "./AgentRun";
 import UserTurn from "./UserTurn";
+import Timeline from "./Timeline";
+import { detailLevel } from "../../lib/detail";
 import { applyControl, controlFor, parseCommandLine, runCommand, commandViews } from "../../lib/commands";
 import { useAppStore } from "../../lib/store";
 import type { Message } from "../../lib/types";
@@ -27,7 +29,7 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
-  useAppStore.setState({ focusMode: false });
+  useAppStore.setState({ focusMode: false, openSteps: false, expert: false });
 });
 
 afterEach(() => {
@@ -64,6 +66,37 @@ describe("/focus as a switch", () => {
     expect(useAppStore.getState().focusMode).toBe(false);
     const bad = await runCommand(parseCommandLine("/focus maybe", views)!, useAppStore.getState());
     expect(bad.kind).toBe("error");
+  });
+});
+
+describe("chat detail", () => {
+  const level = () => detailLevel(useAppStore.getState());
+
+  it("starts at Standard and each stop sets its switches", () => {
+    expect(level()).toBe("standard");
+    for (const id of ["focus", "detailed", "everything", "standard"] as const) {
+      useAppStore.getState().setDetail(id);
+      expect(level()).toBe(id);
+      expect(useAppStore.getState().expert).toBe(id === "everything");
+    }
+  });
+
+  it("leaving /focus goes back to the stop it was on", async () => {
+    useAppStore.getState().setDetail("everything");
+    await applyControl("focus", "on", useAppStore.getState());
+    expect(level()).toBe("focus");
+    await applyControl("focus", "off", useAppStore.getState());
+    expect(level()).toBe("everything");
+  });
+
+  it("opens the steps from Detailed up, not before", () => {
+    const steps = [{ id: "s1", verb: "Read", target: "a.txt", status: "done" }] as NonNullable<Message["steps"]>;
+    render(<Timeline steps={steps} />);
+    expect(container.querySelector(".timeline-rows")).toBeNull();
+    act(() => useAppStore.getState().setDetail("detailed"));
+    expect(container.querySelector(".timeline-rows")).not.toBeNull();
+    act(() => useAppStore.getState().setDetail("everything"));
+    expect(container.querySelector(".timeline-rows")).not.toBeNull();
   });
 });
 

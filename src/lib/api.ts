@@ -2845,8 +2845,11 @@ export interface CalibrationReport {
   new_labels: number;
 }
 
+/** One row of the "Calibrate now" run. `done` and `total` count the whole run; `label`
+ * is the question being measured. */
 export interface CalibrateProgress {
   purpose: string;
+  label: string;
   done: number;
   total: number;
 }
@@ -2915,6 +2918,8 @@ export const receiptWrong = (decisionId: string, value?: string) =>
 /** `SEE-2`: the strip's Start, for a decision engine that is not running. */
 export const decideStart = () => invoke<void>("decide_start_cmd");
 export const decideCalibration = () => invoke<CalibrationReport[]>("decide_calibration_cmd");
+/** Whether the last "Calibrate now" stopped before its end; the next one continues it. */
+export const decideCalibrationUnfinished = () => invoke<boolean>("decide_calibration_unfinished_cmd");
 export function calibrateDecide(onProgress: (p: CalibrateProgress) => void): Promise<CalibrationReport[]> {
   const ch = new Channel<CalibrateProgress>();
   ch.onmessage = onProgress;
@@ -2997,6 +3002,25 @@ export const decideCloudSelect = (slug: string) => invoke<void>("decide_cloud_se
 export const setDecideBackend = (backend: "local" | "cloud") => invoke<void>("set_decide_backend_cmd", { backend });
 export const setDecidePurposeCloud = (purpose: string, allow: boolean) =>
   invoke<void>("set_decide_purpose_cloud_cmd", { purpose, allow });
+/** `PICK-2`: how hard a chat's first message is. No `level` means it could not choose. */
+export interface ModelPick {
+  level: "quick" | "everyday" | "deep" | null;
+  /** Whether the pick is kept for the chat. */
+  sure: boolean;
+  decision: string | null;
+}
+/** `later`: a message in a chat under way, asked to see whether it got harder (`PICK-7`). */
+export const pickModel = (conversationId: string, text: string, files: number, pictures: boolean, later = false) =>
+  invoke<ModelPick>("pick_model_cmd", { conversationId, text, files, pictures, later });
+export const modelPickWarm = () => invoke<void>("model_pick_warm_cmd");
+/** `PICK-6`: whether Auto can be asked: no decision model, one too slow to answer in time
+ * (on this computer, off the graphics card), or ready. */
+export type PickReady = "none" | "slow" | "ready";
+export const modelPickReady = () => invoke<PickReady>("model_pick_ready_cmd");
+export const modelPickLabel = (decisionId: string, tooWeak: boolean) =>
+  invoke<void>("model_pick_label_cmd", { decisionId, tooWeak });
+export const setConversationModel = (id: string, modelId: string | null) =>
+  invoke<void>("set_conversation_model_cmd", { id, modelId });
 export const decideCloudStatus = () => invoke<CloudDecisionStatus>("decide_cloud_status_cmd");
 export const decideUsage = (days: number) => invoke<DecisionUsageRow[]>("decide_usage_cmd", { days });
 
@@ -3353,6 +3377,8 @@ export interface CloudModel {
   /** USD per million tokens, when known (`MOD-5`). Null is unknown, not free. */
   prompt_per_mtok: number | null;
   output_per_mtok: number | null;
+  /** `PICK-4`: OpenRouter's intelligence score, where it gives one. */
+  score?: number | null;
   /** `TIER-3`: tokens the model can hold, when known, and its tier. */
   window?: number | null;
   tier?: ModelTier;

@@ -1,0 +1,52 @@
+{"id": "rv-01", "message": "Can you suggest a restaurant for tonight?", "note": "allergic-to-nuts", "others": ["timezone-cet", "works-at-siemens", "editor-vscode", "deadline-dec-20"], "expect": "yes"}
+{"id": "rv-02", "message": "Can you suggest a restaurant for tonight?", "note": "lives-in-hamburg", "others": ["prefers-concise-answers", "uses-windows-11", "daughter-name-lena", "vegetarian"], "expect": "yes"}
+{"id": "rv-03", "message": "Can you suggest a restaurant for tonight?", "note": "vegetarian", "others": ["allergic-to-nuts", "timezone-cet", "works-at-siemens", "editor-vscode"], "expect": "yes"}
+{"id": "rv-04", "message": "Can you suggest a restaurant for tonight?", "note": "dog-name-rex", "others": ["likes-hiking", "project-poiesis-tauri", "uses-python-scripts", "prefers-german-replies"], "expect": "no"}
+{"id": "rv-05", "message": "Can you suggest a restaurant for tonight?", "note": "timezone-cet", "others": ["works-at-siemens", "editor-vscode", "deadline-dec-20", "dog-name-rex"], "expect": "no"}
+{"id": "rv-06", "message": "What should I cook for dinner this weekend?", "note": "allergic-to-nuts", "others": ["timezone-cet", "works-at-siemens", "editor-vscode", "deadline-dec-20"], "expect": "yes"}
+{"id": "rv-07", "message": "What should I cook for dinner this weekend?", "note": "vegetarian", "others": ["allergic-to-nuts", "timezone-cet", "works-at-siemens", "editor-vscode"], "expect": "yes"}
+{"id": "rv-08", "message": "What should I cook for dinner this weekend?", "note": "mag-kaffee", "others": ["prefers-dark-mode", "lives-in-hamburg", "prefers-concise-answers", "uses-windows-11"], "expect": "no"}
+{"id": "rv-09", "message": "What should I cook for dinner this weekend?", "note": "uses-windows-11", "others": ["daughter-name-lena", "vegetarian", "allergic-to-nuts", "timezone-cet"], "expect": "no"}
+{"id": "rv-10", "message": "Plan a day trip for this Saturday", "note": "likes-hiking", "others": ["project-poiesis-tauri", "uses-python-scripts", "prefers-german-replies", "mag-kaffee"], "expect": "yes"}
+{"id": "rv-11", "message": "Plan a day trip for this Saturday", "note": "lives-in-hamburg", "others": ["prefers-concise-answers", "uses-windows-11", "daughter-name-lena", "vegetarian"], "expect": "yes"}
+{"id": "rv-12", "message": "Plan a day trip for this Saturday", "note": "uses-windows-11", "others": ["daughter-name-lena", "vegetarian", "allergic-to-nuts", "timezone-cet"], "expect": "no"}
+{"id": "rv-13", "message": "Plan a day trip for this Saturday", "note": "deadline-dec-20", "others": ["dog-name-rex", "likes-hiking", "project-poiesis-tauri", "uses-python-scripts"], "expect": "no"}
+{"id": "rv-14", "message": "Write a birthday card for my daughter", "note": "daughter-name-lena", "others": ["vegetarian", "allergic-to-nuts", "timezone-cet", "works-at-siemens"], "expect": "yes"}
+{"id": "rv-15", "message": "Write a birthday card for my daughter", "note": "dog-name-rex", "others": ["likes-hiking", "project-poiesis-tauri", "uses-python-scripts", "prefers-german-replies"], "expect": "no"}
+{"id": "rv-16", "message": "Write a birthday card for my daughter", "note": "works-at-siemens", "others": ["editor-vscode", "deadline-dec-20", "dog-name-rex", "likes-hiking"], "expect": "no"}
+{"id": "rv-17", "message": "Write a script that renames my photos by date", "note": "uses-python-scripts", "others": ["prefers-german-replies", "mag-kaffee", "prefers-dark-mode", "lives-in-hamburg"], "expect": "yes"}
+{"id": "rv-18", "message": "Write a script that renames my photos by date", "note": "uses-windows-11", "others": ["daughter-name-lena", "vegetarian", "allergic-to-nuts", "timezone-cet"], "expect": "yes"}
+{"id": "rv-19", "message": "Write a script that renames my photos by date", "note": "project-poiesis-tauri", "others": ["uses-python-scripts", "prefers-german-replies", "mag-kaffee", "prefers-dark-mode"], "expect": "no"}
+{"id": "rv-20", "message": "Write a script that renames my photos by date", "note": "likes-hiking", "others": ["project-poiesis-tauri", "uses-python-scripts", "prefers-german-replies", "mag-kaffee"], "expect": "no"}
+{"id": "rv-21", "message": "How do I change the theme in my editor?", "note": "editor-vscode", "others": ["deadline-dec-20", "dog-name-rex", "likes-hiking", "project-poiesis-tauri"], "expect": "yes"}
+{"id": "rv-22", "message": "How do I change the theme in my editor?", "note": "prefers-dark-mode", "others": ["lives-in-hamburg", "prefers-concise-answers", "uses-windows-11", "daughter-name-lena"], "expect": "yes"}
+{"id": "rv-23", "message": "How do I change the theme in my editor?", "note": "likes-hiking", "others": ["project-poiesis-tauri", "uses-python-scripts", "prefers-german-replies", "mag-kaffee"], "expect": "no"}
+{"id": "rv-24", "message": "How do I change the theme in my editor?", "note": "vegetarian", "others": ["allergic-to-nuts", "timezone-cet", "works-at-siemens", "editor-vscode"], "expect": "no"}
+{"id": "rv-25", "message": "When is our release due?", "note": "deadline-dec-20", "others": ["dog-name-rex", "likes-hiking", "project-poiesis-tauri", "uses-python-scripts"], "expect": "yes"}
+{"id": "rv-26", "message": "When is our release due?", "note": "works-at-siemens", "others": ["editor-vscode", "deadline-dec-20", "dog-name-rex", "likes-hiking"], "expect": "no"}
+{"id": "rv-27", "message": "When is our release due?", "note": "dog-name-rex", "others": ["likes-hiking", "project-poiesis-tauri", "uses-python-scripts", "prefers-german-replies"], "expect": "no"}
+{"id": "rv-28", "message": "What's a good time to call my colleague in New York?", "note": "timezone-cet", "others": ["works-at-siemens", "editor-vscode", "deadline-dec-20", "dog-name-rex"], "expect": "yes"}
+{"id": "rv-29", "message": "What's a good time to call my colleague in New York?", "note": "vegetarian", "others": ["allergic-to-nuts", "timezone-cet", "works-at-siemens", "editor-vscode"], "expect": "no"}
+{"id": "rv-30", "message": "My dog keeps barking at night, any tips?", "note": "dog-name-rex", "others": ["likes-hiking", "project-poiesis-tauri", "uses-python-scripts", "prefers-german-replies"], "expect": "yes"}
+{"id": "rv-31", "message": "My dog keeps barking at night, any tips?", "note": "vegetarian", "others": ["allergic-to-nuts", "timezone-cet", "works-at-siemens", "editor-vscode"], "expect": "no"}
+{"id": "rv-32", "message": "My dog keeps barking at night, any tips?", "note": "daughter-name-lena", "others": ["vegetarian", "allergic-to-nuts", "timezone-cet", "works-at-siemens"], "expect": "no"}
+{"id": "rv-33", "message": "Draft an email to HR asking for a day off", "note": "works-at-siemens", "others": ["editor-vscode", "deadline-dec-20", "dog-name-rex", "likes-hiking"], "expect": "yes"}
+{"id": "rv-34", "message": "Draft an email to HR asking for a day off", "note": "likes-hiking", "others": ["project-poiesis-tauri", "uses-python-scripts", "prefers-german-replies", "mag-kaffee"], "expect": "no"}
+{"id": "rv-35", "message": "Add a settings page to the app", "note": "project-poiesis-tauri", "others": ["uses-python-scripts", "prefers-german-replies", "mag-kaffee", "prefers-dark-mode"], "expect": "yes"}
+{"id": "rv-36", "message": "Add a settings page to the app", "note": "dog-name-rex", "others": ["likes-hiking", "project-poiesis-tauri", "uses-python-scripts", "prefers-german-replies"], "expect": "no"}
+{"id": "rv-37", "message": "Wie wird das Wetter morgen bei mir?", "note": "lives-in-hamburg", "others": ["prefers-concise-answers", "uses-windows-11", "daughter-name-lena", "vegetarian"], "expect": "yes"}
+{"id": "rv-38", "message": "Wie wird das Wetter morgen bei mir?", "note": "mag-kaffee", "others": ["prefers-dark-mode", "lives-in-hamburg", "prefers-concise-answers", "uses-windows-11"], "expect": "no"}
+{"id": "rv-39", "message": "Wie wird das Wetter morgen bei mir?", "note": "uses-python-scripts", "others": ["prefers-german-replies", "mag-kaffee", "prefers-dark-mode", "lives-in-hamburg"], "expect": "no"}
+{"id": "rv-40", "message": "Kannst du mir ein Rezept für heute Abend vorschlagen?", "note": "allergic-to-nuts", "others": ["timezone-cet", "works-at-siemens", "editor-vscode", "deadline-dec-20"], "expect": "yes"}
+{"id": "rv-41", "message": "Kannst du mir ein Rezept für heute Abend vorschlagen?", "note": "vegetarian", "others": ["allergic-to-nuts", "timezone-cet", "works-at-siemens", "editor-vscode"], "expect": "yes"}
+{"id": "rv-42", "message": "Kannst du mir ein Rezept für heute Abend vorschlagen?", "note": "deadline-dec-20", "others": ["dog-name-rex", "likes-hiking", "project-poiesis-tauri", "uses-python-scripts"], "expect": "no"}
+{"id": "rv-43", "message": "Wann ist die Deadline für das Release?", "note": "deadline-dec-20", "others": ["dog-name-rex", "likes-hiking", "project-poiesis-tauri", "uses-python-scripts"], "expect": "yes"}
+{"id": "rv-44", "message": "Wann ist die Deadline für das Release?", "note": "vegetarian", "others": ["allergic-to-nuts", "timezone-cet", "works-at-siemens", "editor-vscode"], "expect": "no"}
+{"id": "rv-45", "message": "Was schenke ich meiner Tochter zum Geburtstag?", "note": "daughter-name-lena", "others": ["vegetarian", "allergic-to-nuts", "timezone-cet", "works-at-siemens"], "expect": "yes"}
+{"id": "rv-46", "message": "Was schenke ich meiner Tochter zum Geburtstag?", "note": "works-at-siemens", "others": ["editor-vscode", "deadline-dec-20", "dog-name-rex", "likes-hiking"], "expect": "no"}
+{"id": "rv-47", "message": "Explain how a hash map works", "note": "dog-name-rex", "others": ["likes-hiking", "project-poiesis-tauri", "uses-python-scripts", "prefers-german-replies"], "expect": "no"}
+{"id": "rv-48", "message": "Explain how a hash map works", "note": "lives-in-hamburg", "others": ["prefers-concise-answers", "uses-windows-11", "daughter-name-lena", "vegetarian"], "expect": "no"}
+{"id": "rv-49", "message": "thanks, that worked!", "note": "deadline-dec-20", "others": ["dog-name-rex", "likes-hiking", "project-poiesis-tauri", "uses-python-scripts"], "expect": "no"}
+{"id": "rv-50", "message": "thanks, that worked!", "note": "editor-vscode", "others": ["deadline-dec-20", "dog-name-rex", "likes-hiking", "project-poiesis-tauri"], "expect": "no"}
+{"id": "rv-51", "message": "What is the capital of Australia?", "note": "lives-in-hamburg", "others": ["prefers-concise-answers", "uses-windows-11", "daughter-name-lena", "vegetarian"], "expect": "no"}
+{"id": "rv-52", "message": "What is the capital of Australia?", "note": "timezone-cet", "others": ["works-at-siemens", "editor-vscode", "deadline-dec-20", "dog-name-rex"], "expect": "no"}

@@ -16,6 +16,8 @@ export default function VoiceControl(props: React.ComponentProps<typeof MicButto
   const workspaceMode = useAppStore((s) => s.workspaceMode && s.workspaceShown);
   const live = useVoiceStore((s) => s.floor !== "off");
   const shown = useVoiceStore((s) => s.shown);
+  // A voice conversation lives in a chat; the Start page has none yet.
+  const hasChat = useAppStore((s) => !!s.activeConversationId);
   const back = live && !shown;
   const title = back
     ? "Back to voice. The microphone is on."
@@ -26,15 +28,17 @@ export default function VoiceControl(props: React.ComponentProps<typeof MicButto
   return (
     <>
       <MicButton {...props} />
-      <button
-        className={`icon-btn voice-mode-btn${back ? " on" : ""}`}
-        aria-label={back ? "Back to the voice conversation" : "Voice mode"}
-        title={title}
-        onClick={() => void openVoice()}
-      >
-        <WaveformIcon size={16} />
-        {back && <span className="mic-dot" aria-hidden="true" />}
-      </button>
+      {hasChat && (
+        <button
+          className={`icon-btn voice-mode-btn${back ? " on" : ""}`}
+          aria-label={back ? "Back to the voice conversation" : "Voice mode"}
+          title={title}
+          onClick={() => void openVoice()}
+        >
+          <WaveformIcon size={16} />
+          {back && <span className="mic-dot" aria-hidden="true" />}
+        </button>
+      )}
     </>
   );
 }

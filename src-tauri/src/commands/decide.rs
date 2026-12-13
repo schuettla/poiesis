@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use tauri::ipc::Channel;
 use tauri::{Manager, State};
 
-use crate::agent::decide::policy::{Escalation, Impact, Mode, ALL};
+use crate::agent::decide::policy::{Escalation, Impact, Mode, Purpose, ALL};
 use crate::agent::decide::cloud::{self, CloudModel, CloudStatus, Probe};
-use crate::agent::decide::{outcomes, seed, typing, DecideError};
+use crate::agent::decide::{modelpick, outcomes, seed, typing, DecideError};
 use crate::db::decisions::{DecisionRow, DecisionUsageRow};
 use crate::db::{Db, ModelEntry, NewModelEntry};
 use crate::runtime::decideserver::{
@@ -184,6 +184,115 @@ pub async fn decide_start_cmd(
     Ok(())
 }
 
+/// `PICK-2`: how long a send waits for a cold decision engine. The start itself has no
+/// such limit, and goes on for the next message.
+const COLD_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether the engine on this computer can answer now. A cold one that belongs on the
+/// graphics card is started and given [`COLD_WAIT`]; one on the processor is not waited for.
+async fn local_ready(app: &tauri::AppHandle, mgr: &RuntimeManager, db: &Db, decide: &DecideManager) -> bool {
+    let Some(local) = decideserver::resolve_local(mgr, db).await else { return false };
+    if !decide.running_gpu().unwrap_or(local.gpu) {
+        return false;
+    }
+    if !decide.is_warm() {
+        decideserver::warm(app.clone());
+        let until = std::time::Instant::now() + COLD_WAIT;
+        while !decide.is_warm() && std::time::Instant::now() < until {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+    decide.is_warm()
+}
+
+/// What Auto read in a message. No `level` means it could not choose, and the window
+/// uses the default model.
+#[derive(Default, serde::Serialize)]
+pub struct ModelPick {
+    pub level: Option<modelpick::Level>,
+    /// Whether the pick is kept for the chat.
+    pub sure: bool,
+    /// The decision that said it, for the label "Answer again with" writes.
+    pub decision: Option<String>,
+}
+
+/// `PICK-2`: how hard is this first message? Never an error: a send goes on without it.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn pick_model_cmd(
+    app: tauri::AppHandle,
+    mgr: State<'_, RuntimeManager>,
+    db: State<'_, Db>,
+    decide: State<'_, DecideManager>,
+    conversation_id: String,
+    text: String,
+    files: usize,
+    pictures: bool,
+    later: Option<bool>,
+) -> Cmd<ModelPick> {
+    if !typing::askable(&text) || (!cloud::answers(&db, Purpose::ModelPick) && !local_ready(&app, &mgr, &db, &decide).await) {
+        return Ok(ModelPick::default());
+    }
+    let folder = db.get_conversation(&conversation_id).ok().flatten().is_some_and(|c| c.folder_path.is_some());
+    let later = later.unwrap_or(false);
+    let site = modelpick::ask_for(text.trim(), modelpick::Facts { files, pictures, folder, later });
+    let opts = crate::agent::decide::Opts { conversation_id: Some(&conversation_id), run_id: None };
+    let Ok(verdict) = crate::agent::decide::ask(&site.as_ask(), Purpose::ModelPick, opts).await else {
+        return Ok(ModelPick::default());
+    };
+    Ok(match modelpick::level_from(&verdict) {
+        Some((level, sure)) => ModelPick { level: Some(level), sure, decision: Some(verdict.id) },
+        None => ModelPick::default(),
+    })
+}
+
+/// Whether Auto can be asked, for the window to say before Auto is chosen.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PickReady {
+    /// No decision model at all.
+    None,
+    /// One on this computer that cannot use the graphics card: it never answers in time.
+    Slow,
+    Ready,
+}
+
+/// `PICK-6`: the cloud answers Auto, or the model on this computer runs on the card. A
+/// cold one on the card counts: a send starts it.
+#[tauri::command]
+pub async fn model_pick_ready_cmd(
+    mgr: State<'_, RuntimeManager>,
+    db: State<'_, Db>,
+    decide: State<'_, DecideManager>,
+) -> Cmd<PickReady> {
+    if cloud::answers(&db, Purpose::ModelPick) {
+        return Ok(PickReady::Ready);
+    }
+    let installed = db.default_model_by_role("decide").ok().flatten().is_some();
+    Ok(match decideserver::resolve_local(&mgr, &db).await {
+        Some(local) if decide.running_gpu().unwrap_or(local.gpu) => PickReady::Ready,
+        _ if installed => PickReady::Slow,
+        _ => PickReady::None,
+    })
+}
+
+/// `PICK-2`: Auto will likely be asked soon, so start the engine on this computer, if it
+/// fits on the graphics card beside the chat model.
+#[tauri::command]
+pub fn model_pick_warm_cmd(app: tauri::AppHandle, db: State<'_, Db>) {
+    if !cloud::answers(&db, Purpose::ModelPick) {
+        decideserver::warm(app);
+    }
+}
+
+/// `PICK-6`: the person asked for another model's answer, so the pick was too strong or
+/// too weak.
+#[tauri::command]
+pub fn model_pick_label_cmd(db: State<'_, Db>, decision_id: String, too_weak: bool) -> Cmd<()> {
+    let direction = if too_weak { "too-weak" } else { "too-strong" };
+    db.set_outcome(&decision_id, "wrong", Some(direction), "auto-answer-again").map_err(err)
+}
+
 /// `SEE-3`: what the composer has to say about a message while it is typed. At most one
 /// hint, in the order `typing::first` gives. Asked of the backend the person chose: a cloud
 /// decision model answers as well as a local one on the card, and a local engine that is
@@ -236,14 +345,14 @@ struct Typed<'a> {
 
 impl typing::Reader for Typed<'_> {
     async fn stop(&self) -> Option<typing::Hint> {
-        use crate::agent::decide::{ask_typing, loopctl, Opts, Purpose};
+        use crate::agent::decide::{ask_typing, loopctl, Opts};
         let site = loopctl::steer_ask(self.task.as_deref().unwrap_or_default(), &self.message);
         let verdict = ask_typing(&site.as_ask(), Purpose::SteerClass, Opts::default()).await.ok()?;
         typing::stop_hint(&verdict)
     }
 
     async fn handover(&self) -> Option<typing::Hint> {
-        use crate::agent::decide::{ask_typing, handover, Opts, Purpose};
+        use crate::agent::decide::{ask_typing, handover, Opts};
         use crate::agent::toolsets::Toolset;
         use crate::engines::rules;
         if !Toolset::Subagents.is_enabled(self.db) {
@@ -263,7 +372,7 @@ impl typing::Reader for Typed<'_> {
     /// A group the person switched off, asked about as the tool menu asks about the ones
     /// that are on.
     async fn web(&self) -> Option<typing::Hint> {
-        use crate::agent::decide::{ask_typing, tools, Opts, Purpose};
+        use crate::agent::decide::{ask_typing, tools, Opts};
         use crate::agent::toolsets::Toolset;
         let web = Toolset::WebSearch;
         if web.is_enabled(self.db) {
@@ -327,31 +436,39 @@ pub fn decide_calibration_cmd(db: State<'_, Db>) -> Vec<seed::Report> {
     seed::reports(&db)
 }
 
-/// One row of the "Calibrate now" run.
+/// One row of the "Calibrate now" run: the question it belongs to, and the rows done
+/// of the whole run.
 #[derive(Clone, serde::Serialize)]
 pub struct CalibrateProgress {
     pub purpose: &'static str,
+    pub label: &'static str,
     pub done: usize,
     pub total: usize,
 }
 
-/// `CTL-4`: run the seed sets through the engine and fit each purpose. Takes a
-/// few minutes on a processor and seconds on a card.
+/// `CTL-4`: run the seed sets through the model that answers each purpose, this
+/// computer's or the cloud's, and fit it.
 #[tauri::command]
 pub async fn calibrate_decide_cmd(
     app: tauri::AppHandle,
     on_progress: Channel<CalibrateProgress>,
 ) -> Cmd<Vec<seed::Report>> {
     let reports = seed::calibrate_now(&app, |purpose, done, total| {
-        let _ = on_progress.send(CalibrateProgress { purpose: purpose.name(), done, total });
+        let _ = on_progress.send(CalibrateProgress { purpose: purpose.name(), label: purpose.label(), done, total });
     })
     .await
     .map_err(|e| match e {
-        DecideError::Unavailable => err("Install a decision model first."),
+        DecideError::Unavailable => err("Set up a decision model first."),
         other => err(other),
     })?;
     let _ = app.state::<Db>().log_activity(None, "decide", "Calibrated the decision model");
     Ok(reports)
+}
+
+/// Whether the last calibration stopped before its end, so "Calibrate now" continues it.
+#[tauri::command]
+pub fn decide_calibration_unfinished_cmd(db: State<'_, Db>) -> bool {
+    seed::unfinished(&db)
 }
 
 /// One catalog entry as the Models screen shows it.

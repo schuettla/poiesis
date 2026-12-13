@@ -16,7 +16,7 @@ use tauri::{AppHandle, Manager};
 use super::calibration::{self, Fit, Obs, Truth};
 use super::policy::{Purpose, ALL};
 use super::sites::{self, SiteAsk};
-use super::{checkable, claims, filters, loopctl, mailtriage, pagecheck, runif, toolgate, tools};
+use super::{checkable, claims, cloud, filters, loopctl, mailtriage, memcheck, modelpick, pagecheck, runif, toolgate, tools};
 use super::{outcomes, Answer, DecideError};
 use crate::agent::classify;
 use crate::db::Db;
@@ -26,6 +26,8 @@ use crate::runtime::RuntimeManager;
 /// One request may take this long while calibrating. A computer with no card
 /// takes about 12 s a row, so the hot-path deadlines would fail every row.
 const ROW_DEADLINE: Duration = Duration::from_secs(180);
+/// The same for a row in the cloud, which has no slow processor to wait for.
+const CLOUD_ROW_DEADLINE: Duration = Duration::from_secs(30);
 /// A weekly refit needs this many new labels.
 pub const REFIT_LABELS: u32 = 50;
 const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -51,7 +53,30 @@ fn file_for(purpose: Purpose) -> &'static str {
         Purpose::BrowserCheck => include_str!("../../../tests/eval/decide/browser-check.jsonl"),
         Purpose::ToolRisk => include_str!("../../../tests/eval/decide/tool-risk.jsonl"),
         Purpose::AppKind => include_str!("../../../tests/eval/decide/app-kind.jsonl"),
+        Purpose::ModelPick => include_str!("../../../tests/eval/decide/model-pick.jsonl"),
+        Purpose::MemRelation => include_str!("../../../tests/eval/decide/mem-relation.jsonl"),
+        Purpose::MemRelevant => include_str!("../../../tests/eval/decide/mem-relevant.jsonl"),
     }
+}
+
+/// The notes of the recall set, by name: a `mem-relevant` row names its notes, and
+/// their descriptions are written once, here.
+pub const RECALL_MATRIX: &str = include_str!("../../../tests/eval/memory/recall-matrix.json");
+
+pub fn recall_note(name: &str) -> Option<(String, String)> {
+    let matrix: Value = serde_json::from_str(RECALL_MATRIX).ok()?;
+    matrix["notes"].as_array()?.iter().find(|n| n["name"] == name).map(|n| {
+        (name.to_string(), n["description"].as_str().unwrap_or_default().to_string())
+    })
+}
+
+fn relation_note(v: &Value, side: &str) -> Option<crate::memory::Fact> {
+    Some(crate::memory::Fact {
+        name: text(v, &format!("{side}_name"))?.to_string(),
+        description: text(v, &format!("{side}_description"))?.to_string(),
+        body: text(v, &format!("{side}_body"))?.to_string(),
+        ..Default::default()
+    })
 }
 
 /// The rules the routing seed asks about, the way `route_options` words them.
@@ -177,8 +202,18 @@ fn row(purpose: Purpose, v: &Value) -> Option<SeedRow> {
             id: toolgate::KIND_ID,
             question: toolgate::kind_question(),
         },
+        Purpose::ModelPick => modelpick::ask_for(text(v, "message")?, modelpick::Facts::default()),
+        Purpose::MemRelation => memcheck::relation_ask(&relation_note(v, "old")?, &relation_note(v, "new")?),
+        Purpose::MemRelevant => {
+            let others = v.get("others")?.as_array()?.iter().map(|n| recall_note(n.as_str()?)).collect::<Option<Vec<_>>>()?;
+            memcheck::relevant_seed_ask(text(v, "message")?, &recall_note(text(v, "note")?)?, &others)
+        }
     };
-    let expect = text(v, "expect")?;
+    let mut expect = text(v, "expect")?;
+    // A rating's levels are whole sentences; the set names them in one word.
+    if purpose == Purpose::ModelPick {
+        expect = modelpick::level_text(expect)?;
+    }
     let truth = option_ids(&site).iter().position(|id| id == expect)?;
     Some(SeedRow { id: text(v, "id")?.to_string(), site, truth })
 }
@@ -204,39 +239,84 @@ fn probs_in_order(answer: &Answer) -> Vec<f32> {
     }
 }
 
-/// The key a model's fits are stored under: its file stem.
-pub fn model_key(db: &Db) -> Option<String> {
+/// The model that answers this purpose, which is what its fit is kept under: the cloud's
+/// pinned model, or the file stem of this computer's. `None` when nothing answers it.
+pub fn model_for(db: &Db, purpose: Purpose) -> Option<String> {
+    if cloud::answers(db, purpose) {
+        return Some(cloud::selected_model(db));
+    }
     let model = db.default_model_by_role("decide").ok()??;
     std::path::Path::new(&model.path).file_stem().map(|s| s.to_string_lossy().to_string())
 }
 
-/// Ask the engine every row of one purpose. `progress(done, total)` is called
-/// after each row. Returns the observations (the model's raw probabilities and
-/// the true option). A row the engine fails is skipped; a wholly failed run is
-/// an error.
+/// This many rows failing one after another ends a cloud run: it is not going to recover,
+/// and every row it tries costs money or a wait.
+const CLOUD_GIVE_UP: u32 = 5;
+
+/// Where one purpose's rows are asked.
+enum Asked {
+    Here(decideserver::Live),
+    Cloud,
+}
+
+/// Ask the model that answers this purpose every row of its set. `progress(done, total)`
+/// is called after each row. Returns the observations (the model's raw probabilities and
+/// the true option) and what the cloud charged. A row the engine fails is skipped; a
+/// wholly failed run is an error.
 pub async fn measure<R: tauri::Runtime>(
     app: &AppHandle<R>,
     purpose: Purpose,
     mut progress: impl FnMut(usize, usize),
-) -> Result<Vec<Obs>, DecideError> {
+) -> Result<(Vec<Obs>, f64), DecideError> {
     let db = app.state::<Db>();
     let mgr = app.state::<RuntimeManager>();
-    let decide = app.state::<DecideManager>();
-    let local = decideserver::resolve_local(&mgr, &db).await.ok_or(DecideError::Unavailable)?;
-    let live = decide.ensure_started(&mgr.client, &local).await.map_err(|e| DecideError::Failed(e.to_string()))?;
-    let cap = purpose.policy().state_cap_tokens.min(live.max_state_tokens);
+    let asked = if cloud::answers(&db, purpose) {
+        Asked::Cloud
+    } else {
+        let decide = app.state::<DecideManager>();
+        let local = decideserver::resolve_local(&mgr, &db).await.ok_or(DecideError::Unavailable)?;
+        Asked::Here(decide.ensure_started(&mgr.client, &local).await.map_err(|e| DecideError::Failed(e.to_string()))?)
+    };
 
     let seed = rows(purpose);
     let total = seed.len();
     let mut obs = Vec::new();
+    let mut cost = 0.0;
+    let mut failed_in_a_row = 0;
     let mut last_error = None;
     for (i, r) in seed.iter().enumerate() {
         let ask = r.site.as_ask();
-        let (state, _) = super::truncate_middle(ask.state, cap);
-        let body = super::local::build_body(&ask, &state);
-        let got = super::local::post(&mgr.client, &live.base_url, &live.token, &body, ROW_DEADLINE).await;
-        match got.and_then(|reply| super::local::parse_response(&ask, &reply).map_err(DecideError::Failed)) {
-            Ok((answers, _)) => {
+        let cap = purpose.policy().state_cap_tokens;
+        let got = match &asked {
+            Asked::Here(live) => {
+                let (state, _) = super::truncate_middle(ask.state, cap.min(live.max_state_tokens));
+                let body = super::local::build_body(&ask, &state);
+                super::local::post(&mgr.client, &live.base_url, &live.token, &body, ROW_DEADLINE)
+                    .await
+                    .and_then(|reply| super::local::parse_response(&ask, &reply).map_err(DecideError::Failed))
+                    .map(|(answers, _)| answers)
+            }
+            Asked::Cloud => match cloud::measure_row(&mgr.client, &db, &ask, cap, CLOUD_ROW_DEADLINE).await {
+                Ok(parsed) => {
+                    cost += parsed.cost_usd.unwrap_or(0.0);
+                    failed_in_a_row = 0;
+                    Ok(parsed.answers)
+                }
+                Err(fault) => {
+                    failed_in_a_row += 1;
+                    let error = DecideError::Failed(cloud::fault_words(&fault));
+                    // The account or the model is the trouble: no later row will do better.
+                    if matches!(fault, cloud::Fault::KeyRejected | cloud::Fault::NoCredits | cloud::Fault::NoEndpoint)
+                        || failed_in_a_row >= CLOUD_GIVE_UP
+                    {
+                        return Err(error);
+                    }
+                    Err(error)
+                }
+            },
+        };
+        match got {
+            Ok(answers) => {
                 if let Some(answer) = answers.get(r.site.id) {
                     obs.push(Obs { probs: probs_in_order(answer), truth: Truth::Class(r.truth), weight: 1.0 });
                 }
@@ -248,7 +328,7 @@ pub async fn measure<R: tauri::Runtime>(
     if obs.is_empty() {
         return Err(last_error.unwrap_or(DecideError::Failed("the engine answered no rows".into())));
     }
-    Ok(obs)
+    Ok((obs, cost))
 }
 
 /// What a fit says, for the screen.
@@ -289,21 +369,52 @@ pub fn report(db: &Db, model: &str, purpose: Purpose) -> Report {
 }
 
 pub fn reports(db: &Db) -> Vec<Report> {
-    let Some(model) = model_key(db) else { return Vec::new() };
-    ALL.iter().map(|p| report(db, &model, *p)).collect()
+    ALL.iter().filter_map(|p| Some(report(db, &model_for(db, *p)?, *p))).collect()
 }
 
-/// "Calibrate now": run every seed set through the engine and fit each purpose.
-/// `progress(purpose, done, total)` after each row.
+/// When the run that has not finished began (ms). Set at the start of a run and removed at
+/// its end, so a run cut off (an error, a restart) is continued, not begun again.
+const UNFINISHED_KEY: &str = "decide.calibration.unfinished";
+
+/// Whether the last "Calibrate now" stopped before its end.
+pub fn unfinished(db: &Db) -> bool {
+    db.get_setting(UNFINISHED_KEY).ok().flatten().is_some()
+}
+
+/// "Calibrate now": run every seed set through the model that answers it and fit each
+/// purpose. A purpose nothing answers (a background one, with only the cloud set up) is
+/// left out. A run that continues one cut off skips the purposes that run fitted.
+/// `progress(purpose, done, total)` after each row, counted over the whole run.
 pub async fn calibrate_now<R: tauri::Runtime>(
     app: &AppHandle<R>,
     mut progress: impl FnMut(Purpose, usize, usize),
 ) -> Result<Vec<Report>, DecideError> {
     let db = app.state::<Db>();
-    let model = model_key(&db).ok_or(DecideError::Unavailable)?;
+    let todo: Vec<(Purpose, String)> = ALL.iter().filter_map(|p| Some((*p, model_for(&db, *p)?))).collect();
+    if todo.is_empty() {
+        return Err(DecideError::Unavailable);
+    }
+    let since = match db.get_setting(UNFINISHED_KEY).ok().flatten().and_then(|v| v.parse::<i64>().ok()) {
+        Some(began) => began,
+        None => {
+            let now = crate::db::now_ms();
+            let _ = db.set_setting(UNFINISHED_KEY, &now.to_string());
+            now
+        }
+    };
+    let total: usize = todo.iter().map(|(p, _)| rows(*p).len()).sum();
+    let mut before = 0;
     let mut out = Vec::new();
-    for purpose in ALL {
-        let obs = measure(app, purpose, |done, total| progress(purpose, done, total)).await?;
+    let mut cost = 0.0;
+    for (purpose, model) in todo {
+        if calibration::load(&db, &model, purpose.name()).is_some_and(|f| f.fitted_at >= since) {
+            before += rows(purpose).len();
+            out.push(report(&db, &model, purpose));
+            continue;
+        }
+        let (obs, spent) = measure(app, purpose, |done, _| progress(purpose, before + done, total)).await?;
+        before += rows(purpose).len();
+        cost += spent;
         calibration::save_seed(&db, &model, purpose.name(), &obs);
         let mut r = report(&db, &model, purpose);
         if let Some((fit, before)) = refit(&db, &model, purpose, crate::db::now_ms()) {
@@ -313,6 +424,10 @@ pub async fn calibrate_now<R: tauri::Runtime>(
             r.new_labels = 0;
         }
         out.push(r);
+    }
+    let _ = db.delete_setting(UNFINISHED_KEY);
+    if cost > 0.0 {
+        let _ = db.log_activity(None, "decide", &format!("Calibrating in the cloud cost ${cost:.4}"));
     }
     Ok(out)
 }
@@ -328,11 +443,9 @@ pub fn refit_due(db: &Db, model: &str, purpose: Purpose, now: i64) -> bool {
 /// Refit whatever is due. Pure arithmetic over rows already stored, so it needs
 /// neither the engine nor the card and never waits behind a running chat turn.
 pub fn refit_due_now(db: &Db, now: i64) -> Vec<Purpose> {
-    let Some(model) = model_key(db) else { return Vec::new() };
     ALL.iter()
         .copied()
-        .filter(|p| refit_due(db, &model, *p, now))
-        .filter(|p| refit(db, &model, *p, now).is_some())
+        .filter(|p| model_for(db, *p).is_some_and(|m| refit_due(db, &m, *p, now) && refit(db, &m, *p, now).is_some()))
         .collect()
 }
 
@@ -458,6 +571,135 @@ mod tests {
         .unwrap();
         db.add_outcome("d1", "weak_wrong", None, "goal-replaced").unwrap();
         assert_eq!(refit(&db, "Clef-Flash-Q4_K_M", Purpose::GoalMet, 6).unwrap().0.n, 61);
+    }
+
+    fn mock_app() -> (tauri::App<tauri::test::MockRuntime>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(Db::open_in_memory().unwrap());
+        app.manage(RuntimeManager::new(dir.path().to_path_buf()));
+        app.manage(DecideManager::new());
+        (app, dir)
+    }
+
+    fn choose_cloud(db: &Db, base: &str) {
+        db.set_setting(cloud::BACKEND_KEY, "cloud").unwrap();
+        db.set_setting("decide.cloud.url", base).unwrap();
+        db.set_setting("decide.cloud.test_key", "sk-or-test").unwrap();
+    }
+
+    /// With the cloud chosen and no model on this computer, the purposes it answers are
+    /// the cloud's to measure, and a background one is nobody's until it is allowed out.
+    #[test]
+    fn a_purpose_is_measured_on_the_model_that_answers_it() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(model_for(&db, Purpose::ModelPick), None);
+        choose_cloud(&db, "http://127.0.0.1:1");
+        assert_eq!(model_for(&db, Purpose::ModelPick).as_deref(), Some(cloud::DEFAULT_MODEL));
+        assert_eq!(model_for(&db, Purpose::MemScope), None);
+        db.set_setting(&super::super::policy::override_key(Purpose::MemScope), "cloud").unwrap();
+        assert_eq!(model_for(&db, Purpose::MemScope).as_deref(), Some(cloud::DEFAULT_MODEL));
+    }
+
+    #[tokio::test]
+    async fn the_cloud_is_measured_with_no_local_engine() {
+        let _turn = cloud::test_lock();
+        let (app, _dir) = mock_app();
+        let (base, seen) = serve(200, serde_json::json!({
+            "model": cloud::DEFAULT_MODEL,
+            "answers": { modelpick::ID: { "type": "score", "score": 1.0, "probabilities": [0.1, 0.8, 0.1] } },
+            "usage": { "input_tokens": 90, "cost": 0.000_004 },
+        }))
+        .await;
+        choose_cloud(&app.state::<Db>(), &base);
+        let (obs, cost) = measure(app.handle(), Purpose::ModelPick, |_, _| {}).await.unwrap();
+        assert_eq!(obs.len(), 40);
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 40);
+        assert!((cost - 40.0 * 0.000_004).abs() < 1e-12, "{cost}");
+    }
+
+    /// An account that cannot pay is not asked forty times.
+    #[tokio::test]
+    async fn a_cloud_that_cannot_be_paid_ends_the_run_at_the_first_row() {
+        let _turn = cloud::test_lock();
+        let (app, _dir) = mock_app();
+        let (base, seen) = serve(402, serde_json::json!({})).await;
+        choose_cloud(&app.state::<Db>(), &base);
+        let got = measure(app.handle(), Purpose::ModelPick, |_, _| {}).await;
+        assert!(matches!(got, Err(DecideError::Failed(m)) if m.contains("out of credits")));
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// A run cut off is continued: what it fitted is not asked again, and the end clears it.
+    #[tokio::test]
+    async fn a_run_cut_off_continues_where_it_stopped() {
+        let _turn = cloud::test_lock();
+        let (app, _dir) = mock_app();
+        let (base, seen) = serve(402, serde_json::json!({})).await;
+        let db = app.state::<Db>();
+        choose_cloud(&db, &base);
+        db.set_setting(UNFINISHED_KEY, "1000").unwrap();
+        for p in ALL {
+            if let Some(model) = model_for(&db, p) {
+                let fit = calibration::Fit { t: 1.0, ece: 0.05, n: 40, fitted_at: 1000 };
+                calibration::save(&db, &model, p.name(), &fit);
+            }
+        }
+        let reports = calibrate_now(app.handle(), |_, _, _| {}).await.unwrap();
+        assert!(!reports.is_empty());
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(!unfinished(&db));
+    }
+
+    /// A run that stops on an error is left to be continued.
+    #[tokio::test]
+    async fn a_run_that_stops_is_left_unfinished() {
+        let _turn = cloud::test_lock();
+        let (app, _dir) = mock_app();
+        let (base, _seen) = serve(402, serde_json::json!({})).await;
+        let db = app.state::<Db>();
+        choose_cloud(&db, &base);
+        assert!(!unfinished(&db));
+        assert!(calibrate_now(app.handle(), |_, _, _| {}).await.is_err());
+        assert!(unfinished(&db));
+    }
+
+    /// A server that gives every request the same reply and counts them.
+    async fn serve(status: u16, reply: Value) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = count.clone();
+        let body = reply.to_string();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut got = Vec::new();
+                let mut buf = [0u8; 8192];
+                loop {
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    got.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&got).to_ascii_lowercase();
+                    let whole = text.find("\r\n\r\n").is_some_and(|split| {
+                        let len = text[..split]
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok()))
+                            .unwrap_or(0);
+                        got.len() >= split + 4 + len
+                    });
+                    if n == 0 || whole {
+                        break;
+                    }
+                }
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let reply = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(reply.as_bytes()).await;
+            }
+        });
+        (base, count)
     }
 
     #[test]

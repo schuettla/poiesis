@@ -8,6 +8,11 @@ function whoWaits(p: ChangeProposal): string {
   return p.author?.trim() || "The run";
 }
 
+/** What one entry says, in one line. */
+export function waitingLine(p: ChangeProposal): string {
+  return p.target === "waiting-ask" ? p.rationale : `${whoWaits(p)} would like to: ${p.rationale}`;
+}
+
 /** One thing a run left for the person. A change asks yes or not now; a question asks for words. */
 function Entry({ p }: { p: ChangeProposal }) {
   const answer = useAppStore((s) => s.answerWaiting);
@@ -30,7 +35,7 @@ function Entry({ p }: { p: ChangeProposal }) {
   return (
     <li className="waiting-entry">
       <p className="waiting-line">
-        {ask ? p.rationale : `${whoWaits(p)} would like to: ${p.rationale}`}
+        {waitingLine(p)}
       </p>
       {ask && (
         <textarea

@@ -119,7 +119,7 @@ describe("the first-on note", () => {
     await mount();
     await act(async () => button("Calibrate now")!.click());
     expect(button("Starting…")?.disabled).toBe(true);
-    await act(async () => progress({ purpose: "tool-select", done: 12, total: 40 }));
+    await act(async () => progress({ purpose: "tool-select", label: "Which tools?", done: 12, total: 40 }));
     expect(button("Measuring 12 of 40…")).toBeDefined();
     decideCalibration.mockResolvedValue([report("tool-select", true)]);
     await act(async () => finish());

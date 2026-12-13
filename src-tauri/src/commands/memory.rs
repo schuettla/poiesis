@@ -260,7 +260,9 @@ async fn recalled(
     if let Some(p) = project {
         cues.proven = crate::agent::projectsetup::proven_lessons(db, p);
     }
-    let set = mem.recall_with_cues(db, Some((&vectors[0], &model_name, dim)), project, &cues);
+    let q = (vectors[0].as_slice(), model_name.as_str(), dim);
+    cues.relevant = judge_relevant(db, mem, q, &query, project, &cues, conversation_id).await;
+    let set = mem.recall_with_cues(db, Some(q), project, &cues);
     let _ = db.touch_memory_usage(FACTS, &set.injected_facts);
     let _ = db.touch_memory_usage(LESSONS, &set.injected_lessons);
     let matches = set
@@ -283,6 +285,43 @@ async fn recalled(
         })
         .collect();
     RecallResult { index: set.index, matches, injected_facts: set.injected_facts }
+}
+
+/// `MemRelevant`: ask the decision model which of the closest facts help with
+/// this message, all in one request. Its answer replaces the similarity floor,
+/// which no setting gets right for EmbeddingGemma 2 (relevant and unrelated notes
+/// score too close together). `None` when it is not asked or does not answer: the
+/// floor decides, as before.
+async fn judge_relevant(
+    db: &Db,
+    mem: &MemoryStore,
+    q: (&[f32], &str, i64),
+    query: &str,
+    project: Option<&str>,
+    cues: &crate::memory::Cues,
+    conversation_id: Option<&str>,
+) -> Option<std::collections::HashSet<String>> {
+    use crate::agent::decide::{self, control::Act, memcheck, Answer, Purpose};
+    if query.trim().is_empty() {
+        return None;
+    }
+    let candidates = mem.fact_candidates(db, q, project, cues);
+    if candidates.is_empty() {
+        return None;
+    }
+    let notes: Vec<(String, String)> = candidates.into_iter().map(|f| (f.name, f.description)).collect();
+    let ask = memcheck::RelevantAsk::new(query, &notes);
+    let opts = decide::Opts { conversation_id, run_id: None };
+    let verdict = decide::ask(&ask.as_ask(), Purpose::MemRelevant, opts).await.ok()?;
+    let bar = Purpose::MemRelevant.policy().act_at;
+    let keep = ask
+        .read(&verdict.answers)
+        .into_iter()
+        .filter(|(_, p)| bar.reaches(&Answer::Noul { p_true: *p }, verdict.calibrated))
+        .map(|(name, _)| name)
+        .collect();
+    decide::settle(&verdict, Purpose::MemRelevant, Act::Go, opts);
+    Some(keep)
 }
 
 /// A `YYYY-MM-DD` memory date as milliseconds, or 0 when it does not read.
@@ -626,9 +665,11 @@ pub struct RememberedFact {
 /// unique, and the description is its first line. Scope is global: someone who
 /// types `/remember` means *always*, not *in this topic*.
 #[tauri::command]
-pub fn remember_fact_cmd(
+pub async fn remember_fact_cmd(
     mem: State<'_, MemoryStore>,
     db: State<'_, Db>,
+    mgr: State<'_, RuntimeManager>,
+    embed_mgr: State<'_, EmbedManager>,
     conversation_id: Option<String>,
     text: String,
 ) -> Cmd<RememberedFact> {
@@ -663,7 +704,8 @@ pub fn remember_fact_cmd(
         };
         // `BLF-2`: the user is the newer source, so an answer that differs from
         // what I believed replaces it (and the old one stays as an earlier version).
-        match mem.save_checked(&db, &fact, true) {
+        // The decision model judges the closest notes; the word rule when none answers.
+        match crate::agent::memory_skill::save_decided(&mgr, &embed_mgr, &db, &mem, &fact, true, conversation_id.as_deref()).await {
             Ok(saved) => break saved,
             // A name already taken is the one error worth retrying; the rest
             // (too long, refused as poisoned) are the user's to hear.

@@ -147,6 +147,14 @@
   flex-shrink: 0;
   font-style: italic;
 }
+.model-option.disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.model-option.disabled:hover {
+  background: none;
+}
+
 .model-option.selected {
   background: var(--fill-selected);
 }
@@ -203,4 +211,11 @@
 .model-option .star-btn {
   margin-left: auto;
   font-size: var(--fs-ui);
+}
+
+.auto-glyph {
+  flex: none;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--accent);
 }

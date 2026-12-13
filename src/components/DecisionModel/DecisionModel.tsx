@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   calibrateDecide,
   decideCalibration,
+  decideCalibrationUnfinished,
   decideModels,
   decidePolicy,
   decideStatus,
@@ -63,6 +64,20 @@ export function calibrationText(r: CalibrationReport): string {
   if (r.calibrated) return `Calibrated · error ${ece}${was} · ${r.fit.n} examples`;
   if (r.fit.n < 40) return `Not enough examples yet (${r.fit.n} of 40)`;
   return `Measured, still off · error ${ece}${was} · ${r.fit.n} examples`;
+}
+
+/** When the last run finished, from the newest fit: "Last run 10 Dec, 14:32." */
+export function lastRunText(reports: CalibrationReport[] | null): string {
+  const at = Math.max(0, ...(reports ?? []).map((r) => r.fit?.fitted_at ?? 0));
+  if (!at) return "";
+  const when = new Date(at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return `Last run ${when}.`;
+}
+
+/** The button: a run cut off is continued, a model measured before is measured again. */
+export function calibrateLabel(reports: CalibrationReport[] | null, unfinished: boolean): string {
+  if (unfinished) return "Continue calibrating";
+  return reports?.some((r) => r.fit) ? "Calibrate again" : "Calibrate now";
 }
 
 /** The line under "Calibration": how many questions are calibrated, and what that means. */
@@ -214,6 +229,10 @@ export function DecisionModelGroup({ filter = "all" }: { filter?: "all" | "local
 
       {filter !== "local" && <CloudModels />}
 
+      {(installed.length > 0 || (inCloud && !!cloud.status?.key_set)) && (
+        <Calibration cloud={inCloud} />
+      )}
+
       {!showLocal && !showCloud && (
         <p className="add-help">
           {filter === "cloud"
@@ -279,6 +298,88 @@ export function DecisionModelGroup({ filter = "all" }: { filter?: "all" | "local
   );
 }
 
+/** `CTL-4`: how sure the decision model in use is, measured on made-up examples. It is
+ * on the Decision model tab because it measures the model, wherever it runs. */
+function Calibration({ cloud }: { cloud: boolean }) {
+  const [reports, setReports] = useState<CalibrationReport[] | null>(null);
+  const [running, setRunning] = useState<CalibrateProgress | "starting" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [each, setEach] = useState(false);
+  const [unfinished, setUnfinished] = useState(false);
+  const [justDone, setJustDone] = useState(false);
+
+  useEffect(() => {
+    decideCalibration().then(setReports).catch(() => {});
+    decideCalibrationUnfinished().then(setUnfinished).catch(() => {});
+  }, []);
+
+  async function run() {
+    setError(null);
+    setJustDone(false);
+    setRunning("starting");
+    try {
+      setReports(await calibrateDecide(setRunning));
+      setJustDone(true);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setRunning(null);
+      decideCalibrationUnfinished().then(setUnfinished).catch(() => {});
+    }
+  }
+
+  return (
+    <section className="model-section">
+      <div className="section-head">
+        <h2 className="section-title">Calibration</h2>
+        <button
+          className="btn-secondary"
+          disabled={running !== null}
+          onClick={run}
+          title={
+            cloud
+              ? "Runs 40 made-up examples for each question. The cloud ones use your OpenRouter key and cost a little. Nothing of yours is sent."
+              : "Runs 40 made-up examples for each question on this computer. Seconds on a graphics card, minutes on the processor. Nothing leaves this computer."
+          }
+        >
+          {running === null
+            ? calibrateLabel(reports, unfinished)
+            : running === "starting"
+              ? "Starting…"
+              : `Measuring ${running.done} of ${running.total}…`}
+        </button>
+      </div>
+      <p className="add-help" role="status">
+        {running !== null
+          ? running === "starting"
+            ? "Starting…"
+            : `Now: ${running.label}`
+          : unfinished
+            ? "The last run stopped before the end. Continue measures only the questions it had not done."
+            : [justDone ? "Finished." : "", calibrationSummary(reports), lastRunText(reports)].filter(Boolean).join(" ")}
+      </p>
+      {error && <p className="hw-note error">{error}</p>}
+      {reports && reports.length > 0 && (
+        <button className="link-button" aria-expanded={each} onClick={() => setEach((e) => !e)}>
+          {each ? "Hide each question" : "Each question"}
+        </button>
+      )}
+      {each && reports && (
+        <table className="decide-policy">
+          <tbody>
+            {reports.map((r) => (
+              <tr key={r.purpose}>
+                <td>{r.label}</td>
+                <td>{calibrationText(r)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 /** The Details table's last column: a decision that runs on its own stays on this
  * computer unless the person allows the cloud for it by name (decision 12). */
 export function cloudCell(
@@ -315,25 +416,6 @@ export function QuickDecisionsCard() {
   const [policyError, setPolicyError] = useState<string | null>(null);
   const cloud = useCloudStatus();
   const [advanced, setAdvanced] = useState(false);
-  const [calibration, setCalibration] = useState<CalibrationReport[] | null>(null);
-  const [calibrating, setCalibrating] = useState<CalibrateProgress | "starting" | null>(null);
-  const [calibrationError, setCalibrationError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (inTauri()) decideCalibration().then(setCalibration).catch(() => {});
-  }, []);
-
-  async function calibrateNow() {
-    setCalibrationError(null);
-    setCalibrating("starting");
-    try {
-      setCalibration(await calibrateDecide(setCalibrating));
-    } catch (e) {
-      setCalibrationError(String(e));
-    } finally {
-      setCalibrating(null);
-    }
-  }
 
   useEffect(() => {
     if (!inTauri()) return;
@@ -412,29 +494,6 @@ export function QuickDecisionsCard() {
           </span>
           {placement === "cpu" && <span className="decide-hint">Background only.</span>}
         </Row>
-        <Row
-          label="Calibration"
-          action={
-            <button
-              className="btn-secondary"
-              disabled={!model || calibrating !== null}
-              onClick={calibrateNow}
-              title={
-                model
-                  ? "Runs 40 examples for each question on this computer. Seconds on a graphics card, minutes on the processor. Nothing leaves this computer."
-                  : "Get a decision model first"
-              }
-            >
-              {calibrating === null
-                ? "Calibrate now"
-                : calibrating === "starting"
-                  ? "Starting…"
-                  : `Measuring ${calibrating.done} of ${calibrating.total}…`}
-            </button>
-          }
-        >
-          {calibrationSummary(calibration)}
-        </Row>
       </Rows>
 
       {inCloud && (
@@ -442,7 +501,6 @@ export function QuickDecisionsCard() {
           Hints while you type come from the cloud too, so what you type goes there before you send it.
         </p>
       )}
-      {calibrationError && <p className="hw-note error">{calibrationError}</p>}
       {d.error && <p className="hw-note error">{d.error}</p>}
 
       <div className="rt-actions">
@@ -456,24 +514,18 @@ export function QuickDecisionsCard() {
             <thead>
               <tr>
                 <th>Question</th>
-                <th>Calibration</th>
                 <th>Cloud</th>
               </tr>
             </thead>
             <tbody>
-              {(policy ?? []).map((r) => {
-                const report = calibration?.find((c) => c.purpose === r.purpose);
-                return (
-                  <tr key={r.purpose}>
-                    <td>{r.label}</td>
-                    <td>{report ? calibrationText(report) : "—"}</td>
-                    <td>{cloudCell(r, cloud.status?.key_set ?? false, toggleCloud)}</td>
-                  </tr>
-                );
-              })}
+              {(policy ?? []).map((r) => (
+                <tr key={r.purpose}>
+                  <td>{r.label}</td>
+                  <td>{cloudCell(r, cloud.status?.key_set ?? false, toggleCloud)}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
-          {inCloud && <p className="rt-note">Answers from the cloud are not measured yet.</p>}
         </>
       )}
       {advanced && policyError && <p className="hw-note error">{policyError}</p>}

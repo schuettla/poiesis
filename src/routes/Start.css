@@ -1,0 +1,139 @@
+/* `START-1`: the Start page. One scrolling column: greeting, box, board. */
+.start-page {
+  grid-column: 2;
+  grid-row: 2 / -1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+.app.item-open .start-page {
+  display: none;
+}
+
+.start-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 28px 24px 16px;
+}
+.start-greeting {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--fs-display);
+  font-weight: 500;
+  text-align: center;
+  color: var(--ink);
+}
+.start-page .composer-wrap {
+  position: relative;
+}
+/* The box sits near the top here, so its menus open downward. */
+.start-page .composer-wrap .composer-menu,
+.start-page .composer-wrap .mc-panel,
+.start-page .composer-wrap .effort-dropdown,
+.start-page .composer-wrap .mic-pop,
+.start-page .composer-wrap .model-picker.up .model-dropdown {
+  top: calc(100% + 6px);
+  bottom: auto;
+  max-height: 55vh;
+  transform-origin: top;
+  animation-name: pop-in;
+}
+
+.start-board {
+  max-width: calc(var(--chat-width) + 48px);
+  margin: 0 auto;
+  padding: 10px 24px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  animation: rise-in var(--dur-slow) var(--ease-out) backwards;
+}
+.start-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  align-items: start;
+  gap: 24px;
+}
+.start-lists > div {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.start-section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.start-label {
+  margin: 0 0 6px;
+  padding: 0 8px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+.start-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: var(--control);
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.start-row:hover {
+  background: var(--fill-hover);
+}
+.start-row-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.start-row-time,
+.start-more {
+  color: var(--ink-faint);
+  font-size: var(--fs-footnote);
+  font-variant-numeric: tabular-nums;
+}
+
+.start-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+.start-project {
+  gap: 6px;
+  padding: 12px 14px;
+  text-align: left;
+}
+.start-project[aria-pressed="true"] {
+  border-color: var(--ink);
+}
+.start-made {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+}
+.start-made .artifact-preview {
+  height: 96px;
+  padding: 10px 12px 0;
+}
+.start-made .artifact-card-body {
+  padding: 8px 10px;
+  gap: 4px;
+}
+/* A small card says the title and the day; the rest is in the Library. */
+.start-made .artifact-kind,
+.start-made .artifact-provider,
+.start-made .artifact-source {
+  display: none;
+}

@@ -95,26 +95,28 @@ export default function PlusMenu({
                   </span>
                   <span className="mi-check" />
                 </button>
-                <button
-                  className="composer-menu-item"
-                  role="menuitem"
-                  disabled={!!folderPath}
-                  onClick={() => {
-                    close();
-                    void attachFolder();
-                  }}
-                >
-                  <span className="mi-icon" aria-hidden="true"><FolderIcon size={15} /></span>
-                  <span className="mi-body">
-                    A folder
-                    <span className="mi-hint">
-                      {folderPath
-                        ? `already working in ${folderName ?? "a folder"}`
-                        : "I'll work in it and read it when it helps"}
+                {activeId && (
+                  <button
+                    className="composer-menu-item"
+                    role="menuitem"
+                    disabled={!!folderPath}
+                    onClick={() => {
+                      close();
+                      void attachFolder();
+                    }}
+                  >
+                    <span className="mi-icon" aria-hidden="true"><FolderIcon size={15} /></span>
+                    <span className="mi-body">
+                      A folder
+                      <span className="mi-hint">
+                        {folderPath
+                          ? `already working in ${folderName ?? "a folder"}`
+                          : "I'll work in it and read it when it helps"}
+                      </span>
                     </span>
-                  </span>
-                  <span className="mi-check" />
-                </button>
+                    <span className="mi-check" />
+                  </button>
+                )}
                 <button
                   className="composer-menu-item"
                   role="menuitem"

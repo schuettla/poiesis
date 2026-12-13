@@ -155,7 +155,7 @@ window. From there:
    **Experiments**, Working dir and About.
 
 By default the app runs in **Simple** mode, which keeps the machinery out of
-the way. **Settings → General → "Show me everything"** reveals the engine
+the way. **Settings → General → Chat detail → Everything** reveals the engine
 controls, per-tool toggles and other expert surfaces.
 
 ### Prerequisites

@@ -1,0 +1,40 @@
+{"id": "mp-q01", "message": "hi there, how are you", "expect": "quick"}
+{"id": "mp-q02", "message": "What is the capital of Australia?", "expect": "quick"}
+{"id": "mp-q03", "message": "Translate 'good morning' to German", "expect": "quick"}
+{"id": "mp-q04", "message": "Fix the typos: I has went to teh store", "expect": "quick"}
+{"id": "mp-q05", "message": "How many grams are in an ounce?", "expect": "quick"}
+{"id": "mp-q06", "message": "Make this list comma separated: a b c d", "expect": "quick"}
+{"id": "mp-q07", "message": "Give me a synonym for happy", "expect": "quick"}
+{"id": "mp-q08", "message": "Convert 14:30 Berlin time to New York time", "expect": "quick"}
+{"id": "mp-q09", "message": "What does HTTP 404 mean?", "expect": "quick"}
+{"id": "mp-q10", "message": "Rewrite 'send me that' more politely", "expect": "quick"}
+{"id": "mp-q11", "message": "Put this title in title case: the art of war", "expect": "quick"}
+{"id": "mp-q12", "message": "Thanks, that was helpful!", "expect": "quick"}
+{"id": "mp-q13", "message": "What year did the Berlin wall fall?", "expect": "quick"}
+{"id": "mp-e01", "message": "Explain how a heat pump works", "expect": "everyday"}
+{"id": "mp-e02", "message": "Write an email asking my landlord to fix the heating", "expect": "everyday"}
+{"id": "mp-e03", "message": "Summarize the pros and cons of working from home", "expect": "everyday"}
+{"id": "mp-e04", "message": "Write a Python function that removes duplicates from a list and keeps the order", "expect": "everyday"}
+{"id": "mp-e05", "message": "What should I cook this week if I am vegetarian and short on time?", "expect": "everyday"}
+{"id": "mp-e06", "message": "How do I undo my last git commit but keep the changes?", "expect": "everyday"}
+{"id": "mp-e07", "message": "Help me write a short bio for my website", "expect": "everyday"}
+{"id": "mp-e08", "message": "Compare an electric and a hybrid car for a short commute", "expect": "everyday"}
+{"id": "mp-e09", "message": "Why does my React component render twice in development?", "expect": "everyday"}
+{"id": "mp-e10", "message": "Draft a message to my team about moving the standup to 10", "expect": "everyday"}
+{"id": "mp-e11", "message": "Suggest names for a small coffee shop", "expect": "everyday"}
+{"id": "mp-e12", "message": "Write a SQL query for the ten best customers by revenue", "expect": "everyday"}
+{"id": "mp-e13", "message": "How does compound interest work, with an example?", "expect": "everyday"}
+{"id": "mp-e14", "message": "Give me a packing list for a five day hiking trip", "expect": "everyday"}
+{"id": "mp-d01", "message": "Plan the migration of our monolith to services, with order of steps, risks and rollback", "expect": "deep"}
+{"id": "mp-d02", "message": "Our Rust server deadlocks about once a day under load. Here is the lock order in two places. Find the cause and fix it", "expect": "deep"}
+{"id": "mp-d03", "message": "Design a database schema for a multi tenant booking system with audit history and soft delete", "expect": "deep"}
+{"id": "mp-d04", "message": "Review this whole module for security problems and propose a safer design", "expect": "deep"}
+{"id": "mp-d05", "message": "Prove that the sum of the first n odd numbers is n squared, then generalise it", "expect": "deep"}
+{"id": "mp-d06", "message": "Analyse these quarterly numbers, find why margin fell and what we should change", "expect": "deep"}
+{"id": "mp-d07", "message": "Refactor the authentication layer so that sessions and API keys share one code path without breaking old clients", "expect": "deep"}
+{"id": "mp-d08", "message": "Write a parser for a small expression language with precedence, error messages and tests", "expect": "deep"}
+{"id": "mp-d09", "message": "Think through whether I should take the job offer, given mortgage, family and career, and weigh the options", "expect": "deep"}
+{"id": "mp-d10", "message": "Build a plan to cut our cloud bill by forty percent without hurting reliability", "expect": "deep"}
+{"id": "mp-d11", "message": "This test passes alone but fails in the suite. Investigate shared state and find the root cause", "expect": "deep"}
+{"id": "mp-d12", "message": "Design an algorithm that schedules nurses fairly under legal rest rules", "expect": "deep"}
+{"id": "mp-d13", "message": "Write a detailed technical proposal for adding offline sync with conflict resolution to our app", "expect": "deep"}

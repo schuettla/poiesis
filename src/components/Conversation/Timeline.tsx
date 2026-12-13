@@ -7,6 +7,7 @@ import Ticker from "../Ticker/Ticker";
 import RollingNumber from "../Ticker/RollingNumber";
 import { saveKeptResult, type SearchHit } from "../../lib/api";
 import { useAppStore } from "../../lib/store";
+import { stepsOpen } from "../../lib/detail";
 import { runWaitsForYou } from "../../lib/chatState";
 import DiagnosticsList, { locateDiagnostic } from "./Diagnostics";
 import RecallMemoryRow from "./RecallMemoryRow";
@@ -480,8 +481,8 @@ function LiveHead({ steps, orb, mayLight }: { steps: AgentStep[]; orb: OrbState 
 /**
  * What the agent did, as one line that opens into its steps. While the work runs the line says
  * what is happening now (`UI-4`); once it is done it says how many steps and how long. Closed
- * either way: the answer is what you came for, and the steps are how it was got. Your own
- * choice wins: open it and it stays open.
+ * by default: the answer is what you came for, and the steps are how it was got. Chat detail
+ * can have it open. Your own choice wins either way.
  */
 export default function Timeline({
   steps,
@@ -499,6 +500,7 @@ export default function Timeline({
   const [chosen, setChosen] = useState<boolean | null>(null);
   const [showAll, setShowAll] = useState(false);
   const asking = useAppStore((s) => live && runWaitsForYou(s, s.activeConversationId));
+  const openByDefault = useAppStore(stepsOpen);
   // The count and the time of a run that ended in front of you flap in, once. A turn read
   // back from the chat is simply there.
   const ran = useRef(false);
@@ -509,8 +511,8 @@ export default function Timeline({
   const visible = noted.filter((s) => !s.divider);
   if (!visible.length) return null;
 
-  // `UI-4`: closed while live. The head says what is happening; the rows are one click away.
-  const open = chosen ?? false;
+  // `UI-4`: closed unless Chat detail asks for steps. Your own click wins.
+  const open = chosen ?? openByDefault;
   const failed = visible.filter((s) => s.status === "error").length;
   const hidden = live && !showAll ? Math.max(0, visible.length - LIVE_TAIL) : 0;
   const first = hidden ? noted.findIndex((s) => s.id === visible[hidden].id) : 0;

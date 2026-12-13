@@ -31,6 +31,7 @@ import type {
 } from "./types";
 import { NEW_PROJECT_NAME } from "./types";
 import type { DocQuote } from "./mdQuote";
+import type { DetailLevel } from "./detail";
 import { mockConversations, mockModels } from "./mockData";
 import * as api from "./api";
 import {
@@ -73,12 +74,24 @@ import {
   prefsChanged,
   reorderFavorites,
   resolveChatModel,
+  isChatModel,
   setDefault,
   skippedNotice,
   toggleFavorite,
   type FavoriteTab,
   type ModelPrefs,
 } from "./modelPrefs";
+import {
+  askable,
+  autoChoices,
+  chatLevel,
+  chatNeedsPick,
+  LEVEL_EFFORT,
+  pickChoice,
+  strongerOffer,
+  type Level as AutoLevel,
+  type Needs,
+} from "./autoModel";
 // The same file the backend builds into its prompt (`agent/context.rs`).
 import DEFAULT_SYSTEM_PROMPT from "../../shared/system-prompt.txt?raw";
 
@@ -317,6 +330,20 @@ export interface AppState {
   loadedWindow: number | null;
   loadingModel: { id: string; label: string } | null;
   selectModel: (id: string) => void;
+  /** `PICK-3`: the person picked a model by hand: this chat goes on with it. */
+  pickModel: (id: string) => void;
+  setConversationModel: (convId: string, modelId: string | null) => Promise<void>;
+  /** `PICK-4`: make Auto the default for new chats. */
+  setAutoDefault: () => Promise<void>;
+  setAutoChoice: (level: AutoLevel, id: string) => Promise<void>;
+  /** `PICK-6`: answer this turn again on another of Auto's models, which the chat keeps. */
+  answerAgainWith: (messageId: string, modelId: string, tooWeak: boolean) => Promise<void>;
+  /** `PICK-7`: switch this chat to the stronger model offered under an answer. */
+  takeAutoOffer: (messageId: string) => Promise<void>;
+  /** `PICK-7`: chats whose effort the person set by hand, which Auto's effort leaves alone.
+   * Window memory only. */
+  effortByHand: string[];
+  markEffortByHand: (convId: string) => void;
   setModelFilter: (f: ModelFilter) => void;
   refreshLibrary: () => Promise<void>;
   refreshCloud: () => Promise<void>;
@@ -355,7 +382,7 @@ export interface AppState {
   settleSelection: () => void;
   /** `fallback` describes a model that isn't in `models` (a local image file
    * that isn't the active checkpoint yet). */
-  setDefaultModelPref: (id: string, fallback?: Model) => Promise<void>;
+  setDefaultModelPref: (id: string, fallback?: Model, keepAuto?: boolean) => Promise<void>;
   /** `false` when refused (the default can't be unstarred). */
   toggleFavoriteModel: (id: string, fallback?: Model) => boolean;
   moveFavoriteModel: (tab: FavoriteTab, id: string, delta: -1 | 1) => void;
@@ -497,6 +524,10 @@ export interface AppState {
   /** `/focus`: the message stream shows the messages and nothing around them. */
   focusMode: boolean;
   setFocusMode: (on: boolean) => void;
+  /** Steps, thinking and changed files are open without a click (`lib/detail`). */
+  openSteps: boolean;
+  /** Settings -> General -> Chat detail: sets focus, open steps and `expert` together. */
+  setDetail: (level: DetailLevel) => void;
   workspaceMode: boolean;
   setWorkspaceMode: (on: boolean) => void;
   /** Mode and view are two things, as with voice: the mode is the chat's own
@@ -734,7 +765,7 @@ export interface AppState {
   setChatWidth: (id: string) => Promise<void>;
   telemetryEnabled: boolean;
   setTelemetryEnabled: (on: boolean) => Promise<void>;
-  /** "Show me everything" (SMP-1a) — reveals engine internals, per-note and
+  /** Chat detail "Everything" (SMP-1a) — reveals engine internals, per-note and
    * per-persona controls, indexed-folder management, and raw prompt layers.
    * Off by default: Simple mode should read as a complete product. */
   expert: boolean;
@@ -997,6 +1028,13 @@ export interface AppState {
   bootstrap: () => Promise<void>;
   setActiveConversation: (id: string) => Promise<void>;
   newConversation: () => Promise<void>;
+  /** `START-1`: the Start page is what shows while no chat is open. This leaves the open one. */
+  openStart: () => void;
+  /** A new chat for what was sent from the Start page: on the model picked there, and in the
+   * project marked there. */
+  beginChat: () => Promise<void>;
+  startProjectId: string | null;
+  setStartProject: (id: string | null) => void;
   /** `SHL-24`: shows a conversation — the Rail's "select a chat" path. A chat
    * is a destination, not a tab: one is live at a time, and picking another
    * goes there rather than adding to a list. Any item open over the sidebar
@@ -1382,6 +1420,7 @@ function cloudToModels(cm: api.CloudModel[]): Model[] {
     available: true,
     provider: m.provider,
     cloudModel: m.model,
+    score: m.score ?? undefined,
     promptPerMtok: m.prompt_per_mtok ?? undefined,
     outputPerMtok: m.output_per_mtok ?? undefined,
     tier: m.tier,
@@ -1496,6 +1535,27 @@ function openOnPreferredModel(get: () => AppState, set: (p: Partial<AppState>) =
   if (resolved.id !== s.selectedModelId) s.selectModel(resolved.id);
 }
 
+/** `PICK-3`: the model the open chat goes on with: its own, its persona's, the one its
+ * last answer used, else the default. Nothing is loaded here; a send starts the engine. */
+function applyChatModel(get: () => AppState, set: StoreSet) {
+  const s = get();
+  const conv = s.conversations.find((c) => c.id === s.activeConversationId);
+  if (!conv) return;
+  const chat = (id: string | null | undefined) => s.models.find((m) => m.id === id && isChatModel(m))?.id;
+  const last = conv.modelId ? undefined : [...conv.messages].reverse().find((m) => m.role === "assistant" && m.model);
+  const used = s.models.find((m) => m.name === last?.model?.name && m.provenance === last.model.provenance);
+  const id =
+    chat(conv.modelId) ??
+    chat(s.personas.find((p) => p.id === conv.personaId)?.model_id) ??
+    chat(used?.id) ??
+    resolveChatModel(s.models, s.libraryModels, s.modelPrefs).id;
+  if (!id || id === s.selectedModelId) return;
+  set(() => ({ selectedModelId: id, lastChatModelId: id }));
+  s.refreshContextBudget();
+  s.refreshMemoryContext();
+  s.refreshToolHealth();
+}
+
 /** Write every model-preference setting. Small, and it keeps the stored
  * record whole rather than half-updated. */
 function persistPrefs(prefs: ModelPrefs) {
@@ -1506,6 +1566,9 @@ function persistPrefs(prefs: ModelPrefs) {
     [PREF_KEYS.favChat, JSON.stringify(prefs.favorites.chat)],
     [PREF_KEYS.favMedia, JSON.stringify(prefs.favorites.media)],
     [PREF_KEYS.labels, JSON.stringify(prefs.labels)],
+    [PREF_KEYS.autoSince, prefs.auto.since ? String(prefs.auto.since) : ""],
+    [PREF_KEYS.autoQuick, prefs.auto.quick ?? ""],
+    [PREF_KEYS.autoDeep, prefs.auto.deep ?? ""],
   ];
   for (const [k, v] of writes) api.setSetting(k, v).catch(() => {});
 }
@@ -1536,9 +1599,12 @@ export function withSubRuns(messages: Message[], subRuns: Record<string, SubRun>
  * database keeps the ones this session already had: switching away and back must not take
  * the receipt off an answer. */
 export function keepThoughts(before: Message[], loaded: Message[]): Message[] {
-  const thoughts = new Map(before.filter((m) => m.thought).map((m) => [m.id, m.thought!]));
-  if (thoughts.size === 0) return loaded;
-  return loaded.map((m) => (thoughts.has(m.id) && !m.thought ? { ...m, thought: thoughts.get(m.id) } : m));
+  const kept = new Map(before.filter((m) => m.thought || m.autoPick || m.autoOffer).map((m) => [m.id, m]));
+  if (kept.size === 0) return loaded;
+  return loaded.map((m) => {
+    const had = kept.get(m.id);
+    return had ? { ...m, thought: m.thought ?? had.thought, autoPick: had.autoPick, autoOffer: had.autoOffer } : m;
+  });
 }
 
 /** A turn that is still running is whole only in memory: Rust writes its row's text, steps
@@ -1616,6 +1682,7 @@ function toConversation(c: api.DbConversation): Conversation {
   return {
     id: c.id,
     title: c.title,
+    modelId: c.model_id,
     updatedAt: c.updated_at,
     messages: [],
     personaId: c.persona_id,
@@ -1714,6 +1781,25 @@ function saveFocusMode(on: boolean) {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(FOCUS_MODE_KEY, on ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+}
+
+const OPEN_STEPS_KEY = "poiesis.steps.open";
+
+function loadOpenSteps(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(OPEN_STEPS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+function saveOpenSteps(on: boolean) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(OPEN_STEPS_KEY, on ? "1" : "0");
   } catch {
     /* ignore */
   }
@@ -2142,16 +2228,24 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   loadModelPrefs: async () => {
     if (!api.inTauri()) return;
-    const [chat, image, favChat, favMedia, labels] = await Promise.all(
-      [PREF_KEYS.defaultChat, PREF_KEYS.defaultImage, PREF_KEYS.favChat, PREF_KEYS.favMedia, PREF_KEYS.labels].map(
-        (k) => api.getSetting(k).catch(() => null)
-      )
+    const [chat, image, favChat, favMedia, labels, autoSince, autoQuick, autoDeep] = await Promise.all(
+      [
+        PREF_KEYS.defaultChat,
+        PREF_KEYS.defaultImage,
+        PREF_KEYS.favChat,
+        PREF_KEYS.favMedia,
+        PREF_KEYS.labels,
+        PREF_KEYS.autoSince,
+        PREF_KEYS.autoQuick,
+        PREF_KEYS.autoDeep,
+      ].map((k) => api.getSetting(k).catch(() => null))
     );
     set({
       modelPrefs: {
         defaults: { chat: chat || null, image: image || null },
         favorites: { chat: parseIdList(favChat), media: parseIdList(favMedia) },
         labels: parseLabels(labels),
+        auto: { since: Number(autoSince) || null, quick: autoQuick || null, deep: autoDeep || null },
       },
       modelPrefsLoaded: true,
     });
@@ -2172,12 +2266,54 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? { modelNotice: skippedNotice(prefs, resolved, s.models), modelNoticeFor: resolved.skippedDefault }
         : {};
     set({ modelPrefs: prefs, ...patch, ...notice, selectionSettled: true });
+    // The lists are in now, so the open chat can be put back on its own model.
+    applyChatModel(get, set);
   },
 
-  setDefaultModelPref: async (id, fallback) => {
+  setAutoDefault: async () => {
+    const s = get();
+    const choices = autoChoices(s.models, s.libraryModels, s.modelPrefs);
+    if (!choices) return;
+    // The default stays a real model (Everyday), which the phone and Telegram read.
+    const prefs = setDefault(s.modelPrefs, choices.everyday);
+    set({
+      modelPrefs: { ...prefs, auto: { since: Date.now(), quick: choices.quick.id, deep: choices.deep.id } },
+      modelNoticeFor: null,
+    });
+    persistPrefs(get().modelPrefs);
+    applyChatModel(get, set);
+    if (api.inTauri()) void api.modelPickWarm().catch(() => {});
+  },
+
+  setAutoChoice: async (level, id) => {
+    const s = get();
+    const model = s.models.find((m) => m.id === id);
+    if (!model) return;
+    // Everyday is the default model itself; Auto stays as it is.
+    if (level === "everyday") return s.setDefaultModelPref(id, undefined, true);
+    set({ modelPrefs: { ...s.modelPrefs, auto: { ...s.modelPrefs.auto, [level]: id } } });
+    persistPrefs(get().modelPrefs);
+  },
+
+  setConversationModel: async (convId, modelId) => {
+    set((s) => ({ conversations: s.conversations.map((c) => (c.id === convId ? { ...c, modelId } : c)) }));
+    if (api.inTauri()) await api.setConversationModel(convId, modelId).catch(() => {});
+  },
+
+  pickModel: (id) => {
+    get().selectModel(id);
+    const { activeConversationId, models } = get();
+    if (activeConversationId && isChatModel(models.find((m) => m.id === id))) {
+      void get().setConversationModel(activeConversationId, id);
+    }
+  },
+
+  setDefaultModelPref: async (id, fallback, keepAuto) => {
     const model = get().models.find((m) => m.id === id) ?? fallback;
     if (!model || model.modality === "video") return;
-    const prefs = setDefault(get().modelPrefs, model);
+    const before = get().modelPrefs;
+    const next = setDefault(before, model);
+    const prefs = keepAuto ? { ...next, auto: before.auto } : next;
     set({ modelPrefs: prefs, modelNoticeFor: null });
     persistPrefs(prefs);
     if (!api.inTauri()) return;
@@ -2322,6 +2458,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   conversations: [],
   activeConversationId: null,
+  effortByHand: [],
   busyChats: {},
   liveRuns: {},
   outcomes: {},
@@ -2349,6 +2486,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   setFocusMode: (focusMode) => {
     saveFocusMode(focusMode);
     set({ focusMode });
+  },
+  openSteps: loadOpenSteps(),
+  setDetail: (level) => {
+    get().setFocusMode(level === "focus");
+    saveOpenSteps(level === "detailed");
+    set({ openSteps: level === "detailed" });
+    void get().setExpert(level === "everything");
   },
   workspaceMode: false,
   setWorkspaceMode: (workspaceMode) => {
@@ -3057,6 +3201,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const persona = get().personas.find((p) => p.id === personaId);
     if (persona?.model_id && get().models.some((m) => m.id === persona.model_id)) {
       get().selectModel(persona.model_id);
+      void get().setConversationModel(conversationId, persona.model_id);
     }
   },
   setConversationTemperature: async (conversationId, temperature) => {
@@ -3855,7 +4000,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       // Browser preview: use mock data.
       set({
         conversations: mockConversations,
-        activeConversationId: mockConversations[0]?.id ?? null,
         bootstrapped: true,
       });
       return;
@@ -3916,11 +4060,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       Promise.all(FIRST_TIME_KEYS.map((k) => api.getSetting(`onboarded.${k}`))),
       ...AUTONOMY_CLASSES.map((c) => api.getSetting(`autonomy.${c.id}`)),
     ]);
-    let conversations = rows.map(toConversation);
-    if (conversations.length === 0) {
-      const created = await api.createConversation("New chat");
-      conversations = [toConversation(created)];
-    }
+    const conversations = rows.map(toConversation);
     const readingScale = readingScaleRaw ? Number(readingScaleRaw) || 1 : 1;
     applyReadingScale(readingScale);
     const messageFont = MESSAGE_FONTS.some((f) => f.id === messageFontRaw)
@@ -3952,8 +4092,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     // One global strip. A build that scoped the strip per project wrote the
     // live project's set onto its row; that is read once, only when there is
     // no global set yet, so the tabs someone had open do not vanish on upgrade.
-    const liveProject = projects.find((p) => p.id === conversations[0].projectId);
-    const { itemTabs, activeItemId, dockView } = validateTabSet(
+    const liveProject = projects.find((p) => p.id === conversations[0]?.projectId);
+    const { itemTabs, dockView } = validateTabSet(
       tabSetRaw ?? liveProject?.tabsJson,
       conversations
     );
@@ -3965,7 +4105,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       autoReflect: autoReflectRaw !== "false",
       autonomy,
       conversations,
-      activeConversationId: conversations[0].id,
       systemPrompt: prompt ?? DEFAULT_SYSTEM_PROMPT,
       readingScale,
       messageFont,
@@ -3984,9 +4123,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       dockWidth: Math.min(720, Math.max(260, Number(dockWidthRaw) || DEFAULT_DOCK_WIDTH)),
       railWidth: clampRail(Number(railWidthRaw) || DEFAULT_RAIL_WIDTH),
       railGroup: RAIL_GROUPS.some((g) => g.id === railGroupRaw) ? (railGroupRaw as RailGroup) : "date",
+      // `START-1`: no chat is opened at start, so no item of one is in front either.
       itemTabs,
-      activeItemId,
-      selected: itemToSelection(itemTabs.find((t) => itemKey(t) === activeItemId)),
       dockView,
       bootstrapped: true,
     });
@@ -4036,7 +4174,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Before the first chat opens, so a Workspace chat opens in the right layout
     // at once rather than flipping. A local read; it does not hold startup up.
     await get().loadExperiments();
-    await get().setActiveConversation(conversations[0].id);
   },
 
   setActiveConversation: async (id) => {
@@ -4100,6 +4237,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       duplicateScanPath: null,
       duplicatesError: null,
     });
+    if (switchingConversation) applyChatModel(get, set);
     persistTabSet(get());
     // `TEAM-20`: opening a session a run changed while nobody watched clears its dot.
     if (get().unreadIds.includes(id)) {
@@ -4225,6 +4363,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       // viewer onto an old artifact.
       artifacts: { ...s.artifacts, [id]: arts },
     }));
+    // Again, now that the chat's answers are here to say which model it used.
+    if (switchingConversation && get().activeConversationId === id) applyChatModel(get, set);
     // Load durable session state for context injection + the header strip (Phase C).
     try {
       const raw = await api.getSessionState(id);
@@ -4233,6 +4373,50 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch {
       /* ignore */
     }
+  },
+
+  startProjectId: null,
+  setStartProject: (startProjectId) => set({ startProjectId }),
+
+  openStart: () => {
+    const leaving = get().activeConversationId;
+    if (!leaving) {
+      set({ view: "chat" });
+      return;
+    }
+    reflectOnLeaving(get);
+    const left = get().runSummaries[leaving];
+    if (left && !left.live) get().dismissRunSummary(leaving);
+    flushAllSurfaceStates();
+    set({
+      view: "chat",
+      activeConversationId: null,
+      startProjectId: null,
+      workspaceMode: false,
+      activeItemId: null,
+      selected: null,
+      folderTree: {},
+      expandedDirs: [],
+      touchedFiles: {},
+      trash: [],
+      folderError: null,
+      indexState: null,
+      indexProgress: null,
+      indexError: null,
+    });
+    persistTabSet(get());
+  },
+
+  beginChat: async () => {
+    const { selectedModelId: picked, startProjectId } = get();
+    await get().newConversation();
+    const chat = get().activeConversationId;
+    // A new chat opens on the default model; what was picked on the Start page goes over it.
+    if (get().selectedModelId !== picked && get().models.some((m) => m.id === picked)) get().selectModel(picked);
+    if (!chat || !startProjectId) return;
+    set({ startProjectId: null });
+    await get().moveSessionToProject(chat, startProjectId);
+    get().refreshTree().catch(() => {});
   },
 
   newConversation: async () => {
@@ -4293,6 +4477,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     const answer = list.findIndex((m) => m.id === messageId);
     const turn = list.slice(0, Math.max(answer, 0)).reverse().find((m) => m.role === "user" && isPersistedId(m.id));
     if (turn) await get().retryTurn(turn.id);
+  },
+
+  takeAutoOffer: async (messageId) => {
+    const s = get();
+    const convId = s.activeConversationId;
+    const offer = s.conversations.find((c) => c.id === convId)?.messages.find((m) => m.id === messageId)?.autoOffer;
+    if (!convId || !offer || offer.taken) return;
+    patchAssistant(set, convId, messageId, { autoOffer: { ...offer, taken: true } });
+    get().pickModel(offer.modelId);
+  },
+
+  markEffortByHand: (convId) =>
+    set((s) => (s.effortByHand.includes(convId) ? {} : { effortByHand: [...s.effortByHand, convId] })),
+
+  answerAgainWith: async (messageId, modelId, tooWeak) => {
+    const s = get();
+    const convId = s.activeConversationId;
+    const pick = s.conversations.find((c) => c.id === convId)?.messages.find((m) => m.id === messageId)?.autoPick;
+    if (!convId || !pick || busyIn(s, convId)) return;
+    // The click is the label: the pick was too strong or too weak.
+    if (api.inTauri()) void api.modelPickLabel(pick.decision, tooWeak).catch(() => {});
+    get().pickModel(modelId);
+    await get().retryAnswer(messageId);
   },
 
   retryTurn: async (messageId, text) => {
@@ -4494,6 +4701,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   sendMessage: async (text, attachments = [], sendOpts) => {
+    // `START-1`: sent from the Start page, the message begins a chat.
+    if (!get().activeConversationId) await get().beginChat();
     const state = get();
     const convId = state.activeConversationId;
     // A chat that works is steered, not sent to; other chats working say nothing here.
@@ -4543,18 +4752,25 @@ export const useAppStore = create<AppState>((set, get) => ({
     // over in the window picks that model already; these are the two ways a persona leads
     // that the window does not pick: one message (`/lead mira <message>`), and a chat the
     // place it started in gives a persona, which keeps that model from then on.
+    let pinnedUsed = false;
     if (!sendOpts?.action) {
       const pinned = await pinnedModel(state, convId);
       if (pinned) {
+        pinnedUsed = true;
         model = pinned.model;
         if (pinned.keep) get().selectModel(pinned.model.id);
       }
     }
 
+    // `PICK-5`: Auto chooses for this chat, from the message's own words.
+    const judged =
+      !pinnedUsed && !sendOpts?.action && !sendOpts?.approvedPlan && !sendOpts?.skill && willPick(get(), convId, text, attachments);
+
     // `PAR-8`: one local run at a time. The composer asks this before it clears; this is
     // for every other way a turn starts, and for a leader whose pinned model is local.
     // Nothing awaits between here and `markBusy`, so two sends cannot both pass.
-    const held = localModelNotice(get(), convId, model);
+    // A chat Auto chooses for is asked about once the model is known.
+    const held = judged ? null : localModelNotice(get(), convId, model);
     if (held) {
       set({ modelNotice: held });
       if (sendOpts?.spoken) getSpeechBridge()?.fail(held);
@@ -4592,13 +4808,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       id: assistantId,
       role: "assistant",
       model: { name: model.name, provenance: model.provenance },
+      choosing: judged || undefined,
       steps: [],
       text: "",
       streaming: true,
       spoken: spoken || undefined,
       createdAt: Date.now() + 1,
     };
-    markBusy(set, convId, seatOf(model.provenance));
+    // While Auto chooses, the chat takes no seat on the local engine.
+    markBusy(set, convId, judged ? "other" : seatOf(model.provenance));
     set((s) => ({
       conversations: s.conversations.map((c) =>
         c.id === convId
@@ -4619,6 +4837,49 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (isFirstMessage && !sendOpts?.action && !sendOpts?.again) {
       get().renameConversation(convId, deriveTitle(text));
     }
+
+    let pickedLevel: AutoLevel | undefined;
+    if (judged) {
+      const picked = await autoPickFor(get, set, convId, text, attachments, model);
+      model = picked.model;
+      pickedLevel = picked.autoPick?.level;
+      const busy = localModelNotice(get(), convId, model);
+      if (busy) {
+        set((s) => ({
+          modelNotice: busy,
+          composerRequest: { text, nonce: Date.now() },
+          conversations: s.conversations.map((c) =>
+            c.id === convId
+              ? { ...c, messages: c.messages.filter((m) => m.id !== userMsg.id && m.id !== assistantId) }
+              : c
+          ),
+        }));
+        if (spoken) getSpeechBridge()?.fail(busy);
+        markIdle(set, convId);
+        return;
+      }
+      markBusy(set, convId, seatOf(model.provenance));
+      patchAssistant(set, convId, assistantId, {
+        model: { name: model.name, provenance: model.provenance },
+        choosing: undefined,
+        autoPick: picked.autoPick,
+      });
+    }
+
+    // `PICK-7`: a chat Auto chose for thinks as hard as its level asks, unless the person
+    // set the effort, for this message or for this chat.
+    let options = turn;
+    if (!sendOpts?.action && !options?.effort && !get().effortByHand.includes(convId)) {
+      const level = pickedLevel ?? chatLevel(get().conversations.find((c) => c.id === convId));
+      const effort = level ? LEVEL_EFFORT[level] : null;
+      if (effort) options = { ...options, effort };
+    }
+    // `PICK-7`: a later message that reads harder than the chat's level offers the stronger
+    // model under its answer. Asked beside the turn, so it never holds it up.
+    const offer =
+      !judged && !pinnedUsed && !sendOpts?.action && !sendOpts?.approvedPlan && !sendOpts?.skill && !sendOpts?.again
+        ? strongerFor(get, convId, text, attachments)
+        : null;
 
     // Browser preview can't reach a model.
     if (!api.inTauri()) {
@@ -4653,7 +4914,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       spoken,
       model: turnModelFor(model),
       target: targetFor(model),
-      options: turn,
+      options,
       toolsEnabled: get().toolsEnabled,
     };
 
@@ -4671,6 +4932,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     patchAssistant(set, convId, userMsg.id, { id: saved.userMessageId });
     patchAssistant(set, convId, assistantId, { id: saved.assistantMessageId });
+    void offer?.then((autoOffer) => autoOffer && patchAssistant(set, convId, saved.assistantMessageId, { autoOffer }));
     // `SKC-2`: the trace carries the message's real id, which is how its
     // bubble finds its `/name` chip again after a reload.
     if (sendOpts?.skill) {
@@ -5992,7 +6254,7 @@ export function validateTabSet(
   // Focus only comes back on an item of the chat that is about to be live;
   // anything else would show an item over the wrong conversation.
   const activeItem = itemTabs.find((t) => itemKey(t) === activeItemId);
-  if (!activeItem || activeItem.conversationId !== conversations[0].id) activeItemId = null;
+  if (!activeItem || activeItem.conversationId !== conversations[0]?.id) activeItemId = null;
 
   return { itemTabs, activeItemId, dockView };
 }
@@ -6109,6 +6371,8 @@ async function startMediaTurn(
     }) => Promise<api.MediaJob>;
   }
 ): Promise<void> {
+  // `START-1`: a picture asked for on the Start page begins a chat too.
+  if (!get().activeConversationId && args.text.trim()) await get().beginChat();
   const state = get();
   const convId = state.activeConversationId;
   const text = args.text.trim();
@@ -6764,6 +7028,74 @@ async function resolveBudget(model: Model | undefined): Promise<number> {
  * or a user's own connected server — as opposed to the integrated engine. */
 function isRemoteModel(model: Model | undefined): model is Model {
   return model?.provenance === "cloud" || model?.provenance === "endpoint";
+}
+
+/** `PICK-5`: whether a send of `text` in this chat is one Auto chooses a model for. The
+ * composer asks too, so it does not hold a message back for a model Auto may not take. */
+export function willPick(s: AppState, convId: string | null, text: string, attachments: Attachment[] = []): boolean {
+  const conv = s.conversations.find((c) => c.id === convId);
+  const selected = s.models.find((m) => m.id === s.selectedModelId) ?? s.models[0];
+  if (!api.inTauri() || !isChatModel(selected) || !askable(text) || s.turnModifiers.leader) return false;
+  if (!chatNeedsPick(conv, s.modelPrefs, s.personas)) return false;
+  const choices = autoChoices(s.models, s.libraryModels, s.modelPrefs);
+  return !!choices && !!pickChoice(choices, "everyday", needsOf(s, convId!, attachments));
+}
+
+function needsOf(s: AppState, convId: string, attachments: Attachment[]): Needs {
+  return {
+    pictures: attachments.some((a) => a.kind === "image"),
+    tools: s.toolsEnabled,
+    busy: (m) => !!localModelNotice(s, convId, m),
+  };
+}
+
+/** `PICK-5`: ask how hard the message is and take the person's model for that. When it
+ * cannot be told, the default answers and I say so; the next message is asked again. */
+async function autoPickFor(
+  get: () => AppState,
+  set: StoreSet,
+  convId: string,
+  text: string,
+  attachments: Attachment[],
+  fallback: Model
+): Promise<{ model: Model; autoPick?: Message["autoPick"] }> {
+  const pictures = attachments.some((a) => a.kind === "image");
+  const answer = await api.pickModel(convId, text, attachments.length, pictures).catch(() => null);
+  // Read after the wait: another chat may have taken the local engine meanwhile.
+  const s = get();
+  const choices = autoChoices(s.models, s.libraryModels, s.modelPrefs);
+  const level = answer?.level ?? "everyday";
+  const model = (choices && pickChoice(choices, level, needsOf(s, convId, attachments))) ?? fallback;
+  if (!answer?.level || !answer.decision) {
+    set(() => ({ modelNotice: `I couldn't choose in time, so I used ${model.name}.` }));
+    return { model };
+  }
+  // Kept for the chat only when the model was sure and the pick is the level's own model.
+  if (answer.sure && model.id === choices?.[level].id) {
+    await s.setConversationModel(convId, model.id);
+    if (get().activeConversationId === convId) applyChatModel(get, set);
+  }
+  return { model, autoPick: { level, modelId: model.id, decision: answer.decision } };
+}
+
+/** `PICK-7`: ask how hard a later message in a chat Auto chose for is, and what to offer
+ * when it reads harder than the chat's level and the model was sure. Never an error. */
+async function strongerFor(
+  get: () => AppState,
+  convId: string,
+  text: string,
+  attachments: Attachment[]
+): Promise<Message["autoOffer"] | null> {
+  const level = chatLevel(get().conversations.find((c) => c.id === convId));
+  if (!api.inTauri() || !level || level === "deep" || !askable(text)) return null;
+  const pictures = attachments.some((a) => a.kind === "image");
+  const answer = await api.pickModel(convId, text, attachments.length, pictures, true).catch(() => null);
+  if (!answer?.level || !answer.sure) return null;
+  const s = get();
+  const conv = s.conversations.find((c) => c.id === convId);
+  const choices = autoChoices(s.models, s.libraryModels, s.modelPrefs);
+  const model = conv && choices ? strongerOffer(conv, choices, answer.level) : null;
+  return model ? { level: answer.level, modelId: model.id } : null;
 }
 
 /** `TEAM-1`: the model a persona pins, when that persona leads the turn about to start
