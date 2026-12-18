@@ -1,17 +1,23 @@
 name: test
 
-# Manual only (CROSS_PLATFORM_PLAN XP-5): the Rust unit tests on Linux, to find
-# the ones that still assume Windows paths. Releases don't depend on it.
+# Manual only (CROSS_PLATFORM_PLAN XP-5, COMPUTER_USE_PLAN CU-19): the Rust unit tests
+# on Linux and macOS. Releases don't depend on it. A green run shows that the code of those
+# systems compiles and that the desktop guards hold there, not that a click works.
 on:
   workflow_dispatch:
 
 jobs:
   rust-tests:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
       - name: install Linux build dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev \

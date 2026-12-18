@@ -375,6 +375,18 @@
     "trace": true
   },
   {
+    "name": "desktop",
+    "title": "Desktop",
+    "aliases": [],
+    "section": "modes",
+    "kind": "action",
+    "args": { "type": "choice", "source": "onoff", "hint": "on|off", "required": true },
+    "summary": "Let me use the apps on your desktop in this chat",
+    "who": "user",
+    "needs": ["conv", "desktop"],
+    "trace": true
+  },
+  {
     "name": "style",
     "title": "How I work",
     "aliases": [],

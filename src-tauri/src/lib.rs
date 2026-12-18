@@ -22,6 +22,7 @@ mod default_app;
 pub mod engines;
 pub mod experiments;
 pub mod experiments_report;
+pub mod mac_permissions;
 mod marketplace;
 mod mcp;
 pub mod media;
@@ -434,6 +435,11 @@ pub fn run() {
             commands::imagegen::image_setup_status_cmd,
             commands::imagegen::setup_image_generation_cmd,
             commands::imagegen::install_image_engine_cmd,
+            commands::desktop::desktop_status_cmd,
+            commands::desktop::install_desktop_driver_cmd,
+            commands::desktop::set_conversation_desktop_on_cmd,
+            commands::desktop::desktop_state_cmd,
+            commands::desktop::ask_mac_permission_cmd,
             commands::imagegen::image_catalog_cmd,
             commands::imagegen::list_image_models_cmd,
             commands::imagegen::download_image_model_cmd,

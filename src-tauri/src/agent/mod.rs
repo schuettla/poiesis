@@ -21,6 +21,7 @@ pub mod connector_gate;
 pub mod credit;
 pub mod context;
 pub mod decide;
+pub mod desktop;
 mod context_golden;
 pub mod diagnostics;
 pub mod diff;
@@ -296,6 +297,10 @@ pub enum AgentEvent {
     /// replaces its state wholesale rather than patching, since every field
     /// (title, domain, screenshot, trail) can change on any one action.
     Browser { state: browser::BrowserPanelState },
+    /// `CU-UI-4`: the Desktop panel, replaced whole like the Browser's.
+    Desktop { state: desktop::DesktopPanelState },
+    /// `CU-12`: the person let me use the desktop in this chat from a question in the run.
+    DesktopOn { on: bool },
     /// A message actually left the machine at the `auto` rung (`MAIL-3`) —
     /// there is no undo, so this is a receipt, not a write with an undo
     /// affordance like `MemoryWrite`. Not emitted for an `email` proposal's

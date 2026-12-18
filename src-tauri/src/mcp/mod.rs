@@ -52,6 +52,25 @@ impl McpTool {
     }
 }
 
+/// One `{"type":"image"}` part of a tool result, as the server sent it.
+#[derive(Debug, Clone)]
+pub struct McpImage {
+    pub mime: String, // the part's "mimeType"
+    pub data: String, // base64, not decoded
+}
+
+/// Everything a `tools/call` answered, not only its text.
+#[derive(Debug, Clone)]
+pub struct McpReply {
+    /// What `flatten_content` makes of the result: what `call_tool` returns today.
+    pub text: String,
+    pub images: Vec<McpImage>,
+    /// `result.structuredContent`, when the server sent one.
+    pub structured: Option<serde_json::Value>,
+    /// `result.isError == true`.
+    pub is_error: bool,
+}
+
 /// A prompt a server offers (`prompts/list`). In Poiesis it is a command: typing
 /// `/name` sends the text the server builds for it.
 #[derive(Debug, Clone, Serialize, Deserialize)]

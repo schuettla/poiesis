@@ -87,6 +87,7 @@ export default function PoiesisMark({ size = 20 }: { size?: number }) {
   const layers = useAppStore((s) => Math.min(3, s.orgGrowth?.layers ?? 0));
   // `REM-UI-2`: remote is on and a phone is connected. A thin outer ring, nothing else.
   const reachable = useAppStore((s) => s.remoteReachable);
+  const desktopApp = useAppStore((s) => s.desktopApp);
 
   // `WRK-8`: the organization, from real events and nothing else.
   const org = useOrg();
@@ -102,6 +103,7 @@ export default function PoiesisMark({ size = 20 }: { size?: number }) {
   const label = [
     base,
     ...orgWords(org),
+    ...(desktopApp ? [`using ${desktopApp} on your desktop`] : []),
     ...(layers > 0 && !org.live ? ["I've changed how I work on my own"] : []),
     ...(reachable ? ["your phone can reach me"] : []),
   ].join(" · ");
@@ -110,6 +112,7 @@ export default function PoiesisMark({ size = 20 }: { size?: number }) {
     `stage-${stage}`,
     `state-${presence}`,
     reachable && "reachable",
+    desktopApp && "on-desktop",
     digestPending && "digest-pending",
     org.live && org.slug && `org-${org.slug}`,
     org.stopped && org.live && "org-stopped",
@@ -179,6 +182,8 @@ export default function PoiesisMark({ size = 20 }: { size?: number }) {
         ))}
       {/* `REM-UI-2`: reachable from a phone. Outside every other ring, still. */}
       {reachable && <circle className="mark-reach" cx="12" cy="12" r="11.3" fill="none" />}
+      {/* `CU-UI-6`: I am working in an app on the desktop. A short arc outside the membrane, still. */}
+      {desktopApp && <path className="mark-desktop" d="M21.4 16.4 A10.4 10.4 0 0 1 16.4 21.4" fill="none" />}
       {/* A second ring forms around the membrane while someone else looks. */}
       {org.looking && org.live && <circle className="mark-second" cx="12" cy="12" r="10.4" fill="none" />}
       {/* A helper is a small cell budded off the membrane, and gone when it is done. */}

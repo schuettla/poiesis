@@ -97,6 +97,10 @@ const PLAN_FIRST_NO_PROGRESS: &str = "Nothing is started or done before the pers
 /// it shows the plan and asks for the yes.
 const PLAN_READY: &str = "Here is my plan. Nothing changes until you say go ahead.";
 
+/// What follows a no in the result the model reads. The call was not wrong, so it gets no
+/// `GRM-3` nudge to send a corrected one.
+const SAID_NO: &str = " That is their decision, not a mistake in the call. Do not try to get the same thing another way. Go on without it, or ask them what they want instead.";
+
 /// `PLF-2`: what a call that would change something is told while planning first.
 const PLAN_FIRST_REFUSAL: &str = "I'm planning first. Nothing changes until you approve the plan.";
 
@@ -183,6 +187,7 @@ impl ToolRegistry {
         let conv = db.get_conversation(conversation_id).ok().flatten();
         // The interface tool belongs to a chat that is in Workspace mode.
         let workspace = conv.as_ref().is_some_and(|c| crate::experiments::in_workspace(db, c));
+        let desktop_on = conv.as_ref().is_some_and(|c| c.desktop_on);
         let persona = conv
             .and_then(|c| c.persona_id)
             .and_then(|pid| db.get_persona(&pid).ok().flatten());
@@ -348,7 +353,56 @@ impl ToolRegistry {
             }
         }
 
-        ToolRegistry { specs, toolsets: enabled, mcp, skills }
+        // `CU-6`: the desktop driver's tools, for a chat that turned them on.
+        let desktop = super::desktop::offered(db, desktop_on, tier.is_full());
+        let mut registry = ToolRegistry { specs, toolsets: enabled, mcp, skills };
+        if desktop {
+            let specs = registry.bind_desktop(db, read_only);
+            registry.specs.extend(specs);
+        }
+        registry
+    }
+
+    /// `CU-6`: make the desktop driver's tools callable, and return their specs. A name another
+    /// tool has already is left to that tool.
+    fn bind_desktop(&mut self, db: &Db, read_only: bool) -> Vec<serde_json::Value> {
+        let Some(exe) = super::desktop::installed_exe(db) else { return Vec::new() };
+        let url = super::desktop::command_line(&exe);
+        let mut taken: std::collections::HashSet<String> = self.tool_names().into_iter().collect();
+        let mut specs = Vec::new();
+        for tool in super::desktop::cached_tools(db) {
+            if !super::desktop::MODEL_TOOLS.contains(&tool.name.as_str()) || !taken.insert(tool.name.clone()) {
+                continue;
+            }
+            let reads = super::desktop::READ_TOOLS.contains(&tool.name.as_str());
+            if read_only && !reads {
+                continue;
+            }
+            let mut spec = tool.to_openai_spec();
+            super::desktop::offer(&tool.name, &mut spec);
+            specs.push(spec);
+            self.mcp.insert(
+                tool.name.clone(),
+                McpBinding {
+                    connector_id: super::desktop::ID.to_string(),
+                    connector_name: "Desktop".to_string(),
+                    url: url.clone(),
+                    transport: super::desktop::TRANSPORT.to_string(),
+                    kind: if reads { CallKind::Read } else { CallKind::Change },
+                },
+            );
+        }
+        specs
+    }
+
+    /// `CU-12`: the chat's desktop switch is off, so the table gets the tool that asks for it.
+    /// Returns the specs that come onto the table when the person says yes.
+    fn with_desktop_ask(&mut self, db: &Db, read_only: bool) -> Vec<serde_json::Value> {
+        let later = self.bind_desktop(db, read_only);
+        if !later.is_empty() {
+            self.specs.push(super::desktop::ask_spec());
+        }
+        later
     }
 
     /// `SEE-3`: Web search for this run only, whatever the setting says. The setting is
@@ -777,6 +831,10 @@ impl AgentEventSink {
     pub fn browser(&self, state: super::browser::BrowserPanelState) {
         self.send(AgentEvent::Browser { state });
     }
+    /// `CU-UI-4`: the Desktop panel.
+    pub fn desktop(&self, state: super::desktop::DesktopPanelState) {
+        self.send(AgentEvent::Desktop { state });
+    }
     pub fn artifact(&self, id: &str, title: &str, kind: &str, content: &str) {
         self.send(AgentEvent::Artifact {
             id: id.to_string(),
@@ -931,8 +989,16 @@ fn result_hash(result: &Result<(String, Option<String>, Option<std::path::PathBu
 }
 
 /// `EYE-2`: one message per picture, in call order, after the batch's results.
-fn push_views(messages: &mut Vec<serde_json::Value>, views: &[(String, std::path::PathBuf)]) {
-    messages.extend(views.iter().map(|(tool, path)| super::views::message(tool, path)));
+/// `desktop` is the newest desktop picture and its app, which is named as a window (`CU-8`).
+fn push_views(
+    messages: &mut Vec<serde_json::Value>,
+    views: &[(String, std::path::PathBuf)],
+    desktop: Option<&(std::path::PathBuf, String)>,
+) {
+    messages.extend(views.iter().map(|(tool, path)| match desktop {
+        Some((picture, app)) if picture == path => super::views::window_message(app, tool, path),
+        _ => super::views::message(tool, path),
+    }));
 }
 
 /// Run the agent loop to completion, streaming events to `sink`. Returns the
@@ -2147,6 +2213,13 @@ struct TurnCtx<'a> {
     /// `EYE-6`: the model turned a picture down, so the rest of the run sends none.
     /// Here rather than in `RunState` because a tool is told through its context.
     pictures_refused: std::sync::atomic::AtomicBool,
+    /// `CU-7`: what this run knows about the desktop.
+    desktop: tokio::sync::Mutex<super::desktop::DesktopRun>,
+    /// `CU-12`: the desktop tools of a chat whose switch was off when the run began. They go on
+    /// the menu once it is on, in place of the tool that asks. Empty for every other run.
+    desktop_later: Vec<serde_json::Value>,
+    /// `CU-12`: the person said no to it, so this run does not ask again.
+    desktop_refused: std::sync::atomic::AtomicBool,
 }
 
 /// `HRN-6`: everything that changes from one turn to the next.
@@ -2188,6 +2261,8 @@ struct RunState {
     /// The plan as the last turn left it: how many items, how many done, and
     /// whether it is being worked (written and not waiting for a yes).
     plan_state: (usize, usize, bool),
+    /// This run has worked in an app on the desktop (`DESKTOP_STEPS`).
+    desktop: bool,
     /// `charged()` when `plan_state` last changed: the last sign of progress.
     progress_at: usize,
     /// Each call (name and input) with a hash of its last result and how many
@@ -2571,6 +2646,10 @@ async fn run_agent_inner(
     if rc.vision && registry.toolsets.contains(&Toolset::Browser) {
         super::browser::show_pictures(&mut registry.specs);
     }
+    // `CU-1`: and that the System screenshot shows it the screen.
+    if rc.vision && registry.toolsets.contains(&Toolset::System) {
+        super::screen::show_pictures(&mut registry.specs);
+    }
     // `RTE-4`: the lead is told which agent apps it may hand a task to, and the
     // user's own rules for each. A run with none keeps the plain `delegate`.
     super::subagents::specialise(
@@ -2591,6 +2670,18 @@ async fn run_agent_inner(
         && !registry.toolsets.contains(&Toolset::WebSearch)
     {
         registry.with_web();
+    }
+    // `CU-12`: the desktop experiment is on but this chat's switch is off. Only the lead, and
+    // only where the person is at the desktop to answer.
+    let mut desktop_later = Vec::new();
+    if run.parent.is_none()
+        && !headless
+        && tools_enabled
+        && !rc.remote
+        && super::desktop::ready(db, rc.tier.is_full())
+        && !super::desktop::switched_on(db, conversation_id)
+    {
+        desktop_later = registry.with_desktop_ask(db, read_only);
     }
     // `USE-13` then `USE-4`: match the message against the user's handover rules
     // first, so a handover the user just agreed to is never taken off the menu.
@@ -2620,8 +2711,16 @@ async fn run_agent_inner(
             }
         }
     }
+    // A team's coordinator does not work in apps itself, so it has nothing to ask for.
+    if !registry.has_tool(super::desktop::ASK_TOOL) {
+        desktop_later.clear();
+    }
     let mut tool_names = registry.tool_names();
     let mut invocable = registry.invocable_names();
+    for name in desktop_later.iter().filter_map(spec_name) {
+        tool_names.push(name.to_string());
+        invocable.push(name.to_string());
+    }
     // `HRN-8`: named here rather than only once a result exists — holding back
     // a fence that mentions `read_result` costs nothing, and letting one leak
     // onto the screen as text is exactly what `safe_prefix` is for.
@@ -2702,6 +2801,9 @@ async fn run_agent_inner(
             vision: rc.vision,
         }),
         pictures_refused: Default::default(),
+        desktop: Default::default(),
+        desktop_later,
+        desktop_refused: Default::default(),
         registry,
         mcp_pool: Default::default(),
         extra_read_roots: Default::default(),
@@ -2788,6 +2890,7 @@ async fn run_agent_inner(
         wrap_up: None,
         iteration: 0,
         plan_state: (0, 0, false),
+        desktop: false,
         progress_at: 0,
         repeats: Default::default(),
         stuck: None,
@@ -2941,6 +3044,16 @@ async fn run_agent_inner(
     }
 }
 
+/// How many steps the run may take. One working to a plan goes on while items get done, up to
+/// the runaway guard, and one working in a desktop app gets more room; anything else keeps the
+/// plain budget. Steps asked for by hand, and a helper's, hold as they are.
+fn step_ceiling(limits: &RunLimits, st: &RunState) -> usize {
+    let Some(plan) = limits.plan_ceiling else { return limits.max_iterations };
+    let (_, _, working) = st.plan_state;
+    let desktop = if st.desktop { super::fleet::DESKTOP_STEPS } else { 0 };
+    limits.max_iterations.max(desktop).max(if working { plan } else { 0 })
+}
+
 /// `HRN-2`/`HRN-5`: everything a turn's preamble does to the transcript, and
 /// nothing else.
 ///
@@ -2975,15 +3088,12 @@ fn open_turn(
     }
 
     if st.wrap_up.is_none() && tools_enabled {
-        // A run working to a plan goes on while items get done, up to the
-        // runaway guard; anything else keeps the plain budget.
         let (_, _, working) = st.plan_state;
-        let ceiling = match limits.plan_ceiling {
-            Some(c) if working => c.max(limits.max_iterations),
-            _ => limits.max_iterations,
-        };
+        let ceiling = step_ceiling(limits, st);
         let idle = st.charged().saturating_sub(st.progress_at);
-        let stalled = (working && limits.plan_ceiling.is_some() && idle >= NO_PROGRESS_STEPS)
+        // One item of a plan takes many small steps in a desktop app.
+        let patience = if st.desktop { super::fleet::DESKTOP_STEPS } else { NO_PROGRESS_STEPS };
+        let stalled = (working && limits.plan_ceiling.is_some() && idle >= patience)
             .then(|| format!("{idle} steps went by without an item of the plan getting done"));
         let stuck = st.stuck.clone().or(stalled);
         let spent = if let Some(what) = limits.spent() {
@@ -3217,7 +3327,7 @@ fn apply_switch(&self, slug: &str) {
         self.sink.run_progress(
             &run.id,
             st.iteration,
-            limits.max_iterations,
+            if st.desktop { step_ceiling(limits, st) } else { limits.max_iterations },
             run.elapsed_ms(),
             estimate_tokens(&st.messages),
             run.usage(),
@@ -3351,14 +3461,16 @@ fn apply_switch(&self, slug: &str) {
             let need = (!out.is_empty()).then(|| super::decide::tools::need_tools_spec(&held.out().collect::<Vec<_>>()));
             (out, need)
         };
-        if self.results.has_any() || plans || !own.is_empty() || need.is_some() {
+        // `CU-12`: the tool that asks for the desktop, or what it asked for.
+        let desktop_on = self.desktop_opened();
+        let asked = desktop_on || self.desktop_refused.load(std::sync::atomic::Ordering::Relaxed);
+        if self.results.has_any() || plans || !own.is_empty() || need.is_some() || asked {
             *scratch = self
                 .registry
                 .specs
                 .iter()
-                .filter(|s| {
-                    !s.pointer("/function/name").and_then(|n| n.as_str()).is_some_and(|n| out.contains(n))
-                })
+                .filter(|s| !spec_name(s).is_some_and(|n| out.contains(n) || (asked && n == super::desktop::ASK_TOOL)))
+                .chain(self.desktop_later.iter().filter(|_| desktop_on))
                 .cloned()
                 // `WRK-14`: a swarm says which plan item each helper has.
                 .map(|s| {
@@ -4032,9 +4144,15 @@ async fn dispatch_batch(&self, st: &mut RunState, calls: &[ToolCallReq]) {
                     db.add_tool_fix(conversation_id, &call.name, &failed_args, &error, &call.arguments);
                 }
                 self.work.succeeded(&call.name);
+                let desktop = registry.mcp.get(&call.name).is_some_and(|b| b.transport == super::desktop::TRANSPORT);
+                st.desktop |= desktop;
+                let cap = match call.name.as_str() {
+                    "get_window_state" if desktop => super::results::WINDOW_READ_CAP,
+                    _ => super::results::INLINE_CAP,
+                };
                 // `HRN-8`: too big to paste means kept on disk, with a handle
                 // for the model and the whole thing for the user.
-                match results.keep(&call.id, &output) {
+                match results.keep_over(cap, &call.id, &output) {
                     Some((reference, shown)) => {
                         sink.emit(AgentEvent::KeptResult {
                             id: call.id.clone(),
@@ -4056,7 +4174,11 @@ async fn dispatch_batch(&self, st: &mut RunState, calls: &[ToolCallReq]) {
             }
             Err(e) => {
                 let spoken = self.habit(&call.id, &call.name, &parsed[i], None, folder.as_deref());
-                st.last_failure.failed(&call.name, &call.arguments, &e);
+                // A no is the person's decision. What works after it is not the fix for it.
+                let no = crate::permissions::said_no(&e);
+                if !no {
+                    st.last_failure.failed(&call.name, &call.arguments, &e);
+                }
                 // The loop's own bookkeeping and a refusal the user asked for are
                 // not a problem the model keeps hitting.
                 if !matches!(call.name.as_str(), "plan" | "ask_user" | "harness" | "read_result" | "search_result")
@@ -4066,10 +4188,11 @@ async fn dispatch_batch(&self, st: &mut RunState, calls: &[ToolCallReq]) {
                     reactions.extend(self.work.failed(&call.name, &e));
                 }
                 sink.step_error(&call.id, &e);
-                st.messages.push(tool_result_message(&call.id, &format!("Error: {e}{spoken}")));
+                let told = if no { SAID_NO } else { "" };
+                st.messages.push(tool_result_message(&call.id, &format!("Error: {e}{told}{spoken}")));
                 // GRM-3: give a failed *built-in* call one guided retry. MCP
                 // errors take the LOOP-UI-2 path, not this nudge.
-                if registry.builtin_for(&call.name).is_some() && st.retried.insert(call.id.clone()) {
+                if !no && registry.builtin_for(&call.name).is_some() && st.retried.insert(call.id.clone()) {
                     st.messages.push(serde_json::json!({
                         "role": "system",
                         "content": format!(
@@ -4080,7 +4203,8 @@ async fn dispatch_batch(&self, st: &mut RunState, calls: &[ToolCallReq]) {
             }
         }
     }
-    push_views(&mut st.messages, &views);
+    let desktop = self.desktop.lock().await.shown.as_ref().map(|s| (s.path.clone(), s.app.clone()));
+    push_views(&mut st.messages, &views, desktop.as_ref());
     reactions.extend(self.work.after_checks(self.ledger.take_check_results()));
     reactions.extend(self.work.after_changes(self.ledger.edited_count()));
     // `WRK-13`: a run working Ad hoc that has grown is told it may offer a switch.
@@ -4197,6 +4321,7 @@ async fn step_words(&self, name: &str, args: &serde_json::Value, registry: &Tool
             Some(pool) => pool.domain(self.conversation_id).await,
             None => None,
         },
+        "screenshot" if sees => Some("your screen".to_string()),
         "check_preview" if sees => args
             .get("id")
             .and_then(|v| v.as_str())
@@ -4208,6 +4333,9 @@ async fn step_words(&self, name: &str, args: &serde_json::Value, registry: &Tool
     };
     match at {
         Some(at) => ("looked at".into(), at),
+        None if registry.mcp.get(name).is_some_and(|b| b.transport == super::desktop::TRANSPORT) => {
+            super::desktop::words(Some(&*self.desktop.lock().await), name, args, sees)
+        }
         None => describe(name, args, registry),
     }
 }
@@ -4965,6 +5093,10 @@ async fn dispatch_unscrubbed(
     if name == "ask_user" && self.ask_offered {
         return self.ask_user(call_id, args).await;
     }
+    // `CU-12`: asking for the desktop. It changes nothing itself, so planning first may ask too.
+    if name == super::desktop::ASK_TOOL && !self.desktop_later.is_empty() {
+        return self.ask_desktop(call_id).await;
+    }
     // `TEAM-15`: the board's one tool belongs to the run and to the team it is in, not to a toolset:
     // the table only has it when the team's lines let this run post to someone.
     if name == "post" && registry.has_tool("post") {
@@ -5059,6 +5191,10 @@ async fn dispatch_unscrubbed(
         // `CAP-5`: Composio's meta-tools are judged by the app tools inside them.
         if binding.transport == crate::connectors::composio::TRANSPORT {
             return self.composio_call(call_id, binding, name, args).await;
+        }
+        // `CU-7`: the desktop driver's calls have their own guards and questions.
+        if binding.transport == super::desktop::TRANSPORT {
+            return self.desktop_call(call_id, name, args, view).await;
         }
         // `USE-12`: what a quick decision makes of the call. A tool whose name reads
         // as a read or a change may really send; and the call may not be what was
@@ -5163,6 +5299,71 @@ impl TurnCtx<'_> {
         // Boxed, like the loop's other deep calls: a helper's whole run sits inside its lead's.
         Box::pin(super::subagents::hold_folder(self.db, self.rc.fleet, self.rc.run, folder, &self.cancel, self.sink, call_id))
             .await
+    }
+
+    fn desktop_env<'a>(&'a self, call_id: &'a str) -> super::desktop::Env<'a> {
+        super::desktop::Env {
+            db: self.db,
+            perms: self.perms,
+            sink: self.sink,
+            cancel: &self.cancel,
+            conversation_id: self.conversation_id,
+            run_id: &self.rc.run.id,
+            call_id,
+            headless: self.headless,
+            remote: self.rc.remote,
+            on: super::desktop::switched_on(self.db, self.conversation_id),
+            own: std::process::id(),
+            patience: super::desktop::PATIENCE,
+        }
+    }
+
+    /// Let another chat have the desktop while this run waits for the person. The driver goes
+    /// with it, as there is only ever one; the next call takes both back.
+    async fn free_desktop(&self) {
+        if !self.desktop.lock().await.release() {
+            return;
+        }
+        self.mcp_pool.lock().await.remove(super::desktop::ID);
+        if let Some(panel) = super::desktop::panel_of(self.conversation_id) {
+            super::desktop::publish(self.sink, self.conversation_id, super::desktop::DesktopPanelState { live: false, ..panel });
+        }
+    }
+
+    /// `CU-12`: the switch was off when the run began and is on now, by my question or by the
+    /// person's own hand.
+    fn desktop_opened(&self) -> bool {
+        !self.desktop_later.is_empty() && super::desktop::switched_on(self.db, self.conversation_id)
+    }
+
+    /// `CU-12`: ask the person to turn the desktop on for this chat. Once in a run.
+    async fn ask_desktop(&self, call_id: &str) -> Result<(String, Option<String>), String> {
+        use std::sync::atomic::Ordering;
+        if self.desktop_refused.load(Ordering::Relaxed) && !self.desktop_opened() {
+            return Err("The person said no to using the desktop in this chat.".to_string());
+        }
+        let said = super::desktop::ask_for_chat(&self.desktop_env(call_id)).await;
+        self.desktop_refused.store(said.is_err(), Ordering::Relaxed);
+        Ok((said?, Some("\u{2014} you said yes".to_string())))
+    }
+
+    /// `CU-7`, `CU-8`: one call to the desktop driver. One at a time, so the lock is held
+    /// for the whole call.
+    async fn desktop_call(
+        &self,
+        call_id: &str,
+        name: &str,
+        args: &serde_json::Value,
+        view: &mut Option<std::path::PathBuf>,
+    ) -> Result<(String, Option<String>), String> {
+        let mut run = self.desktop.lock().await;
+        let env = self.desktop_env(call_id);
+        let sees = self.rc.vision && !self.pictures_refused.load(std::sync::atomic::Ordering::Relaxed);
+        let runtimes = self.mgr.runtimes_dir();
+        let (text, picture) =
+            super::desktop::call(&env, &mut run, &self.mcp_pool, &runtimes, self.data_dir, name, args, sees).await?;
+        *view = picture;
+        Ok((text, None))
     }
 
     /// `USE-12`: everything a look at a tool call needs from this run.
@@ -5349,6 +5550,7 @@ impl TurnCtx<'_> {
         title: Option<String>,
         check: Option<String>,
     ) -> Result<super::fleet::Answer, String> {
+        self.free_desktop().await;
         let run = self.rc.run;
         let waiting = run.ask(call_id);
         self.sink.emit(AgentEvent::Question {
@@ -5791,6 +5993,9 @@ async fn ensure_pooled(
     db: &Db,
     binding: &McpBinding,
 ) -> Result<(), String> {
+    if binding.transport == crate::agent::desktop::TRANSPORT {
+        return Err("Desktop calls start their own driver.".to_string());
+    }
     if pool.contains_key(&binding.connector_id) {
         return Ok(());
     }
@@ -5820,8 +6025,15 @@ async fn ensure_pooled(
 /// it, and no legitimate use is lost by refusing — the script is already
 /// running code.
 fn script_refusal(registry: &ToolRegistry, name: &str) -> Option<String> {
+    if registry.mcp.get(name).is_some_and(|b| b.transport == super::desktop::TRANSPORT) {
+        return Some("A script can't use the desktop. Make these calls yourself.".to_string());
+    }
     (registry.builtin_for(name) == Some(Toolset::CodeExec))
         .then(|| "A script can't start another script. Do the work in this one.".to_string())
+}
+
+fn spec_name(spec: &serde_json::Value) -> Option<&str> {
+    spec.pointer("/function/name").and_then(|n| n.as_str())
 }
 
 /// (verb, target) for a tool call, dispatched to the owning toolset or connector.
@@ -5835,6 +6047,8 @@ fn describe(name: &str, args: &serde_json::Value, registry: &ToolRegistry) -> (S
         super::commands::describe_harness(args)
     } else if name == "ask_user" {
         super::commands::describe_ask(args)
+    } else if name == super::desktop::ASK_TOOL && registry.has_tool(name) {
+        ("asked to use".to_string(), "your desktop".to_string())
     } else if super::decide::tools::handles(name) {
         ("asked for".to_string(), super::decide::tools::requested(args).join(", "))
     } else if name == "post" && registry.has_tool("post") {
@@ -5848,6 +6062,9 @@ fn describe(name: &str, args: &serde_json::Value, registry: &ToolRegistry) -> (S
         if binding.transport == crate::connectors::composio::TRANSPORT {
             // `CA-UI-5`: the app and what was done, not Composio's slugs.
             return super::app_calls::describe(name, args);
+        }
+        if binding.transport == super::desktop::TRANSPORT {
+            return super::desktop::words(None, name, args, false);
         }
         ("used".to_string(), format!("{} · {name}", binding.connector_name))
     } else {
@@ -5874,9 +6091,156 @@ fn summarize(output: &str) -> Option<String> {
     }
 }
 
+/// Stand-ins shared with other modules' tests.
+#[cfg(test)]
+pub(crate) mod tests_support {
+    pub(crate) use super::tests::recording_sink;
+
+    /// The desktop experiment on, and a driver in `dir` that counts as installed.
+    pub(crate) fn desktop_ready(db: &crate::db::Db, dir: &std::path::Path) {
+        use crate::agent::desktop;
+        let keep = desktop::archive().expect("a system with a driver").keep;
+        for file in keep {
+            std::fs::write(dir.join(file), "").unwrap();
+        }
+        let exe = dir.join(keep[0]);
+        let tools: Vec<serde_json::Value> = desktop::MODEL_TOOLS
+            .iter()
+            .chain(["start_session", "end_session"].iter())
+            .map(|name| serde_json::json!({ "name": name, "description": "Does it." }))
+            .collect();
+        db.set_setting(desktop::TOOLS_KEY, &serde_json::to_string(&tools).unwrap()).unwrap();
+        db.set_setting(desktop::EXE_KEY, &exe.to_string_lossy()).unwrap();
+        db.set_setting(desktop::VERSION_KEY, desktop::CUA_VERSION).unwrap();
+        db.set_setting(&crate::experiments::setting_key("desktop"), "on").unwrap();
+    }
+
+    /// A stand-in desktop driver: an MCP client on a loopback server. It answers as 0.73.7
+    /// does: a read carries its `elements` only when `tree_format` asks for them.
+    pub(crate) async fn fake_driver() -> crate::mcp::client::McpClient {
+        let url = super::tests::fake_mcp(|params| {
+            let mut state = serde_json::json!({
+                "snapshot_id": "s1", "window_title": "list.txt", "app_name": "Notepad.exe",
+                "pid": 7, "window_id": 3, "screenshot_width": 800, "screenshot_height": 600,
+                "elements": [{ "element_index": 0, "element_token": "s1:0", "role": "Edit", "label": "Text editor" }]
+            });
+            if !matches!(params["arguments"]["tree_format"].as_str(), Some("both" | "elements")) {
+                state.as_object_mut().unwrap().remove("elements");
+            }
+            Ok(serde_json::json!({
+                "content": [
+                    { "type": "text", "text": "window_id=3 pid=7 elements=1 snapshot_id=s1\nA window." },
+                    { "type": "image", "mimeType": "image/png", "data": "aGk=" }
+                ],
+                "structuredContent": state
+            }))
+        })
+        .await;
+        crate::mcp::client::McpClient::new(reqwest::Client::new(), url, None)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chat with the desktop on, in a database where the driver counts as installed.
+    fn desktop_chat(dir: &std::path::Path) -> (Db, String) {
+        let db = Db::open_in_memory().unwrap();
+        tests_support::desktop_ready(&db, dir);
+        let conv = db.create_conversation("c", None, false).unwrap().id;
+        db.set_conversation_desktop_on(&conv, true).unwrap();
+        (db, conv)
+    }
+
+    fn desktop_tools(db: &Db, conv: &str, read_only: bool, tier: ModelTier) -> Vec<String> {
+        let mgr = RuntimeManager::new(std::env::temp_dir().join("poiesis-test"));
+        let registry = ToolRegistry::build(db, &mgr, conv, None, false, read_only, tier);
+        let mut names: Vec<String> = registry
+            .mcp
+            .iter()
+            .filter(|(_, b)| b.transport == super::super::desktop::TRANSPORT)
+            .map(|(name, _)| name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn no_desktop_tools_without_the_chat_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, conv) = desktop_chat(dir.path());
+        db.set_conversation_desktop_on(&conv, false).unwrap();
+        assert!(desktop_tools(&db, &conv, false, ModelTier::Full).is_empty());
+    }
+
+    #[test]
+    fn no_desktop_tools_for_a_basic_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, conv) = desktop_chat(dir.path());
+        assert!(desktop_tools(&db, &conv, false, ModelTier::Basic).is_empty());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn eleven_desktop_tools_with_the_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, conv) = desktop_chat(dir.path());
+        assert_eq!(desktop_tools(&db, &conv, false, ModelTier::Full).len(), 11);
+    }
+
+    /// `CU-12`: with the switch off, one small tool is on the table and the rest wait.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_chat_with_the_switch_off_gets_the_tool_that_asks() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, conv) = desktop_chat(dir.path());
+        db.set_conversation_desktop_on(&conv, false).unwrap();
+        let before = registry_for(&db, &conv, None, false).tool_names();
+        for (read_only, count) in [(false, 11), (true, 3)] {
+            let mut registry = registry_for(&db, &conv, None, false);
+            let later = registry.with_desktop_ask(&db, read_only);
+            assert_eq!(later.len(), count);
+            assert!(later.iter().filter_map(spec_name).all(|n| registry.mcp.contains_key(n)), "callable once it is on");
+            let mut expected = before.clone();
+            expected.push("use_desktop".to_string());
+            assert_eq!(registry.tool_names(), expected);
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn three_desktop_tools_while_planning_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, conv) = desktop_chat(dir.path());
+        assert_eq!(
+            desktop_tools(&db, &conv, true, ModelTier::Full),
+            ["get_window_state", "list_windows", "verify_state"]
+        );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_guide_leads_list_windows_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, conv) = desktop_chat(dir.path());
+        let mgr = RuntimeManager::new(std::env::temp_dir().join("poiesis-test"));
+        let registry = ToolRegistry::build(&db, &mgr, &conv, None, false, false, ModelTier::Full);
+        assert!(registry.description_of("list_windows").starts_with(super::super::desktop::GUIDE));
+        assert_eq!(registry.description_of("click"), "Does it.");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_script_cannot_use_the_desktop() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, conv) = desktop_chat(dir.path());
+        let registry = registry_for(&db, &conv, None, false);
+        assert_eq!(
+            script_refusal(&registry, "click").unwrap(),
+            "A script can't use the desktop. Make these calls yourself."
+        );
+    }
 
     fn names() -> Vec<String> {
         vec!["render_ui".to_string(), "web_search".to_string()]
@@ -6153,6 +6517,17 @@ mod tests {
     /// acknowledges notifications, and answers every `tools/call` with `reply`
     /// as a result, or as a JSON-RPC error when `as_error`.
     async fn fake_mcp_server(reply: &'static str, as_error: bool) -> String {
+        fake_mcp(move |_| match as_error {
+            true => Err(reply),
+            false => Ok(serde_json::json!({ "content": [{ "type": "text", "text": reply }] })),
+        })
+        .await
+    }
+
+    /// [`fake_mcp_server`] whose result, or error, is worked out from the call's `params`.
+    pub(super) async fn fake_mcp(
+        answer: impl Fn(&serde_json::Value) -> Result<serde_json::Value, &'static str> + Copy + Send + 'static,
+    ) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -6190,14 +6565,13 @@ mod tests {
                     let id = req["id"].clone();
                     let (status, body) = match req["method"].as_str() {
                         Some("initialize") => ("200 OK", serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": {} })),
-                        Some("tools/call") if as_error => (
-                            "200 OK",
-                            serde_json::json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": reply } }),
-                        ),
                         Some("tools/call") => (
                             "200 OK",
-                            serde_json::json!({ "jsonrpc": "2.0", "id": id,
-                                "result": { "content": [{ "type": "text", "text": reply }] } }),
+                            match answer(&req["params"]) {
+                                Err(message) => serde_json::json!({ "jsonrpc": "2.0", "id": id,
+                                    "error": { "code": -32000, "message": message } }),
+                                Ok(result) => serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+                            },
                         ),
                         _ => ("202 Accepted", serde_json::Value::Null),
                     };
@@ -6214,7 +6588,7 @@ mod tests {
     }
 
     /// Events a sink was sent, as JSON.
-    fn recording_sink() -> (AgentEventSink, std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>) {
+    pub(crate) fn recording_sink() -> (AgentEventSink, std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>) {
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let writer = seen.clone();
         let channel = Channel::new(move |body: tauri::ipc::InvokeResponseBody| {
@@ -6692,6 +7066,7 @@ mod tests {
             wrap_up: None,
             iteration: 0,
             plan_state: (0, 0, false),
+            desktop: false,
             progress_at: 0,
             repeats: Default::default(),
             stuck: None,
@@ -7026,6 +7401,25 @@ mod tests {
         plain.iteration = 11;
         open_turn(&run, &limits, true, &mut plain, &());
         assert_eq!(plain.wrap_up, Some(StopReason::MaxSteps));
+
+        // In a desktop app it gets more room, unless the person set the steps by hand.
+        let mut clicking = state(vec![user("draw a house")]);
+        clicking.desktop = true;
+        clicking.iteration = 38;
+        open_turn(&run, &limits, true, &mut clicking, &());
+        assert!(clicking.wrap_up.is_none());
+        clicking.iteration = 39;
+        open_turn(&run, &limits, true, &mut clicking, &());
+        assert_eq!(clicking.wrap_up, Some(StopReason::MaxSteps));
+        clicking.wrap_up = None;
+        clicking.iteration = 8;
+        open_turn(&run, &limits.clone().with_max_steps(Some(9)), true, &mut clicking, &());
+        assert_eq!(clicking.wrap_up, Some(StopReason::MaxSteps), "/steps holds");
+        // Many clicks for one item of a plan are not a run that is stuck.
+        let mut planned = state(vec![user("draw a house")]);
+        (planned.desktop, planned.plan_state, planned.iteration) = (true, (2, 0, true), NO_PROGRESS_STEPS + 5);
+        open_turn(&run, &limits, true, &mut planned, &());
+        assert!(planned.wrap_up.is_none());
 
         // Going in circles stops a run at once, plan or not.
         let mut circles = state(vec![user("x")]);
@@ -7799,7 +8193,7 @@ mod tests {
             tool_result_message("a", "one"),
             tool_result_message("b", "two"),
         ];
-        push_views(&mut messages, &[("browser_screenshot".to_string(), "shot.png".into())]);
+        push_views(&mut messages, &[("browser_screenshot".to_string(), "shot.png".into())], None);
         assert_eq!(roles(&messages), ["user", "assistant", "tool", "tool", "user"]);
         assert!(super::super::views::is_view(&messages[4]));
 

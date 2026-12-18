@@ -1681,6 +1681,80 @@
   color: var(--ink-faint);
 }
 
+/* `CU-UI-4`: the Desktop tab. The Browser panel's shape under its own names. */
+.wb-desktop {
+  border-bottom: 1px solid var(--paper-edge-2);
+  padding-bottom: 10px;
+}
+.wb-desktop-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wb-desktop-glyph {
+  display: flex;
+  color: var(--ink-faint);
+}
+.wb-desktop-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-desktop-stop {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  font-family: var(--font-sans);
+  font-size: var(--fs-caption);
+  color: var(--ink-faint);
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: var(--radius);
+}
+.wb-desktop-stop:hover {
+  color: var(--ink);
+  background: var(--fill-hover);
+}
+.wb-desktop-window-title {
+  margin: 2px 14px 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-footnote);
+  color: var(--ink-muted);
+}
+.wb-desktop-shot {
+  display: block;
+  width: calc(100% - 28px);
+  margin: 8px 14px 0;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: zoom-in;
+}
+.wb-desktop-shot img {
+  display: block;
+  width: 100%;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--paper-edge-2);
+  max-height: 140px;
+  object-fit: cover;
+  object-position: top;
+}
+.wb-desktop-shot.expanded {
+  cursor: zoom-out;
+}
+.wb-desktop-shot.expanded img {
+  max-height: none;
+  object-fit: contain;
+}
+.wb-desktop-seen,
+.wb-desktop-trail {
+  margin: 8px 14px 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-footnote);
+  color: var(--ink-faint);
+}
+
 /* `SUB-UI-2`: the Agents tab. A short list of who is working, and the whole
    panel below it for what the selected one is actually doing — the difference
    between knowing an agent exists and being able to supervise it. */

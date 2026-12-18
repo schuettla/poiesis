@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import * as api from "../../lib/api";
 import { useAppStore } from "../../lib/store";
-import { workspaceAvailable } from "../../lib/experiments";
+import { experimentOn, workspaceAvailable } from "../../lib/experiments";
 import ConfirmDialog from "../Confirm/ConfirmDialog";
 import { ChevronIcon } from "../Icons/Icons";
 import ProjectMenuItems from "./ProjectMenuItems";
@@ -22,6 +22,8 @@ export default function SessionMenu() {
   const workspaceOffered = useAppStore((s) => workspaceAvailable(s));
   const setEnginesOff = useAppStore((s) => s.setEnginesOff);
   const anyEngine = useAppStore((s) => s.engines.some((e) => e.enabled && e.delegate_ready));
+  const setDesktopOn = useAppStore((s) => s.setDesktopOn);
+  const desktopOffered = useAppStore((s) => experimentOn(s, "desktop"));
   const setSessionDetails = useAppStore((s) => s.setSessionDetails);
   const [open, setOpen] = useState(false);
   // Fixed, from the chevron's own box: the header strip scrolls sideways and would clip a menu hung inside it.
@@ -135,6 +137,20 @@ export default function SessionMenu() {
                 }}
               >
                 {conversation.enginesOff ? "Use external agents in this chat" : "Keep external agents out of this chat"}
+              </button>
+            )}
+            {/* `CU-UI-2`: only while the experiment is on. */}
+            {desktopOffered && (
+              <button
+                className="row-menu-item"
+                role="menuitemcheckbox"
+                aria-checked={!!conversation.desktopOn}
+                onClick={() => {
+                  setOpen(false);
+                  void setDesktopOn(conversation.id, !conversation.desktopOn);
+                }}
+              >
+                {conversation.desktopOn ? "Keep me off your desktop in this chat" : "Let me use your desktop in this chat"}
               </button>
             )}
             {/* `DBG-3`: ids, runs and the log of this chat, for finding a fault. */}

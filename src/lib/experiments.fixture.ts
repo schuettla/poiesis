@@ -13,5 +13,6 @@ export const experiment = (over: Partial<ExperimentInfo> = {}): ExperimentInfo =
   requires: [],
   can_turn_on: true,
   is_new: false,
+  note: null,
   ...over,
 });

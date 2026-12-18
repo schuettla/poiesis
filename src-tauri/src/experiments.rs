@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use crate::cloud::Provider;
 use crate::db::Db;
+use crate::mac_permissions::Permission;
 
 /// How sure we are about it. Shown as a tag on the card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -39,7 +40,28 @@ pub enum Requirement {
     Experiment(&'static str),
     /// A mail account (IMAP) is set up and switched on.
     MailAccount,
+    /// There is a desktop driver for this computer (`CU-13`).
+    DesktopSystem,
+    /// The desktop driver is installed (`CU-3`).
+    DesktopDriver,
+    /// macOS allows Poiesis this (`CU-18`). Only listed on a Mac.
+    MacPermission(Permission),
 }
+
+/// What the desktop experiment needs. A Mac asks for two permissions on top.
+#[cfg(not(target_os = "macos"))]
+const DESKTOP_NEEDS: &[Requirement] = &[Requirement::DesktopSystem, Requirement::DesktopDriver];
+#[cfg(target_os = "macos")]
+const DESKTOP_NEEDS: &[Requirement] = &[
+    Requirement::DesktopSystem,
+    Requirement::DesktopDriver,
+    Requirement::MacPermission(Permission::Accessibility),
+    Requirement::MacPermission(Permission::ScreenRecording),
+];
+
+/// Said on the desktop experiment's card on Wayland (D8).
+const WAYLAND_NOTE: &str = "Your desktop runs on Wayland. There I can only use apps that run through XWayland. \
+With an X11 session I can use more.";
 
 pub struct Experiment {
     pub id: &'static str,
@@ -131,6 +153,25 @@ pub const REGISTRY: &[Experiment] = &[
         default_on: false,
         graduation: "Used in a quarter of active chats for a month, with no open layout bugs.",
     },
+    Experiment {
+        id: "desktop",
+        title: "Use apps on your desktop",
+        summary: "In a chat where you turn it on, I can look at a window of an app on your desktop and click and type in it, in the background.",
+        what_changes: &[
+            "A chat gets /desktop. While it is on, I can find an app's window, read its buttons and fields, and click, drag, type and press keys in it",
+            "Your mouse and keyboard stay yours. A cursor named Poiesis shows where I act",
+            "If a task needs an app and the chat's switch is off, I ask you to turn it on",
+            "The first time I use an app in a chat I ask you. I ask again before I bring a window to the front, and before I click something like Send or Pay or press Delete outside a text",
+            "I never work in Poiesis itself, in a password manager or in a terminal, and I never type into a password field I can see",
+            "A model that can see gets a picture of the window. The pictures stay on this computer unless your chat model is a cloud model",
+            "The driver is Cua Driver 0.73.7 by Cua AI (MIT). Its usage reports and update checks are switched off",
+        ],
+        records: "Each thing I did in an app, in Activity: the app, what I did, and your answer.",
+        requires: DESKTOP_NEEDS,
+        stage: Stage::Early,
+        default_on: false,
+        graduation: "Used in 20 chats over a month, in at least 5 different apps, with no action that landed in the wrong window and no guard that you had to work around.",
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Experiment> {
@@ -177,7 +218,8 @@ pub struct Facts {
 /// One requirement, as the card shows it.
 #[derive(Debug, Clone, Serialize)]
 pub struct RequirementView {
-    /// `decision-model` | `vision` | `provider` | `experiment` | `mail-account` | `evidence`
+    /// `decision-model` | `vision` | `provider` | `experiment` | `mail-account` | `evidence` |
+    /// `desktop-system` | `desktop-driver` | `mac-accessibility` | `mac-screen`
     pub kind: &'static str,
     pub label: String,
     pub met: bool,
@@ -217,7 +259,37 @@ fn requirement_view(registry: &[Experiment], db: &Db, facts: Facts, req: Require
             met: db.list_mail_accounts().is_ok_and(|accounts| accounts.iter().any(|a| a.enabled)),
             fix_view: Some("mail"),
         },
+        Requirement::DesktopSystem => RequirementView {
+            kind: "desktop-system",
+            label: "64-bit Windows, a Mac with an Apple chip, or 64-bit Linux".into(),
+            met: crate::agent::desktop::archive().is_some(),
+            fix_view: None,
+        },
+        Requirement::DesktopDriver => RequirementView {
+            kind: "desktop-driver",
+            label: match crate::agent::desktop::archive() {
+                Some(archive) => format!("The desktop driver ({} MB)", archive.size_mb),
+                None => "The desktop driver".into(),
+            },
+            met: crate::agent::desktop::installed_exe(db).is_some(),
+            fix_view: None,
+        },
+        Requirement::MacPermission(p) => permission_view(p, crate::mac_permissions::granted(p)),
     }
+}
+
+fn permission_view(permission: Permission, granted: bool) -> RequirementView {
+    let (kind, label) = match permission {
+        Permission::Accessibility => ("mac-accessibility", "Accessibility allowed for Poiesis"),
+        Permission::ScreenRecording => ("mac-screen", "Screen Recording allowed for Poiesis"),
+    };
+    RequirementView { kind, label: label.into(), met: granted, fix_view: None }
+}
+
+/// A label in the middle of a sentence. Only its first letter goes down, so names keep theirs.
+fn mid_sentence(label: &str) -> String {
+    let mut chars = label.chars();
+    chars.next().map(|first| first.to_lowercase().chain(chars).collect()).unwrap_or_default()
 }
 
 /// One experiment, for the Experiments screen.
@@ -236,6 +308,8 @@ pub struct ExperimentView {
     pub can_turn_on: bool,
     /// Not seen on the Experiments screen yet (the tab's dot).
     pub is_new: bool,
+    /// What this computer can't do here, said under the summary.
+    pub note: Option<&'static str>,
 }
 
 const SEEN_KEY: &str = "experiments.seen";
@@ -271,6 +345,7 @@ fn list_in(registry: &[Experiment], db: &Db, facts: Facts) -> Vec<ExperimentView
                 can_turn_on: requires.iter().all(|r| r.met),
                 requires,
                 is_new: !seen.iter().any(|s| s == e.id),
+                note: (e.id == "desktop" && crate::agent::desktop::wayland()).then_some(WAYLAND_NOTE),
             }
         })
         .collect()
@@ -298,7 +373,7 @@ fn set_in(registry: &[Experiment], db: &Db, id: &str, on: bool, facts: Facts) ->
             .map(|r| requirement_view(registry, db, facts, *r))
             .find(|r| !r.met);
         if let Some(r) = missing {
-            return Err(format!("{} needs: {}.", exp.title, r.label.to_lowercase()));
+            return Err(format!("{} needs: {}.", exp.title, mid_sentence(&r.label)));
         }
     }
     db.set_setting(&setting_key(id), if on { "on" } else { "off" }).map_err(|e| e.to_string())?;
@@ -403,6 +478,32 @@ mod tests {
         assert!(in_workspace(&db, &conv));
         let plain = db.create_conversation("Plain", None, false).unwrap();
         assert!(!in_workspace(&db, &plain));
+    }
+
+    /// `CU-5`: the card cannot be switched on until the driver is there.
+    #[test]
+    fn the_desktop_needs_a_supported_system() {
+        let db = Db::open_in_memory().unwrap();
+        let rows = list(&db, Facts::default());
+        let desktop = rows.iter().find(|e| e.id == "desktop").unwrap();
+        let needs: Vec<(&str, bool)> = desktop.requires.iter().map(|r| (r.kind, r.met)).collect();
+        let supported = crate::agent::desktop::archive().is_some();
+        assert_eq!(needs[..2], [("desktop-system", supported), ("desktop-driver", false)]);
+        assert_eq!(needs.len(), if cfg!(target_os = "macos") { 4 } else { 2 });
+        assert!(!desktop.can_turn_on);
+        assert!(set(&db, "desktop", true, Facts::default()).is_err());
+    }
+
+    #[test]
+    fn the_mac_needs_both_permissions() {
+        for (permission, kind) in [(Permission::Accessibility, "mac-accessibility"), (Permission::ScreenRecording, "mac-screen")] {
+            for granted in [false, true] {
+                let view = permission_view(permission, granted);
+                assert_eq!((view.kind, view.met), (kind, granted));
+                assert!(view.label.ends_with("allowed for Poiesis"));
+            }
+        }
+        assert_eq!(mid_sentence("Accessibility allowed for Poiesis"), "accessibility allowed for Poiesis");
     }
 
     #[test]

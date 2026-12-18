@@ -8,7 +8,9 @@
   width: 36px;
   height: 20px;
 }
-.toggle-input {
+/* The extra specificity beats the global checkbox drawing (`global.css`), which
+   would otherwise size the input to 15px and show it when disabled. */
+.toggle > .toggle-input[type="checkbox"] {
   position: absolute;
   inset: 0;
   z-index: 1;
@@ -18,7 +20,7 @@
   opacity: 0;
   cursor: pointer;
 }
-.toggle-input:disabled {
+.toggle > .toggle-input:disabled {
   cursor: not-allowed;
 }
 .toggle-track {

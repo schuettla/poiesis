@@ -269,6 +269,10 @@ impl Allowance {
 /// long before it when it stops making progress.
 pub const PLAN_CEILING: usize = 100;
 
+/// How many steps a run may take once it works in a desktop app: each click is seen before the
+/// next, so the plain budget is gone before a small task is done.
+pub const DESKTOP_STEPS: usize = 40;
+
 impl Default for RunLimits {
     fn default() -> Self {
         Self { max_iterations: 12, deadline: None, max_depth: 1, plan_ceiling: None, allowance: None }

@@ -138,6 +138,18 @@ function EmbeddingControl() {
   );
 }
 
+/** What many apps call their script, as `SHARED_NAMES` in `desktop.rs`. */
+const SHARED_SCRIPT_NAMES = ["app.asar", "app", "resources", "__main__.py"];
+
+/** `CU-UI-10`: what a desktop app's key reads as: a Mac app without `.app`, a script by its file,
+ * or by its folder when many apps call the file the same. */
+function desktopAppName(key: string): string {
+  const script = /^[^:\\/]+:(.+)$/.exec(key)?.[1];
+  if (!script) return key.replace(/\.app$/, "");
+  const parts = script.split(/[\\/]/).filter(Boolean).reverse();
+  return parts.find((part) => !SHARED_SCRIPT_NAMES.includes(part)) ?? parts[0] ?? script;
+}
+
 /** `PLN-UI-4`: whether I work out a plan before starting.
  *
  * It belongs here rather than under Tools: it is not a capability you grant,
@@ -478,15 +490,15 @@ export default function Settings() {
         <section className="setting-block">
           <h2 className="setting-title">Always-allowed sites &amp; apps</h2>
           <p className="setting-help">
-            Domains and applications you told Poiesis Agent it never needs to ask about again —
-            from the Browser and Screen &amp; apps tools.
+            Domains and applications you told Poiesis Agent it never needs to ask about again, from
+            the Browser, Screen &amp; apps and Desktop tools.
           </p>
           {/* `VLT-UI-5`: a login that signs in without asking is switched on its own page, in the Vault. */}
           {capabilityGrants.filter((g) => g.kind !== "vault-login").length === 0 && <p className="empty-hint">Nothing standing yet.</p>}
           {capabilityGrants.filter((g) => g.kind !== "vault-login").map((g) => (
             <div className="grant-row" key={g.id}>
-              <span className="grant-path">{g.value}</span>
-              <span className="grant-mode">{g.kind === "domain" ? "site" : "app"}</span>
+              <span className="grant-path">{g.kind === "desktop-app" ? desktopAppName(g.value) : g.value}</span>
+              <span className="grant-mode">{g.kind === "domain" ? "site" : g.kind === "desktop-app" ? "app on your desktop" : "app"}</span>
               <button className="grant-revoke" onClick={() => revokeCapability(g.id)}>
                 Remove
               </button>

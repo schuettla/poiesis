@@ -6,6 +6,7 @@ pub mod attachments;
 pub mod browser;
 pub mod cloud;
 pub mod decide;
+pub mod desktop;
 pub mod composio;
 pub mod connectors;
 pub mod conversations;

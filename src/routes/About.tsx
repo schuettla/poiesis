@@ -128,7 +128,7 @@ export default function About() {
             <h2 className="setting-title">Problems</h2>
             <p className="setting-help">Something not working? Tell me about it.</p>
             <p className="setting-help">
-              This opens a new issue on GitHub with my version and your Windows version filled in.
+              This opens a new issue on GitHub with my version and your system's version filled in.
               Nothing from your conversations or files is included.
             </p>
             <button

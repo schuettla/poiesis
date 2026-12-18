@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import {
+  askMacPermission,
   calibrateDecide,
   decideCalibration,
   decidePolicy,
   experimentReport,
   inTauri,
+  installDesktopDriver,
   resetExperiment,
   type CalibrateProgress,
   type ExperimentInfo,
@@ -23,7 +25,8 @@ const STAGE_LABEL: Record<ExperimentInfo["stage"], string> = { early: "Early", b
 /** `EXP-UI-1`: the one line under a switch that cannot be turned on yet. */
 export function needsLine(e: Pick<ExperimentInfo, "requires">): string | null {
   const missing = e.requires.filter((r) => !r.met);
-  return missing.length ? `Needs ${missing.map((r) => r.label.toLowerCase()).join(" and ")}` : null;
+  // Only the first letter goes down, so names in a label keep theirs.
+  return missing.length ? `Needs ${missing.map((r) => r.label.charAt(0).toLowerCase() + r.label.slice(1)).join(" and ")}` : null;
 }
 
 /** An experiment that makes quick decisions: it needs a decision model. */
@@ -123,6 +126,70 @@ function useReport(e: ExperimentInfo): [ExperimentReport | null, (r: ExperimentR
   return [report, setReport];
 }
 
+/** `CU-UI-1`: kept outside the card, so leaving the screen and coming back does not
+ * start a second download. */
+let driverDownload: Promise<unknown> | null = null;
+
+/** `CU-UI-1`: the desktop driver is fetched when the person asks for it. */
+function DriverDownload({ onError }: { onError: (error: string | null) => void }) {
+  const [busy, setBusy] = useState(driverDownload !== null);
+
+  async function get() {
+    onError(null);
+    setBusy(true);
+    driverDownload ??= installDesktopDriver(() => {}).finally(() => {
+      driverDownload = null;
+    });
+    try {
+      await driverDownload;
+      await useAppStore.getState().loadExperiments();
+    } catch (err) {
+      onError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Back while it still runs: follow the one under way.
+  useEffect(() => {
+    if (driverDownload) void get();
+  }, []);
+
+  return (
+    <button className="link-button inline" disabled={busy} onClick={() => void get()}>
+      {busy ? "Getting it ready…" : "Download"}
+    </button>
+  );
+}
+
+/** `CU-UI-9`: macOS shows its own question and list; what to do there is said after the click. */
+function MacAllow({ which, onError }: { which: "accessibility" | "screen"; onError: (error: string | null) => void }) {
+  const [asked, setAsked] = useState(false);
+
+  async function allow() {
+    onError(null);
+    try {
+      await askMacPermission(which);
+      setAsked(true);
+    } catch (err) {
+      onError(String(err));
+    }
+  }
+
+  return (
+    <>
+      <button className="link-button inline" onClick={() => void allow()}>
+        Allow
+      </button>
+      {asked && (
+        <span className="exp-need-hint" role="status">
+          Turn on Poiesis in the list that opened. macOS may ask you to reopen Poiesis.
+        </span>
+      )}
+    </>
+  );
+}
+
 function Card({ e }: { e: ExperimentInfo }) {
   const setExperiment = useAppStore((s) => s.setExperiment);
   const setView = useAppStore((s) => s.setView);
@@ -186,6 +253,7 @@ function Card({ e }: { e: ExperimentInfo }) {
         </label>
       </div>
       <p className="exp-summary">{e.summary}</p>
+      {e.note && <p className="exp-system-note">{e.note}</p>}
 
       <div className="exp-body">
         <section className="exp-group" aria-label="What changes">
@@ -207,7 +275,12 @@ function Card({ e }: { e: ExperimentInfo }) {
                   <span key={r.label} className={`exp-need ${r.met ? "met" : "missing"}`}>
                     <span className="exp-need-dot" aria-hidden="true" />
                     {r.label}
-                    {!r.met && r.fix_view && (
+                    {!r.met && r.kind === "desktop-driver" && <DriverDownload onError={setError} />}
+                    {!r.met && (r.kind === "mac-accessibility" || r.kind === "mac-screen") && (
+                      <MacAllow which={r.kind === "mac-screen" ? "screen" : "accessibility"} onError={setError} />
+                    )}
+                    {/* Nothing here turns this computer into another one. */}
+                    {!r.met && r.fix_view && r.kind !== "desktop-driver" && r.kind !== "desktop-system" && (
                       <button
                         className="link-button inline"
                         onClick={() =>
@@ -293,6 +366,13 @@ export default function Experiments() {
   // a switch would stay dead after its need was met.
   useEffect(() => {
     void load();
+  }, [load]);
+
+  // A permission is given in another window (System Settings), so coming back reads it again.
+  useEffect(() => {
+    const again = () => void load();
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
   }, [load]);
 
   // Arriving here is what clears the tab's dot.

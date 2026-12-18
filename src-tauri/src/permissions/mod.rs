@@ -5,7 +5,7 @@
 //! the UI answers (Allow once / Allow for this chat / Deny, §5.4.4); the loop
 //! awaits that decision. Path-traversal and symlink escapes are blocked here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -111,6 +111,22 @@ pub enum Decision {
     Forever,
 }
 
+/// Is this error a person's no? Every question that can be declined answers the model with one
+/// of these openings, so the loop can tell a decision from a call that was made wrong.
+pub fn said_no(error: &str) -> bool {
+    const OPENINGS: [&str; 8] = [
+        "You declined ",
+        "You said no to ",
+        "The user declined ",
+        "The user chose not to run ",
+        "The user wants you to do this yourself",
+        "The person declined ",
+        "The person said no",
+        "The person did not want me to ",
+    ];
+    OPENINGS.iter().any(|o| error.starts_with(o))
+}
+
 /// A pending request surfaced to the UI side panel.
 #[derive(Debug, Clone, Serialize)]
 pub struct PermissionRequest {
@@ -173,6 +189,9 @@ pub struct PermissionRequest {
     /// `USE-11`: for a `"page"` card, the page that stopped the browser.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<PageRef>,
+    /// `CU-UI-3`: for a `"desktop"`, `"takeover"` or `"step"` card about a desktop app, its window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowRef>,
     /// `USE-12`: one line under the question saying what a quick decision made of
     /// the call, when it is worth the room: `Not what you asked for (0.88)`. Only a
     /// flag gets one; a call that looks as the gate took it has none.
@@ -187,6 +206,27 @@ pub struct PermissionRequest {
     /// nothing against it." Set when a way of working asked for advice first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub advice: Option<String>,
+}
+
+/// `CU-7`: the desktop window a question is about.
+#[derive(Debug, Clone, Serialize)]
+pub struct WindowRef {
+    pub app: String,
+    pub title: String,
+    /// The newest picture of this window, if there is one.
+    pub picture: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    /// The control the question is about, in picture pixels.
+    pub mark: Option<Rect>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
 }
 
 /// The page a `"page"` card shows (`USE-UI-9`): where it is, what the quick check
@@ -243,12 +283,12 @@ pub struct AppTool {
 impl PermissionRequest {
     /// A scope request: "may I reach into this folder at all?"
     pub fn scope(id: String, summary: String, path: String, mode: Mode) -> Self {
-        Self { id, summary, path, mode, diff: None, in_folder: false, capability: None, argv: None, project: None, timeout_secs: None, remember: None, call_kind: None, cap: None, tools: None, engine: None, tool: None, rule: None, page: None, reason: None, reason_hover: None, advice: None }
+        Self { id, summary, path, mode, diff: None, in_folder: false, capability: None, argv: None, project: None, timeout_secs: None, remember: None, call_kind: None, cap: None, tools: None, engine: None, tool: None, rule: None, page: None, window: None, reason: None, reason_hover: None, advice: None }
     }
 
     /// An operation confirm inside the already-attached folder.
     pub fn operation(id: String, summary: String, path: String, mode: Mode, diff: Option<String>) -> Self {
-        Self { id, summary, path, mode, diff, in_folder: true, capability: None, argv: None, project: None, timeout_secs: None, remember: None, call_kind: None, cap: None, tools: None, engine: None, tool: None, rule: None, page: None, reason: None, reason_hover: None, advice: None }
+        Self { id, summary, path, mode, diff, in_folder: true, capability: None, argv: None, project: None, timeout_secs: None, remember: None, call_kind: None, cap: None, tools: None, engine: None, tool: None, rule: None, page: None, window: None, reason: None, reason_hover: None, advice: None }
     }
 
     /// `MCG-3`: a connected app's tool wants to run. `path` is the app's name,
@@ -281,6 +321,7 @@ impl PermissionRequest {
             tool: None,
             rule: None,
             page: None,
+            window: None,
             reason: None,
             reason_hover: None,
             advice: None,
@@ -310,6 +351,7 @@ impl PermissionRequest {
             tool: None,
             rule: None,
             page: None,
+            window: None,
             reason: None,
             reason_hover: None,
             advice: None,
@@ -348,6 +390,7 @@ impl PermissionRequest {
             tool: None,
             rule: None,
             page: None,
+            window: None,
             reason: None,
             reason_hover: None,
             advice: None,
@@ -385,6 +428,7 @@ impl PermissionRequest {
             tool: Some(tool),
             rule: None,
             page: None,
+            window: None,
             reason: None,
             reason_hover: None,
             advice: None,
@@ -414,6 +458,7 @@ impl PermissionRequest {
             tool: None,
             rule,
             page: None,
+            window: None,
             reason: None,
             reason_hover: None,
             advice: None,
@@ -443,6 +488,7 @@ impl PermissionRequest {
             tool: None,
             rule: None,
             page: Some(page),
+            window: None,
             reason: None,
             reason_hover: None,
             advice: None,
@@ -472,6 +518,7 @@ impl PermissionRequest {
             tool: Some(tool),
             rule: None,
             page: None,
+            window: None,
             reason: Some(reason),
             reason_hover: None,
             advice: None,
@@ -496,6 +543,8 @@ pub struct PermissionManager {
     pending: Mutex<HashMap<String, oneshot::Sender<Decision>>>,
     /// Per-conversation "allow for this chat" grants.
     chat_grants: Mutex<HashMap<String, Vec<(PathBuf, Mode)>>>,
+    /// `CU-7`: desktop apps the person said yes to, per chat.
+    chat_apps: Mutex<HashMap<String, HashSet<String>>>,
 }
 
 impl PermissionManager {
@@ -541,10 +590,20 @@ impl PermissionManager {
             .unwrap_or(false)
     }
 
+    /// `CU-7`: "In this chat" for a desktop app.
+    pub fn add_chat_app(&self, conversation_id: &str, app: &str) {
+        self.chat_apps.lock().unwrap().entry(conversation_id.to_string()).or_default().insert(app.to_string());
+    }
+
+    pub fn chat_app_allowed(&self, conversation_id: &str, app: &str) -> bool {
+        self.chat_apps.lock().unwrap().get(conversation_id).is_some_and(|apps| apps.contains(app))
+    }
+
     /// Clear a conversation's chat-scoped grants (e.g. on delete).
     #[allow(dead_code)]
     pub fn clear_chat(&self, conversation_id: &str) {
         self.chat_grants.lock().unwrap().remove(conversation_id);
+        self.chat_apps.lock().unwrap().remove(conversation_id);
     }
 }
 
@@ -678,6 +737,25 @@ pub fn refuse_as_working_folder(path: &Path, app_data: Option<&Path>) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_no_is_told_apart_from_a_failed_call() {
+        for no in [
+            "You declined access to that folder.",
+            "You said no to clicking Send. Nothing was clicked.",
+            "The user declined that change to a.txt.",
+            "The user chose not to run `build`.",
+            "The user wants you to do this yourself.",
+            "The person declined to let me use send in Slack.",
+            "The person said no. I may not click Send.",
+            "The person did not want me to run code. So I did not.",
+        ] {
+            assert!(said_no(no), "{no}");
+        }
+        for failed in ["couldn't create C:\\x: Zugriff verweigert (os error 5)", "missing 'name' argument", "Stopped."] {
+            assert!(!said_no(failed), "{failed}");
+        }
+    }
 
     #[test]
     fn blocks_traversal_escape() {

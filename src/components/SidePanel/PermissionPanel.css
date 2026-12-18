@@ -176,6 +176,32 @@
   object-fit: cover;
   object-position: top;
 }
+/* `CU-UI-3`: a desktop window. The box is one height, so the card does not grow with a picture. */
+.permission-window {
+  height: 202px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.permission-window-picture {
+  position: relative;
+}
+.permission-window-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.permission-window-name {
+  font-family: var(--font-sans);
+  font-size: var(--fs-footnote);
+  color: var(--ink-muted);
+}
+.permission-mark {
+  position: absolute;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+}
 .permission-actions-spaced {
   margin: 14px 0 12px;
 }

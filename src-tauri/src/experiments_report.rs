@@ -46,6 +46,7 @@ fn report_at(db: &Db, id: &str, now: i64) -> Report {
         "mail-triage" => mail(db, since),
         "relax-prompts" => relaxed(db, since),
         "workspace" => workspace(db, since),
+        "desktop" => desktop(db, since),
         _ => Vec::new(),
     };
     Report { days: DAYS, lines, records: records(db, id) }
@@ -175,6 +176,20 @@ fn workspace(db: &Db, since: i64) -> Vec<String> {
     }
 }
 
+/// `CU-11`: what was done in apps, and what the person said no to.
+fn desktop(db: &Db, since: i64) -> Vec<String> {
+    let did = db.count_activity_since("desktop", "did: ", since).unwrap_or(0);
+    let no = db.count_activity_since("desktop", "declined: ", since).unwrap_or(0);
+    let mut lines = Vec::new();
+    if did > 0 {
+        lines.push(format!("{} things done in apps", n(did)));
+    }
+    if no > 0 {
+        lines.push(format!("{} you said no to", n(no)));
+    }
+    lines
+}
+
 /// What a reset would remove, over all time.
 fn records(db: &Db, id: &str) -> i64 {
     let decisions = db.count_decisions_of(&purposes_of(id)).unwrap_or(0);
@@ -183,6 +198,7 @@ fn records(db: &Db, id: &str) -> i64 {
             "fast-slow" => db.count_verifications().unwrap_or(0),
             "mail-triage" => db.count_mail_seen().unwrap_or(0),
             "relax-prompts" => db.count_activity_since("decide", SKIPPED, 0).unwrap_or(0),
+            "desktop" => db.count_activity_since("desktop", "", 0).unwrap_or(0),
             _ => 0,
         }
 }
@@ -220,6 +236,10 @@ pub fn reset(db: &Db, id: &str) -> Result<usize, String> {
             }
         }
         "relax-prompts" => removed += db.delete_activity_starting("decide", SKIPPED).map_err(err)?,
+        "desktop" => {
+            removed += db.delete_activity_starting("desktop", "").map_err(err)?;
+            removed += db.delete_capability_grants_of_kind("desktop-app").map_err(err)?;
+        }
         _ => {}
     }
     Ok(removed)
@@ -515,5 +535,22 @@ mod tests {
         db.log_activity(None, "decide", "Held back 2 tools").unwrap();
         assert_eq!(reset(&db, "relax-prompts").unwrap(), 1);
         assert_eq!(db.count_activity_since("decide", "Held", 0).unwrap(), 1);
+    }
+
+    /// `CU-11`
+    #[test]
+    fn the_desktop_report_counts_actions_and_refusals() {
+        let db = Db::open_in_memory().unwrap();
+        for detail in ["did: clicked in Notepad", "did: read Notepad", "declined: use Paint", "refused: no"] {
+            db.log_activity(None, "desktop", detail).unwrap();
+        }
+        db.add_capability_grant("desktop-app", "notepad.exe").unwrap();
+        db.add_capability_grant("open-app", "notepad").unwrap();
+        assert_eq!(desktop(&db, 0), ["2 things done in apps", "1 you said no to"]);
+        assert_eq!(records(&db, "desktop"), 4);
+        reset(&db, "desktop").unwrap();
+        assert_eq!(records(&db, "desktop"), 0);
+        assert!(!db.has_capability_grant("desktop-app", "notepad.exe").unwrap());
+        assert!(db.has_capability_grant("open-app", "notepad").unwrap());
     }
 }

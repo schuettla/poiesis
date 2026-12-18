@@ -18,7 +18,7 @@ import { sessionAge } from "./engines";
 import { addressableMembers, ledTeamOf, matchMember, membersWithoutLine } from "./members";
 import { EFFORTS } from "./effort";
 import { proposedDraft, scheduleDraft } from "./when";
-import { workspaceAvailable } from "./experiments";
+import { experimentOn, workspaceAvailable } from "./experiments";
 import { openVoice } from "./voice/controller";
 import type { Model } from "./types";
 import { AUTO_ID, autoBlocked, autoChoices } from "./autoModel";
@@ -48,7 +48,7 @@ export type ArgSource =
   | "agents"
   | "outside"
   | "styles";
-export type Need = "conv" | "run" | "norun" | "folder" | "changes" | "interrupted" | "turn" | "engines";
+export type Need = "conv" | "run" | "norun" | "folder" | "changes" | "interrupted" | "turn" | "engines" | "desktop";
 
 export interface CommandArgs {
   type: "none" | "text" | "choice" | "number";
@@ -196,6 +196,11 @@ function unmet(need: Need, s: AppState): { reason: string; hide: boolean } | nul
       return s.engines.some((e) => e.enabled && e.delegate_ready)
         ? null
         : { reason: "No external agents are set up. See Settings → External agents.", hide: true };
+    case "desktop":
+      // Only once the experiment is on, which also means the driver was there to turn it on.
+      return experimentOn(s, "desktop")
+        ? null
+        : { reason: "Turn on Use apps on your desktop in Settings, Experiments.", hide: true };
   }
 }
 
@@ -615,6 +620,8 @@ export function controlFor(name: string, s: AppState, now?: { effort?: string })
       return { kind: "switch", on: s.focusMode };
     case "external":
       return { kind: "switch", on: !s.conversations.find((c) => c.id === s.activeConversationId)?.enginesOff };
+    case "desktop":
+      return { kind: "switch", on: !!s.conversations.find((c) => c.id === s.activeConversationId)?.desktopOn };
     case "plan":
       return { kind: "switch", on: !!s.turnModifiers.planFirst };
     case "effort":
@@ -1140,6 +1147,16 @@ export const HANDLERS: Record<string, Handler> = {
     if (want === "bad") return fail("Say on or off.");
     await s.setEnginesOff(id, !want);
     return done(want ? "let me hand work to external agents again" : "stopped handing work to external agents in this chat");
+  },
+  desktop: async (args, s) => {
+    // `CU-5`: this chat only. The first time I touch an app I still ask.
+    const id = activeId(s);
+    if (!id) return fail("Start a conversation first.");
+    const want = onOff(args);
+    if (want === null) return { kind: "needsArg" };
+    if (want === "bad") return fail("Say on or off.");
+    await s.setDesktopOn(id, want);
+    return done(want ? "may use the apps on your desktop in this chat" : "stopped using your desktop in this chat");
   },
   lead: async (args, s) => {
     // `TEAM-2`: `/lead mira` hands this chat to Mira; `/lead mira fix the intro` lets Mira

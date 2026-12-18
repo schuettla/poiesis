@@ -34,7 +34,7 @@ pub mod inspect;
 pub mod vault;
 
 const SCHEMA: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: i64 = 57;
+pub const SCHEMA_VERSION: i64 = 58;
 
 /// The rationale a skill-revision proposal is written with (`OUT-2`). Only
 /// display text — the proposal is *identified* by its `skill-revision` target,
@@ -134,6 +134,9 @@ pub struct Conversation {
     /// is offered to the lead in it.
     #[serde(default)]
     pub engines_off: bool,
+    /// `CU-5`: the person let me use the desktop in this chat.
+    #[serde(default)]
+    pub desktop_on: bool,
     /// `WRK-3`: how this chat works: the slug of a preset (`memory::ways`). `None`
     /// means nobody chose, and the chat starts where its place says.
     #[serde(default)]
@@ -1575,6 +1578,10 @@ impl Db {
             // read; it was a guess from the file name.
             Self::add_column(&conn, "model_library", "mmproj_path", "TEXT")?;
         }
+        if current < 58 {
+            // v58 (`CU-5`): whether this chat may use the apps on the desktop. Off, as before.
+            Self::add_column(&conn, "conversations", "desktop_on", "INTEGER NOT NULL DEFAULT 0")?;
+        }
         // v56 (`VLT-6`, `VLT-13`): `vault_items`, `vault_uses` and `browser_cookies` are created by
         // SCHEMA above, new tables with no ALTER.
         //
@@ -1662,6 +1669,7 @@ impl Db {
             parent_conversation_id: None,
             project_id: None,
             engines_off: false,
+            desktop_on: false,
             style: None,
             leader: None,
             remote_sender: None,
@@ -2084,7 +2092,7 @@ impl Db {
         let mut stmt = conn.prepare(
             "SELECT id, title, model_id, persona_id, overrides_json, workspace, created_at, updated_at,
                     summary, summary_upto_message_id, reflected_at, folder_path, folder_trust,
-                    parent_conversation_id, project_id, engines_off, style, leader
+                    parent_conversation_id, project_id, engines_off, style, leader, desktop_on
              FROM conversations ORDER BY updated_at DESC",
         )?;
         let mut rows = stmt
@@ -2325,7 +2333,7 @@ impl Db {
             .query_row(
                 "SELECT id, title, model_id, persona_id, overrides_json, workspace, created_at, updated_at,
                         summary, summary_upto_message_id, reflected_at, folder_path, folder_trust,
-                        parent_conversation_id, project_id, engines_off, style, leader
+                        parent_conversation_id, project_id, engines_off, style, leader, desktop_on
                  FROM conversations WHERE id = ?1",
                 [id],
                 Self::map_conversation,
@@ -2628,6 +2636,13 @@ impl Db {
     pub fn set_conversation_engines_off(&self, id: &str, off: bool) -> Result<(), DbError> {
         let conn = self.conn.lock().unwrap();
         conn.execute("UPDATE conversations SET engines_off = ?2 WHERE id = ?1", params![id, off as i64])?;
+        Ok(())
+    }
+
+    /// `CU-5`: let me use the desktop in this chat, or stop.
+    pub fn set_conversation_desktop_on(&self, id: &str, on: bool) -> Result<(), DbError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE conversations SET desktop_on = ?2 WHERE id = ?1", params![id, on as i64])?;
         Ok(())
     }
 
@@ -3232,6 +3247,8 @@ impl Db {
             parent_conversation_id: None,
             project_id: source.project_id,
             engines_off: source.engines_off,
+            // A branch starts with the desktop off; the person turns it on again.
+            desktop_on: false,
             style: source.style,
             leader: source.leader,
             remote_sender: None,
@@ -4165,6 +4182,12 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM capability_grants WHERE id = ?1", [id])?;
         Ok(())
+    }
+
+    /// `CU-11`: forget every standing answer of one kind.
+    pub fn delete_capability_grants_of_kind(&self, kind: &str) -> Result<usize, DbError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute("DELETE FROM capability_grants WHERE kind = ?1", [kind])?)
     }
 
     // ---- activity log (§6.1, §6.3) ----
@@ -5895,6 +5918,7 @@ impl Db {
             engines_off: row.get::<_, i64>(15)? != 0,
             style: row.get(16)?,
             leader: row.get(17)?,
+            desktop_on: row.get::<_, i64>(18)? != 0,
             remote_sender: None,
             remote_transport: None,
         })
@@ -7765,5 +7789,32 @@ mod tests {
         let only = db.add_model_with_role(&a_model("bge"), "embed").unwrap();
         db.delete_model(&only.id).unwrap();
         assert!(db.default_model_by_role("embed").unwrap().is_none());
+    }
+
+    /// `CU-5`: the switch is stored, and a branch starts with it off.
+    #[test]
+    fn desktop_on_round_trips_and_a_branch_starts_off() {
+        let db = Db::open_in_memory().unwrap();
+        let conv = db.create_conversation("c", None, false).unwrap();
+        assert!(!conv.desktop_on);
+        db.set_conversation_desktop_on(&conv.id, true).unwrap();
+        assert!(db.get_conversation(&conv.id).unwrap().unwrap().desktop_on);
+        assert!(db.list_conversations().unwrap()[0].desktop_on);
+        let message = db
+            .append_message(
+                &conv.id,
+                &NewMessage {
+                    role: "user".into(),
+                    content: "hello".into(),
+                    model_name: None,
+                    model_provenance: None,
+                    steps_json: None,
+                    attachments: Vec::new(),
+                },
+            )
+            .unwrap();
+        let branch = db.fork_conversation(&conv.id, &message.id).unwrap();
+        assert!(!branch.desktop_on);
+        assert!(!db.get_conversation(&branch.id).unwrap().unwrap().desktop_on);
     }
 }

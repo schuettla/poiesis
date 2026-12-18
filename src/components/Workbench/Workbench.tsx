@@ -6,6 +6,7 @@ import type { DockView } from "../../lib/types";
 import AgentsPanel from "./AgentsPanel";
 import BrowserPanel from "./BrowserPanel";
 import ChangesPanel from "./ChangesPanel";
+import DesktopPanel from "./DesktopPanel";
 import FolderHeader, { FolderIndexStatus } from "./FolderHeader";
 import { useCoordinationStyle } from "./OrgDiagram";
 import Tree from "./Tree";
@@ -76,19 +77,21 @@ function DockResizer() {
 function useFollowTheAgent({
   convId,
   browsing,
+  desktopLive,
   subRunCount,
   setDockView,
 }: {
   convId: string | null;
   browsing: boolean;
+  desktopLive: boolean;
   subRunCount: number;
   setDockView: (view: DockView) => void;
 }) {
-  const prev = useRef({ convId, browsing, subRunCount });
+  const prev = useRef({ convId, browsing, desktopLive, subRunCount });
 
   useEffect(() => {
     const was = prev.current;
-    prev.current = { convId, browsing, subRunCount };
+    prev.current = { convId, browsing, desktopLive, subRunCount };
     // A different chat: adopt its state as the baseline rather than reading
     // the difference between two unrelated conversations as activity.
     if (was.convId !== convId) return;
@@ -96,7 +99,8 @@ function useFollowTheAgent({
     // work has just left the turn you were reading and gone somewhere else.
     if (subRunCount > was.subRunCount) setDockView("agents");
     else if (browsing && !was.browsing) setDockView("browser");
-  }, [convId, browsing, subRunCount, setDockView]);
+    else if (desktopLive && !was.desktopLive) setDockView("desktop");
+  }, [convId, browsing, desktopLive, subRunCount, setDockView]);
 }
 
 /**
@@ -134,6 +138,8 @@ export default function Workbench() {
   const [filter, setFilter] = useState("");
   const browserSession = useAppStore((s) => (convId ? s.browserSessions[convId] : undefined));
   const refreshBrowserSession = useAppStore((s) => s.refreshBrowserSession);
+  const desktopSession = useAppStore((s) => (convId ? s.desktopSessions[convId] : undefined));
+  const refreshDesktopSession = useAppStore((s) => s.refreshDesktopSession);
 
   // Saved artifacts have become files — they belong in the tree, not here.
   const artifacts = useMemo(
@@ -166,7 +172,7 @@ export default function Workbench() {
 
   // Files, Artifacts and Changes are always in the row, in the same places,
   // so the row can be learned: a sub-view with nothing in it says what will
-  // appear there instead of vanishing. Agents and Browser are the exception —
+  // appear there instead of vanishing. Agents, Browser and Desktop are the exception:
   // they only exist while this chat has used them, and arrive with a live dot.
   const views: { id: DockView; label: string; count?: number; live?: boolean }[] = [
     { id: "files", label: "Files" },
@@ -183,6 +189,7 @@ export default function Workbench() {
         ]
       : []),
     ...(browserSession ? [{ id: "browser" as DockView, label: "Browser", live: browsing }] : []),
+    ...(desktopSession ? [{ id: "desktop" as DockView, label: "Desktop", live: desktopSession.live }] : []),
   ];
 
   // `SHL-13`'s rule as the default: a chat without a folder lands on its
@@ -197,7 +204,13 @@ export default function Workbench() {
     setDockView(id);
   };
 
-  useFollowTheAgent({ convId, browsing, subRunCount: subRuns.length, setDockView });
+  useFollowTheAgent({
+    convId,
+    browsing,
+    desktopLive: !!desktopSession?.live,
+    subRunCount: subRuns.length,
+    setDockView,
+  });
 
   useEffect(() => {
     refreshTrash().catch(() => {});
@@ -208,8 +221,10 @@ export default function Workbench() {
   // answered. Left in the panel it was a deadlock: a re-opened chat never got
   // its session back because nothing was mounted to ask for it.
   useEffect(() => {
-    if (convId) refreshBrowserSession(convId);
-  }, [convId, refreshBrowserSession]);
+    if (!convId) return;
+    refreshBrowserSession(convId);
+    refreshDesktopSession(convId);
+  }, [convId, refreshBrowserSession, refreshDesktopSession]);
 
   return (
     <aside className="workbench" aria-label="Workbench">
@@ -274,6 +289,8 @@ export default function Workbench() {
           )
         ) : shown === "browser" && convId ? (
           <BrowserPanel conversationId={convId} />
+        ) : shown === "desktop" && convId ? (
+          <DesktopPanel conversationId={convId} />
         ) : shown === "agents" && convId ? (
           <AgentsPanel conversationId={convId} />
         ) : artifacts.length > 0 ? (

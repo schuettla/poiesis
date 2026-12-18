@@ -500,3 +500,32 @@ describe("/model auto (PICK-6)", () => {
     expect(useAppStore.getState().conversations[0].modelId).toBe("auto");
   });
 });
+
+describe("/desktop (CU-5)", () => {
+  const run = (line: string) => runCommand(parseCommandLine(line, views())!, useAppStore.getState());
+  const experiment = (on: boolean) =>
+    useAppStore.setState({
+      experiments: [{ id: "desktop", on } as never],
+      activeConversationId: "c1",
+      conversations: [{ id: "c1", messages: [] } as never],
+    });
+
+  it("/desktop is hidden until the experiment is on", async () => {
+    experiment(false);
+    expect(visibleViews(views()).some((v) => v.name === "desktop")).toBe(false);
+    expect(await run("/desktop on")).toEqual({
+      kind: "error",
+      message: "Turn on Use apps on your desktop in Settings, Experiments.",
+    });
+    experiment(true);
+    expect(visibleViews(views()).some((v) => v.name === "desktop")).toBe(true);
+  });
+
+  it("/desktop on sets the chat", async () => {
+    experiment(true);
+    expect(await run("/desktop on")).toMatchObject({ kind: "done" });
+    expect(useAppStore.getState().conversations[0].desktopOn).toBe(true);
+    expect(await run("/desktop off")).toMatchObject({ kind: "done" });
+    expect(useAppStore.getState().conversations[0].desktopOn).toBe(false);
+  });
+});

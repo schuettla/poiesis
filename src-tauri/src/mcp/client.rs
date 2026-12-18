@@ -11,7 +11,7 @@ use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{ChildStdin, ChildStdout, Command};
 
-use super::{prompt_text, McpPrompt, McpTool};
+use super::{prompt_text, McpImage, McpPrompt, McpReply, McpTool};
 
 /// Protocol revision we advertise during `initialize`.
 const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -32,6 +32,10 @@ pub enum McpError {
 pub struct McpClient {
     transport: Transport,
     next_id: u64,
+    /// `CU-14`: a process the server needs beside it. Held so it ends when this client does.
+    /// After `transport`, so the server goes first.
+    #[allow(dead_code)]
+    keeper: Option<tokio::process::Child>,
 }
 
 impl McpClient {
@@ -47,6 +51,7 @@ impl McpClient {
                 session_id: None,
             }),
             next_id: 1,
+            keeper: None,
         }
     }
 
@@ -70,6 +75,7 @@ impl McpClient {
                 session_id: None,
             }),
             next_id: 1,
+            keeper: None,
         }
     }
 
@@ -79,7 +85,22 @@ impl McpClient {
         Self {
             transport: Transport::Stdio(StdioTransport::new(command.into())),
             next_id: 1,
+            keeper: None,
         }
+    }
+
+    /// stdio with variables set on the child (`CU-4`). Set after the `LRN-3` removals,
+    /// so a caller's own variable always wins over an inherited one.
+    pub fn new_stdio_with_env(command: impl Into<String>, envs: Vec<(String, String)>) -> Self {
+        let mut transport = StdioTransport::new(command.into());
+        transport.envs = envs;
+        Self { transport: Transport::Stdio(transport), next_id: 1, keeper: None }
+    }
+
+    /// `CU-14`: keep `child` running as long as this client. It must have `kill_on_drop` set.
+    #[cfg(unix)]
+    pub fn keep(&mut self, child: tokio::process::Child) {
+        self.keeper = Some(child);
     }
 
     /// Handshake: `initialize` then the `notifications/initialized` ack.
@@ -116,9 +137,18 @@ impl McpClient {
         name: &str,
         arguments: serde_json::Value,
     ) -> Result<String, McpError> {
+        Ok(self.call_tool_full(name, arguments).await?.text)
+    }
+
+    /// Invoke a tool and keep everything it answered (`CU-2`).
+    pub async fn call_tool_full(
+        &mut self,
+        name: &str,
+        arguments: serde_json::Value,
+    ) -> Result<McpReply, McpError> {
         let params = serde_json::json!({ "name": name, "arguments": arguments });
         let result = self.request("tools/call", params).await?;
-        Ok(flatten_content(&result))
+        Ok(reply_of(&result))
     }
 
     /// List the server's prompts (`prompts/list`). A server that has none, or
@@ -303,6 +333,8 @@ impl HttpTransport {
 /// on first use and killed on drop (`kill_on_drop`).
 struct StdioTransport {
     command: String,
+    /// `CU-4`: variables set on the child.
+    envs: Vec<(String, String)>,
     stdin: Option<ChildStdin>,
     reader: Option<Lines<BufReader<ChildStdout>>>,
     // Held to keep the process alive (and to kill it on drop).
@@ -313,6 +345,7 @@ impl StdioTransport {
     fn new(command: String) -> Self {
         Self {
             command,
+            envs: Vec::new(),
             stdin: None,
             reader: None,
             child: None,
@@ -343,6 +376,9 @@ impl StdioTransport {
             if crate::engines::process::withheld_from_children(&key.to_string_lossy()) {
                 cmd.env_remove(key);
             }
+        }
+        for (k, v) in &self.envs {
+            cmd.env(k, v);
         }
         let mut child = cmd
             .spawn()
@@ -420,7 +456,7 @@ impl StdioTransport {
 
 /// Split a command line into program + args, honoring simple double-quotes so a
 /// quoted path with spaces stays one token.
-fn split_command(command: &str) -> Vec<String> {
+pub(crate) fn split_command(command: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut in_quotes = false;
@@ -443,7 +479,56 @@ fn split_command(command: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::split_command;
+    use super::{reply_of, split_command};
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropping_the_client_ends_the_keeper() {
+        // Running, or gone. A killed child that was not waited for shows as `Z`.
+        let alive = |pid: u32| {
+            let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+            let stat = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            !stat.is_empty() && !stat.starts_with('Z')
+        };
+        let child = tokio::process::Command::new("sleep").arg("60").kill_on_drop(true).spawn().unwrap();
+        let pid = child.id().unwrap();
+        let mut client = super::McpClient::new_stdio("unused");
+        client.keep(child);
+        assert!(alive(pid));
+        drop(client);
+        for _ in 0..200 {
+            if !alive(pid) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the keeper still runs");
+    }
+
+    #[test]
+    fn a_reply_keeps_text_images_and_structured() {
+        let reply = reply_of(&serde_json::json!({
+            "content": [
+                { "type": "text", "text": "one window" },
+                { "type": "image", "data": "aGk=", "mimeType": "image/png" }
+            ],
+            "structuredContent": { "snapshot_id": "s1" },
+            "isError": true
+        }));
+        assert_eq!(reply.text, "one window\n[image content]");
+        assert_eq!(reply.images.len(), 1);
+        assert_eq!((reply.images[0].mime.as_str(), reply.images[0].data.as_str()), ("image/png", "aGk="));
+        assert_eq!(reply.structured.unwrap()["snapshot_id"], "s1");
+        assert!(reply.is_error);
+    }
+
+    #[test]
+    fn a_reply_without_content_is_its_json() {
+        let result = serde_json::json!({ "answer": 4 });
+        let reply = reply_of(&result);
+        assert_eq!(reply.text, result.to_string());
+        assert!(reply.images.is_empty() && reply.structured.is_none() && !reply.is_error);
+    }
 
     #[test]
     fn splits_command_with_quoted_paths() {
@@ -480,6 +565,29 @@ fn extract_sse_json(body: &str, id: u64) -> Option<serde_json::Value> {
         }
     }
     None
+}
+
+/// Everything in a `tools/call` result (`CU-2`).
+fn reply_of(result: &serde_json::Value) -> McpReply {
+    let images = result
+        .get("content")
+        .and_then(|c| c.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|part| part.get("type").and_then(|t| t.as_str()) == Some("image"))
+        .filter_map(|part| {
+            Some(McpImage {
+                mime: part.get("mimeType")?.as_str()?.to_string(),
+                data: part.get("data")?.as_str()?.to_string(),
+            })
+        })
+        .collect();
+    McpReply {
+        text: flatten_content(result),
+        images,
+        structured: result.get("structuredContent").cloned(),
+        is_error: result.get("isError").and_then(|v| v.as_bool()) == Some(true),
+    }
 }
 
 /// Flatten an MCP `tools/call` result's content array into plain text.

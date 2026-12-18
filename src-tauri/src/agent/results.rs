@@ -20,6 +20,10 @@ use std::sync::Mutex;
 /// that a runaway one cannot quietly eat the window.
 pub const INLINE_CAP: usize = 8 * 1024;
 
+/// The same for a read of a desktop window. It is the list of what can be clicked: cut, it only
+/// costs the model another step to read the rest.
+pub const WINDOW_READ_CAP: usize = 24 * 1024;
+
 /// How much the model still sees inline. Enough to tell whether the rest is
 /// worth paging through, which is the only decision it has to make here.
 pub const PREVIEW: usize = 2 * 1024;
@@ -66,7 +70,12 @@ impl ResultStore {
     /// `None` when the output is small enough to paste, which is the common
     /// case and costs one length check.
     pub fn keep(&self, call_id: &str, output: &str) -> Option<(String, String)> {
-        if output.len() <= INLINE_CAP {
+        self.keep_over(INLINE_CAP, call_id, output)
+    }
+
+    /// The same, for a result that is worth pasting up to `cap`.
+    pub fn keep_over(&self, cap: usize, call_id: &str, output: &str) -> Option<(String, String)> {
+        if output.len() <= cap {
             return None;
         }
         let reference = reference_for(call_id);

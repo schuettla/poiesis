@@ -18,6 +18,16 @@ Each mark belongs to its owner and only names that tool in the app.
   https://github.com/k2-fsa/sherpa-onnx
   Runs speech detection, hearing and speaking inside the app.
 
+## Software downloaded on request
+
+- **Cua Driver** (Cua AI, Inc.). MIT. https://github.com/trycua/cua
+  Version 0.73.7, downloaded when you ask for it, kept in
+  `runtimes/cua-driver/0.73.7/` with its own `LICENSE` and
+  `THIRD_PARTY_NOTICES.md`. Usage reports and update checks are switched off.
+  One of these files, by the system you are on:
+  `cua-driver-rs-0.73.7-windows-x86_64.zip`, `cua-driver-rs-0.73.7-windows-arm64.zip`,
+  `cua-driver-rs-0.73.7-darwin-arm64.tar.gz`, `cua-driver-rs-0.73.7-linux-x86_64.tar.gz`.
+
 ## Models (downloaded by the user)
 
 - **Silero VAD** (Silero Team). MIT. https://github.com/snakers4/silero-vad

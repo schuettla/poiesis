@@ -26,15 +26,45 @@ const JPEG_QUALITY: u8 = 80;
 /// A file larger than this is not opened at all.
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
-const OLDER: &str = "[An earlier picture of the page, no longer shown.]";
-const GONE: &str = "[A picture of the page that is no longer on disk.]";
-const NOT_SHOWN: &str = "[A picture of the page, not shown to this model.]";
+const OLDER: &str = "[An earlier picture, no longer shown.]";
+const GONE: &str = "[A picture that is no longer on disk.]";
+const NOT_SHOWN: &str = "[A picture, not shown to this model.]";
 
 /// The message that stands for the picture `tool` took.
 pub fn message(tool: &str, path: &Path) -> Value {
     let mut m = json!({ "role": "user", "content": format!("[The page after {tool}, as a picture.]") });
     m[KEY] = Value::String(path.to_string_lossy().into_owned());
     m
+}
+
+/// The message that stands for a desktop window's picture (`CU-8`).
+pub fn window_message(app: &str, tool: &str, path: &Path) -> Value {
+    let mut m = json!({ "role": "user", "content": format!("[The {app} window after {tool}, as a picture.]") });
+    m[KEY] = Value::String(path.to_string_lossy().into_owned());
+    m
+}
+
+/// How the file name of a desktop window's picture starts.
+pub const WINDOW_PICTURE: &str = "desktop-";
+
+/// Write one MCP image to `dir` as `desktop-<uuid>.png|jpg`. Only PNG and JPEG.
+pub fn save_image(dir: &Path, image: &crate::mcp::McpImage) -> Result<std::path::PathBuf, String> {
+    use base64::Engine as _;
+    let ext = match image.mime.as_str() {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        _ => return Err("not a picture I keep".into()),
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&image.data)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err("the picture is too large".into());
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{WINDOW_PICTURE}{}.{ext}", uuid::Uuid::new_v4()));
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path)
 }
 
 /// Whether this `user` message is a picture rather than something the person said.
@@ -178,6 +208,50 @@ pub(crate) mod tests {
         assert!(!shows_a_picture(&there, &blind));
         let gone = vec![message("browser_screenshot", &dir.path().join("nope.png"))];
         assert_eq!(expand(&gone, true)[0]["content"], GONE);
+    }
+
+    #[test]
+    fn a_window_picture_is_saved_and_named() {
+        use base64::Engine as _;
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = std::fs::read(png(dir.path(), "a.png", 4, 4)).unwrap();
+        let image = crate::mcp::McpImage {
+            mime: "image/png".into(),
+            data: base64::engine::general_purpose::STANDARD.encode(&bytes),
+        };
+        let path = save_image(&dir.path().join("screenshots"), &image).unwrap();
+        assert!(path.file_name().unwrap().to_str().unwrap().starts_with("desktop-"));
+        assert_eq!(path.extension().unwrap(), "png");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        let message = window_message("Notepad", "click", &path);
+        assert_eq!(message["content"], "[The Notepad window after click, as a picture.]");
+        assert!(is_view(&message));
+    }
+
+    /// Old window pictures go; new ones and the person's own screenshots stay.
+    #[test]
+    fn old_window_pictures_age_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let shots = dir.path().join("screenshots");
+        std::fs::create_dir_all(&shots).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(15 * 24 * 60 * 60);
+        for (name, aged) in [("desktop-old.png", true), ("desktop-new.png", false), ("mine.png", true)] {
+            let file = std::fs::File::create(shots.join(name)).unwrap();
+            if aged {
+                file.set_modified(old).unwrap();
+            }
+        }
+        crate::agent::browser::prune_screenshots(dir.path());
+        let left = |name: &str| shots.join(name).exists();
+        assert_eq!((left("desktop-old.png"), left("desktop-new.png"), left("mine.png")), (false, true, true));
+    }
+
+    #[test]
+    fn a_gif_is_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = crate::mcp::McpImage { mime: "image/gif".into(), data: "aGk=".into() };
+        assert_eq!(save_image(dir.path(), &image), Err("not a picture I keep".to_string()));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]

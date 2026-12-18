@@ -400,6 +400,8 @@ export interface Conversation {
   folderTrust?: FolderTrust;
   /** `RTE-5`: keep external agent apps out of this chat. */
   enginesOff?: boolean;
+  /** `CU-5`: I may use the apps on the desktop in this chat. */
+  desktopOn?: boolean;
   /** `WRK-3`: how this chat works, as a preset's slug. `null` is Ad hoc. */
   style?: string | null;
   /** `TEAM-1`: who leads this chat (`poiesis`, `persona:<id>`); `null` when nobody chose
@@ -485,7 +487,7 @@ export type ItemRef = (
 /** The right sidebar's sub-views (`SHL-21`): the overviews it navigates from
  * its own row, the way Settings navigates its sections. `changes` is
  * `PRJ-UI-3`: every file the agent changed, as patches. */
-export type DockView = "files" | "artifacts" | "agents" | "browser" | "changes";
+export type DockView = "files" | "artifacts" | "agents" | "browser" | "desktop" | "changes";
 
 /** Every route, as a value rather than only a type.
  *

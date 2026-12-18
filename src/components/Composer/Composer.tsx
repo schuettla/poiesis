@@ -994,7 +994,7 @@ export default function Composer({
               <ChatSetup />
             </div>
             {/* What takes something away from me stays readable without a click. */}
-            <ModeChips only={["focus", "tools", "tier", "external"]} />
+            <ModeChips only={["focus", "tools", "tier", "external", "desktop"]} />
           </div>
           <div className="cf-right">
             <ModelControl

@@ -2083,6 +2083,159 @@ mod tests {
         assert_eq!(advice, vec![Some("I asked first: your notes say /old is a backup folder."), None, None]);
     }
 
+    /// Answer every question the run asks, until it ends. How many there were.
+    async fn answered(
+        rig: &Rig,
+        turn: TurnInput,
+        decision: crate::permissions::Decision,
+    ) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+        let (channel, events) = recording_channel();
+        let env = rig.env();
+        let run = run_turn(&env, turn, channel);
+        tokio::pin!(run);
+        let mut asked: Vec<serde_json::Value> = Vec::new();
+        loop {
+            tokio::select! {
+                _ = &mut run => break,
+                _ = tokio::time::sleep(std::time::Duration::from_millis(5)) => {
+                    let open = events.lock().unwrap().iter()
+                        .filter(|e| e["type"] == "permission")
+                        .map(|e| e["request"].clone())
+                        .find(|r| rig.perms.is_pending(r["id"].as_str().unwrap()));
+                    if let Some(request) = open {
+                        rig.perms.resolve(request["id"].as_str().unwrap(), decision);
+                        asked.push(request);
+                    }
+                }
+            }
+        }
+        let events = events.lock().unwrap().clone();
+        (asked, events)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn offers(body: &serde_json::Value, tool: &str) -> bool {
+        body["tools"].as_array().unwrap().iter().any(|t| t["function"]["name"] == tool)
+    }
+
+    /// `CU-12`: "write a poem in Notepad" in a chat whose desktop switch is off. The model asks,
+    /// the person says yes, and the same run goes on with the tools that click and type.
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn a_yes_to_the_desktop_puts_its_tools_on_the_menu_in_the_same_run() {
+        let rig = Rig::new();
+        crate::agent::run::tests_support::desktop_ready(&rig.db, rig.tmp.path());
+        let (url, bodies) =
+            scripted_model(vec![call("use_desktop", serde_json::json!({})), serde_json::json!({ "content": "On it." })]).await;
+        let (conv, target) = rig.full_conversation_on(&url);
+        let mut turn = typed(&conv, target, "Open Notepad and write a poem in it");
+        turn.tools_enabled = true;
+        let (asked, events) = answered(&rig, turn, crate::permissions::Decision::Chat).await;
+
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["capability"], "desktop-on");
+        let turns = loop_turns(&bodies);
+        assert!(offers(&turns[0], "use_desktop") && !offers(&turns[0], "type_text"));
+        assert!(offers(&turns[1], "type_text") && offers(&turns[1], "list_windows"));
+        assert!(!offers(&turns[1], "use_desktop"), "nothing left to ask for");
+        assert!(rig.db.get_conversation(&conv).unwrap().unwrap().desktop_on);
+        assert!(events.iter().any(|e| e["type"] == "desktop_on"), "the chip shows it");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn a_no_to_the_desktop_is_asked_once_in_a_run() {
+        let rig = Rig::new();
+        crate::agent::run::tests_support::desktop_ready(&rig.db, rig.tmp.path());
+        let (url, bodies) = scripted_model(vec![
+            call("use_desktop", serde_json::json!({})),
+            call("use_desktop", serde_json::json!({})),
+            serde_json::json!({ "content": "Then I will not." }),
+        ])
+        .await;
+        let (conv, target) = rig.full_conversation_on(&url);
+        let mut turn = typed(&conv, target, "Open Notepad and write a poem in it");
+        turn.tools_enabled = true;
+        let (asked, _) = answered(&rig, turn, crate::permissions::Decision::Deny).await;
+
+        assert_eq!(asked.len(), 1);
+        let turns = loop_turns(&bodies);
+        assert!(!offers(&turns[1], "use_desktop") && !offers(&turns[1], "type_text"));
+        assert!(!rig.db.get_conversation(&conv).unwrap().unwrap().desktop_on);
+    }
+
+    /// A chat that waits for an answer does not keep the desktop from the others. One once sat on
+    /// a question for eight minutes while a second chat was told the desktop was in use.
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn a_run_that_asks_the_person_lets_go_of_the_desktop() {
+        use crate::agent::desktop;
+        let _turn = desktop::TURN.lock().await;
+        let rig = Rig::new();
+        crate::agent::run::tests_support::desktop_ready(&rig.db, rig.tmp.path());
+        let (url, bodies) = scripted_model(vec![
+            // The stand-in driver is an empty file and does not start, but the desktop is taken.
+            call("list_windows", serde_json::json!({})),
+            call("ask_user", serde_json::json!({ "question": "Which one?", "options": [{ "label": "A" }, { "label": "B" }] })),
+            serde_json::json!({ "content": "A it is." }),
+        ])
+        .await;
+        let (conv, target) = rig.full_conversation_on(&url);
+        rig.db.set_conversation_desktop_on(&conv, true).unwrap();
+        let mut turn = typed(&conv, target, "Tidy the note");
+        turn.tools_enabled = true;
+        let (channel, events) = recording_channel();
+        let env = rig.env();
+        let run = run_turn(&env, turn, channel);
+        tokio::pin!(run);
+        let mut while_asked = None;
+        loop {
+            tokio::select! {
+                _ = &mut run => break,
+                _ = tokio::time::sleep(std::time::Duration::from_millis(1)) => {
+                    let question = events.lock().unwrap().iter().find(|e| e["type"] == "question").cloned();
+                    match question {
+                        Some(q) if while_asked.is_none() => {
+                            while_asked = Some(desktop::held_by());
+                            let asking = rig.fleet.get(q["run_id"].as_str().unwrap()).unwrap();
+                            let answer = crate::agent::fleet::Answer { choices: vec!["A".into()], text: None };
+                            assert!(asking.answer(q["id"].as_str().unwrap(), answer));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert!(says(&loop_turns(&bodies)[1], "The desktop driver"), "it had its turn and got as far as the driver");
+        assert_eq!(while_asked, Some(None), "free while the person thinks");
+        assert_eq!(loop_turns(&bodies).len(), 3, "and the run went on after the answer");
+    }
+
+    /// A no is not a call that went wrong: the model is not told to send a corrected one, which
+    /// is how a run once tried folder after folder.
+    #[tokio::test]
+    async fn a_declined_write_is_not_nudged_to_try_again() {
+        let rig = Rig::new();
+        crate::agent::toolsets::Toolset::FileSystem.set_enabled(&rig.db, true);
+        let outside = tempfile::tempdir().unwrap();
+        let path = outside.path().join("poem.txt");
+        let (url, bodies) = scripted_model(vec![
+            call("write_file", serde_json::json!({ "path": path.to_string_lossy(), "content": "A poem" })),
+            serde_json::json!({ "content": "I did not save it." }),
+        ])
+        .await;
+        let (conv, target) = rig.full_conversation_on(&url);
+        let mut turn = typed(&conv, target, "Write a poem");
+        turn.tools_enabled = true;
+        let (asked, _) = answered(&rig, turn, crate::permissions::Decision::Deny).await;
+
+        assert_eq!(asked.len(), 1);
+        assert!(!path.exists());
+        let turns = loop_turns(&bodies);
+        assert!(says(&turns[1], "That is their decision, not a mistake in the call"));
+        assert!(!says(&turns[1], "Fix the previous tool call"));
+    }
+
     /// `WRK-14`: a swarm hands items to helpers, several in one call. The board says who
     /// has each item while they work, the way of working says what it did, and the lead
     /// finishes the items itself once the helpers' reports are in.

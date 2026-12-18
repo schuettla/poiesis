@@ -89,6 +89,8 @@ export interface DbConversation {
   project_id?: string | null;
   /** `RTE-5`: this chat keeps external agent apps out. */
   engines_off?: boolean;
+  /** `CU-5`: I may use the apps on the desktop in this chat. */
+  desktop_on?: boolean;
   /** `WRK-3`: how this chat works, as a preset's slug. Null is Ad hoc. */
   style?: string | null;
   /** `TEAM-1`: who leads this chat: `poiesis`, `persona:<id>` or `team:<slug>`. Null: nobody chose. */
@@ -756,6 +758,10 @@ export type AgentEvent =
   | { type: "proposal"; id: string; target: string; rationale: string }
   | { type: "file_changed"; op: string; path: string; undo_token: string }
   | { type: "browser"; state: BrowserPanelState }
+  /** `CU-UI-4`: the Desktop panel, replaced whole like the Browser's. */
+  | { type: "desktop"; state: DesktopPanelState }
+  /** `CU-12`: the person let me use the desktop in this chat from a question in the run. */
+  | { type: "desktop_on"; on: boolean }
   | { type: "mail_sent"; to: string }
   /** `HRN-4`/`HRN-UI-2`: these steps are running at the same time, in this
    * order. Arrives before their `step_start`s. */
@@ -1004,7 +1010,16 @@ export interface PermissionRequest {
   /** `BRW-3`/`SYS-1`: set for a non-filesystem capability request —
    * `"domain"` | `"screen"` | `"open-app"` — instead of a folder request.
    * `path` carries the domain/app name. */
-  capability?: "domain" | "screen" | "open-app" | "task" | "command" | "app" | "engine" | "handover" | "page" | "risk" | "step" | "payment" | "vault";
+  capability?: "domain" | "screen" | "open-app" | "task" | "command" | "app" | "engine" | "handover" | "page" | "risk" | "step" | "payment" | "vault" | "desktop" | "desktop-on" | "takeover";
+  /** `CU-UI-3`: the desktop window a question is about, and where in its picture. */
+  window?: {
+    app: string;
+    title: string;
+    picture?: string | null;
+    width: number;
+    height: number;
+    mark?: { x: number; y: number; w: number; h: number } | null;
+  };
   /** `USE-12`: one line a quick decision found worth saying about the call, shown
    * under the question: `Flagged: this is not what you asked for`. Words only (`SEE-4`).
    * A `risk` card is one that decision added before a tool ran; `tool` names the tool and
@@ -1070,7 +1085,7 @@ export interface Grant {
  * consent prompt. */
 export interface CapabilityGrant {
   id: string;
-  kind: "domain" | "open-app" | "vault-login";
+  kind: "domain" | "open-app" | "vault-login" | "desktop-app";
   value: string;
   created_at: number;
 }
@@ -2366,6 +2381,19 @@ export function installImageEngine(
   return downloading<ImageSetupStatus>("Image engine", "install_image_engine_cmd", {}, onProgress);
 }
 
+export interface DesktopStatus {
+  installed: boolean;
+  version: string | null;
+  size_mb: number;
+}
+export const desktopStatus = () => invoke<DesktopStatus>("desktop_status_cmd");
+/** `CU-3`: download and install the desktop driver. Progress shows on the status bar. */
+export function installDesktopDriver(
+  onProgress: (p: DownloadProgress) => void
+): Promise<DesktopStatus> {
+  return downloading<DesktopStatus>("Desktop control", "install_desktop_driver_cmd", {}, onProgress);
+}
+
 export interface ImageModel {
   name: string;
   path: string;
@@ -3040,7 +3068,16 @@ export type ExperimentStage = "early" | "beta";
 
 /** One thing an experiment needs, and whether this computer has it. */
 export interface ExperimentRequirement {
-  kind: "decision-model" | "vision" | "provider" | "experiment" | "mail-account";
+  kind:
+    | "decision-model"
+    | "vision"
+    | "provider"
+    | "experiment"
+    | "mail-account"
+    | "desktop-system"
+    | "desktop-driver"
+    | "mac-accessibility"
+    | "mac-screen";
   label: string;
   met: boolean;
   /** The settings view that fixes it, when there is one. */
@@ -3061,7 +3098,13 @@ export interface ExperimentInfo {
   can_turn_on: boolean;
   /** Not seen on the Experiments screen yet. */
   is_new: boolean;
+  /** What this computer can't do here, said under the summary. */
+  note: string | null;
 }
+
+/** `CU-18`: let macOS ask for a permission and open its page in System Settings. */
+export const askMacPermission = (which: "accessibility" | "screen") =>
+  invoke<void>("ask_mac_permission_cmd", { which });
 
 export const experimentsList = () => invoke<ExperimentInfo[]>("experiments_list_cmd");
 /** Turning on is checked again by the backend and rejects with the words to show. */
@@ -3251,6 +3294,19 @@ export const listPermissions = () => invoke<Grant[]>("list_permissions_cmd");
 export const addPermission = (path: string, mode: "read" | "read-write") =>
   invoke<Grant>("add_permission_cmd", { path, mode });
 export const revokePermission = (id: string) => invoke<void>("revoke_permission_cmd", { id });
+
+/** `CU-UI-4`: what the Desktop panel shows for one chat. */
+export interface DesktopPanelState {
+  app: string;
+  title: string;
+  picture: string | null;
+  trail: string[];
+  live: boolean;
+  /** The model reads the window's controls; it is shown no pictures. */
+  reading: boolean;
+}
+export const desktopState = (conversationId: string) =>
+  invoke<DesktopPanelState | null>("desktop_state_cmd", { conversationId });
 
 export const browserState = (conversationId: string) =>
   invoke<BrowserPanelState | null>("browser_state_cmd", { conversationId });
@@ -3666,6 +3722,10 @@ export const resetEngineRules = (engineId: string) => invoke<EngineInfo[]>("engi
 /** `RTE-5`: keep agent apps out of one chat. */
 export const setConversationEnginesOff = (id: string, off: boolean) =>
   invoke<void>("set_conversation_engines_off_cmd", { id, off });
+
+/** `CU-5`: let me use the desktop in this chat, or stop. */
+export const setConversationDesktopOn = (id: string, on: boolean) =>
+  invoke<void>("set_conversation_desktop_on_cmd", { id, on });
 /** `WRK-7`: "Not this time": skip a way of working's move the next time it would
  * happen in this run, once. `false` when the run is over. */
 export const skipMove = (runId: string, ruleId: string) => invoke<boolean>("skip_move_cmd", { runId, ruleId });

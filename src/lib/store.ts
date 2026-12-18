@@ -1080,6 +1080,11 @@ export interface AppState {
    * Absent (not just empty) means no session — the panel only shows while
    * one is live. */
   browserSessions: Record<string, api.BrowserPanelState | undefined>;
+  /** `CU-UI-4`: the Desktop panel of each chat that used the desktop. */
+  desktopSessions: Record<string, api.DesktopPanelState | undefined>;
+  refreshDesktopSession: (conversationId: string) => Promise<void>;
+  /** `CU-UI-6`: the app I am working in on the desktop right now, or `null`. */
+  desktopApp: string | null;
   /** "Stop browsing" — drops the session and marks the panel closed, so it
    * says "I closed the page." instead of vanishing mid-sentence. */
   stopBrowsing: (conversationId: string) => Promise<void>;
@@ -1270,6 +1275,8 @@ export interface AppState {
   setFolderTrust: (trust: FolderTrust) => Promise<void>;
   /** `RTE-5`: keep external agent apps out of (or let them back into) one chat. */
   setEnginesOff: (conversationId: string, off: boolean) => Promise<void>;
+  /** `CU-5`: let me use the desktop in one chat, or stop. */
+  setDesktopOn: (conversationId: string, on: boolean) => Promise<void>;
   /** `WRK-3`: the presets the `/style` menu and the chip draw. */
   presets: api.PresetView[];
   loadPresets: () => Promise<void>;
@@ -1696,6 +1703,7 @@ function toConversation(c: api.DbConversation): Conversation {
     parentConversationId: c.parent_conversation_id,
     projectId: c.project_id ?? null,
     enginesOff: c.engines_off ?? false,
+    desktopOn: c.desktop_on ?? false,
     style: c.style ?? null,
     leader: c.leader ?? null,
     remoteSender: c.remote_sender ?? null,
@@ -5092,6 +5100,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
+  desktopSessions: {},
+  desktopApp: null,
+  refreshDesktopSession: async (conversationId) => {
+    if (!api.inTauri()) return;
+    const state = await api.desktopState(conversationId).catch(() => null);
+    set((s) => {
+      if (!state) {
+        if (!s.desktopSessions[conversationId]) return {};
+        const next = { ...s.desktopSessions };
+        delete next[conversationId];
+        return { desktopSessions: next };
+      }
+      return { desktopSessions: { ...s.desktopSessions, [conversationId]: state } };
+    });
+  },
+
   surfaces: {},
   setSurfaceState: (stateObj) => {
     const convId = get().activeConversationId;
@@ -5813,6 +5837,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (api.inTauri()) await api.setConversationEnginesOff(conversationId, off);
   },
 
+  setDesktopOn: async (conversationId, on) => {
+    set((s) => ({
+      conversations: s.conversations.map((c) => (c.id === conversationId ? { ...c, desktopOn: on } : c)),
+    }));
+    if (api.inTauri()) await api.setConversationDesktopOn(conversationId, on);
+  },
+
   loadPresets: async () => {
     if (!api.inTauri()) return;
     try {
@@ -6162,7 +6193,14 @@ function itemToSelection(ref: ItemRef | undefined): WorkbenchSelection | null {
   return { kind: ref.kind, id: ref.id };
 }
 
-const DOCK_VIEWS: readonly DockView[] = ["files", "artifacts", "agents", "browser", "changes"];
+/** `CU-9`: the run that used the desktop ended; the panel keeps its picture and trail. */
+function endDesktop(st: AppState, convId: string): Partial<AppState> {
+  const open = st.desktopSessions[convId];
+  if (!open?.live) return {};
+  return { desktopSessions: { ...st.desktopSessions, [convId]: { ...open, live: false } }, desktopApp: null };
+}
+
+const DOCK_VIEWS: readonly DockView[] = ["files", "artifacts", "agents", "browser", "desktop", "changes"];
 function isDockView(x: unknown): x is DockView {
   return typeof x === "string" && (DOCK_VIEWS as readonly string[]).includes(x);
 }
@@ -8136,6 +8174,20 @@ async function streamAssistantTurn(
             }));
             break;
           }
+          case "desktop": {
+            // `CU-UI-4`: replaced whole, as the Browser panel is.
+            set((st) => ({
+              desktopSessions: { ...st.desktopSessions, [convId]: e.state },
+              desktopApp: e.state.live ? e.state.app : null,
+            }));
+            break;
+          }
+          case "desktop_on":
+            // `CU-12`: the backend has stored it; the chip and the menu follow.
+            set((st) => ({
+              conversations: st.conversations.map((c) => (c.id === convId ? { ...c, desktopOn: e.on } : c)),
+            }));
+            break;
           case "mail_sent":
             // `MAIL-3`: only the `auto` rung reaches here — accepting an
             // `email` proposal is announced by the card disappearing instead.
@@ -8313,11 +8365,13 @@ async function streamAssistantTurn(
           case "done":
           case "cancelled":
             patchAssistant(set, convId, assistantId, { streaming: false });
+            set((st) => endDesktop(st, convId));
             break;
           case "error":
             speech?.fail(`That didn't work: ${e.message}`);
             acc = acc || `That didn't work: ${e.message}`;
             patchAssistant(set, convId, assistantId, { text: acc, streaming: false });
+            set((st) => endDesktop(st, convId));
             break;
         }
     });

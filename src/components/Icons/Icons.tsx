@@ -205,6 +205,16 @@ export function VideoIcon(props: IconProps) {
   );
 }
 
+/** `CU-UI-4`: the person's screen on its stand. */
+export function DesktopIcon(props: IconProps) {
+  return (
+    <Glyph {...props}>
+      <rect x="2.5" y="3.5" width="15" height="10" rx="1.5" />
+      <path d="M8 16.5h4M10 13.5v3" strokeLinecap="round" />
+    </Glyph>
+  );
+}
+
 /** `PRJ-UI-3`: one file's patch. The page corner a file tab wears, with a plus
  * over a minus inside it, so a diff tab reads as "a file, changed". */
 export function DiffIcon(props: IconProps) {

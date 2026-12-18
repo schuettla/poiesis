@@ -80,6 +80,7 @@ function seed(over: Partial<ReturnType<typeof useAppStore.getState>> = {}) {
     activeConversationId: CONV,
     artifacts: {},
     browserSessions: {},
+    desktopSessions: {},
     subRuns: {},
     runSummaries: {},
     selected: null,
@@ -248,6 +249,19 @@ describe("Workbench sub-views", () => {
     });
     expect(useAppStore.getState().dockView).toBe("browser");
     expect(container.querySelector(".wb-browser")).not.toBeNull();
+  });
+
+  it("Desktop tab appears after a desktop event", () => {
+    seed();
+    render();
+    expect(navLabels()).not.toContain("Desktop");
+    act(() => {
+      useAppStore.setState({
+        desktopSessions: { [CONV]: { app: "Notepad", title: "", picture: null, trail: [], live: true, reading: false } },
+      });
+    });
+    expect(useAppStore.getState().dockView).toBe("desktop");
+    expect(container.querySelector(".wb-desktop")).not.toBeNull();
   });
 
   it("leaves a manually picked section alone while nothing new happens", () => {

@@ -58,6 +58,16 @@ const COMMIT: &[&str] = &[
     "kündigen", "abmelden",
 ];
 
+/// The [`COMMIT`] words that only keep something on this computer when a desktop app says them.
+const KEEPS: &[&str] = &["save", "apply", "speichern", "übernehmen"];
+
+/// `CU-7`: does a desktop control with this name send, buy, remove or confirm something?
+/// Saving a file there is part of working in the app, which the person already allowed.
+pub fn commits(name: &str) -> bool {
+    let words: Vec<&str> = COMMIT.iter().copied().filter(|w| !KEEPS.contains(w)).collect();
+    has_word(name, &words)
+}
+
 /// Words that mean money changes hands.
 const PAYMENT: &[&str] = &[
     "pay", "payment", "purchase", "buy now", "place order", "complete order", "confirm order",

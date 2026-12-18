@@ -91,6 +91,15 @@
   color: var(--ink);
 }
 
+/* `CU-UI-9`: what this computer can't do here, as quiet as words can be. */
+.exp-system-note {
+  margin: -8px 18px 14px 38px;
+  max-width: 62ch;
+  font-size: var(--fs-ui);
+  line-height: 1.55;
+  color: var(--ink-muted);
+}
+
 /* ---- the body ---- */
 .exp-body {
   padding: 0 18px 12px 38px;
@@ -166,6 +175,10 @@
 }
 .exp-need.missing {
   color: var(--cloud);
+}
+.exp-need-hint {
+  font-size: var(--fs-footnote);
+  color: var(--ink-muted);
 }
 
 /* ---- screen messages ---- */

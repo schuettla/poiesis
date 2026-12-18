@@ -750,10 +750,20 @@ pub fn prune_profiles(data_dir: &Path) {
 /// enough conversations, so they age out on the same fortnight as the profiles
 /// they belong to. A record whose image has been swept still shows the domain,
 /// title and trail — `browser_state_cmd` drops the path when the file is gone.
+/// The pictures of desktop windows (`CU-8`) age out with them. A screenshot the person
+/// asked for sits in the same folder and stays.
 pub fn prune_screenshots(data_dir: &Path) {
+    prune_pictures(&data_dir.join("browser-screenshots"), "");
+    prune_pictures(&data_dir.join("screenshots"), super::views::WINDOW_PICTURE);
+}
+
+fn prune_pictures(dir: &Path, prefix: &str) {
     const MAX_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
-    let Ok(entries) = std::fs::read_dir(data_dir.join("browser-screenshots")) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(prefix) {
+            continue;
+        }
         let stale = entry
             .metadata()
             .and_then(|m| m.modified())

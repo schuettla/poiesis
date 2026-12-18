@@ -152,6 +152,11 @@ fn action(words: &[String]) -> &[String] {
     }
 }
 
+/// `CU-7`: does this control's label start with a word that sends, posts or pays?
+pub(crate) fn label_sends(label: &str) -> bool {
+    words(label).first().is_some_and(|w| is_in(SEND_VERBS, w))
+}
+
 /// Does the name say it sends, posts or pays?
 fn sends_by_name(action: &[String]) -> bool {
     let Some(first) = action.first() else { return false };

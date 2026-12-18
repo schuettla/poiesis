@@ -1,4 +1,5 @@
 import { useAppStore, useSelectedModel } from "../../lib/store";
+import { experimentOn } from "../../lib/experiments";
 import { tierOf, tierTag } from "../../lib/tier";
 import { CloseIcon } from "../Icons/Icons";
 import { shownRun } from "../../lib/runs";
@@ -15,7 +16,7 @@ import "./ModeChips.css";
  * message stream, because that is the thing you reach for, and the x leaves the mode.
  */
 export interface ModeChip {
-  key: "workspace" | "focus" | "tools" | "tier" | "external";
+  key: "workspace" | "focus" | "tools" | "tier" | "external" | "desktop";
   label: string;
   command: string;
   off: () => void;
@@ -47,6 +48,12 @@ export function useModeChips(): ModeChip[] {
       s.engines.some((e) => e.enabled && e.delegate_ready)
   );
   const setEnginesOff = useAppStore((s) => s.setEnginesOff);
+  // `CU-UI-2`: only while the experiment is on, else the chip would promise reach I lack.
+  const desktopOn = useAppStore(
+    (s) =>
+      !!s.conversations.find((c) => c.id === s.activeConversationId)?.desktopOn && experimentOn(s, "desktop")
+  );
+  const setDesktopOn = useAppStore((s) => s.setDesktopOn);
   const showModel = useAppStore((s) => s.showModel);
   const setModelTier = useAppStore((s) => s.setModelTier);
   const model = useSelectedModel();
@@ -118,6 +125,16 @@ export function useModeChips(): ModeChip[] {
       command: "/external ",
       off: () => void setEnginesOff(convId, false),
       offLabel: "Let me hand work to external agents again",
+    });
+  }
+  if (desktopOn && convId) {
+    chips.push({
+      key: "desktop",
+      label: "Desktop",
+      command: "/desktop ",
+      off: () => void setDesktopOn(convId, false),
+      offLabel: "Stop letting me use your desktop",
+      hint: "I can use the apps on your desktop in this chat",
     });
   }
   return chips;
