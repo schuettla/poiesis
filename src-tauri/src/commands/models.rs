@@ -8,7 +8,7 @@ use tauri::State;
 use crate::db::{Db, ModelEntry, NewModelEntry};
 use crate::marketplace::{
     catalog::{estimate_speed, CatalogModel},
-    github, huggingface, recommended_catalog,
+    github, huggingface, recommended_catalog, retired_vision_file,
 };
 use crate::runtime::download::{download_with_resume, DownloadProgress};
 use crate::agent::tier::{self, ModelTier};
@@ -37,21 +37,38 @@ async fn with_fit(models: Vec<CatalogModel>) -> Cmd<Vec<CatalogEntry>> {
     let hw = tauri::async_runtime::spawn_blocking(detect_hardware)
         .await
         .map_err(err)?;
-    Ok(models
+    Ok(fit_on(models, &hw))
+}
+
+fn fit_on(models: Vec<CatalogModel>, hw: &HardwareProfile) -> Vec<CatalogEntry> {
+    models
         .into_iter()
         .map(|m| {
             // `EYE-9`: the vision file sits in memory next to the weights.
-            let fit = classify_fit(m.size_mb + m.mmproj_mb, &hw);
+            let fit = classify_fit(m.size_mb + m.mmproj_mb, hw);
             let speed = estimate_speed(m.size_mb, fit);
             CatalogEntry { model: m, fit, speed }
         })
-        .collect())
+        .collect()
 }
 
-/// Curated "recommended" models with fit badges (D-5, §5.4.2).
+/// Best for this machine first. What runs great keeps the catalog's order, strongest
+/// first. Past that, smaller is better: it is less slow, or closer to fitting.
+fn rank_for_machine(entries: &mut [CatalogEntry]) {
+    entries.sort_by_key(|e| match e.fit {
+        Fit::Great => (0, 0),
+        Fit::Slow => (1, e.model.size_mb + e.model.mmproj_mb),
+        Fit::WontFit => (2, e.model.size_mb + e.model.mmproj_mb),
+    });
+}
+
+/// Curated "recommended" models with fit badges (D-5, §5.4.2), best for this
+/// machine first. The first-run screens download the first one that fits.
 #[tauri::command]
 pub async fn recommended_catalog_cmd() -> Cmd<Vec<CatalogEntry>> {
-    with_fit(recommended_catalog()).await
+    let mut entries = with_fit(recommended_catalog()).await?;
+    rank_for_machine(&mut entries);
+    Ok(entries)
 }
 
 /// Search Hugging Face for GGUF models (MKT-1).
@@ -377,13 +394,14 @@ pub struct ModelListing {
 
 /// `EYE-10`: the vision file of the curated model this library file was downloaded as,
 /// and its size. A model from before vision files came with the download is known by
-/// its file name, which is the curated download's own.
+/// its file name, which is the curated download's own. Models no longer recommended count.
 fn curated_vision_file(catalog: &[CatalogModel], entry: &ModelEntry) -> Option<(String, u64)> {
     let file = Path::new(&entry.path).file_name()?.to_str()?;
     catalog.iter().find_map(|m| {
         let url = m.mmproj_url.clone()?;
         (filename_from_url(&m.url, "") == file).then_some((url, m.mmproj_mb))
     })
+    .or_else(|| retired_vision_file(file))
 }
 
 #[tauri::command]
@@ -498,14 +516,51 @@ mod tests {
             is_default: false,
             added_at: 0,
         };
-        let gemma = catalog.iter().find(|m| m.id.contains("gemma-3-4b")).expect("Gemma 3 4B is curated");
+        let gemma = catalog.iter().find(|m| m.id.contains("gemma-4-26b")).expect("Gemma 4 26B is curated");
         let file = filename_from_url(&gemma.url, "");
         let found = curated_vision_file(&catalog, &entry(&format!("/models/{file}")));
         assert_eq!(found, Some((gemma.mmproj_url.clone().unwrap(), gemma.mmproj_mb)));
 
+        // Recommended once, not any more: people still have it.
+        let retired = curated_vision_file(&catalog, &entry("/models/google_gemma-3-4b-it-Q4_K_M.gguf"));
+        assert!(retired.is_some_and(|(url, mb)| url.contains("mmproj-google_gemma-3-4b") && mb == 811));
+
         let qwen = catalog.iter().find(|m| m.mmproj_url.is_none()).unwrap();
         assert_eq!(curated_vision_file(&catalog, &entry(&filename_from_url(&qwen.url, ""))), None);
         assert_eq!(curated_vision_file(&catalog, &entry("/models/my-own.gguf")), None);
+    }
+
+    /// The list leads with what suits the machine: the strongest that runs great, then the
+    /// smallest of what runs slowly. These are the machines people have.
+    #[test]
+    fn the_list_is_ranked_for_the_machine() {
+        use crate::runtime::hardware::{CpuInfo, GpuInfo, GpuVendor};
+        let ranked = |vram_gb: u64, ram_gb: u64| {
+            let gpu = |mb| GpuInfo { vendor: GpuVendor::Nvidia, name: "GPU".into(), vram_mb: Some(mb), driver_version: None };
+            let hw = HardwareProfile {
+                cpu: CpuInfo { brand: String::new(), physical_cores: 8, avx2: true, avx512: false },
+                ram_mb: ram_gb * 1024,
+                gpus: (vram_gb > 0).then(|| gpu(vram_gb * 1024)).into_iter().collect(),
+            };
+            let mut list = fit_on(recommended_catalog(), &hw);
+            rank_for_machine(&mut list);
+            list.into_iter().map(|e| (e.model.name, e.fit)).collect::<Vec<_>>()
+        };
+        let best = |vram, ram| ranked(vram, ram)[0].clone();
+        assert_eq!(best(0, 8), ("Qwen3.5 4B".into(), Fit::Slow), "a laptop without a card");
+        assert_eq!(best(6, 16), ("Qwen3.5 4B".into(), Fit::Great));
+        assert_eq!(best(8, 16), ("Qwen3.5 9B".into(), Fit::Great));
+        assert_eq!(best(12, 32), ("Ministral 3 14B".into(), Fit::Great));
+        assert_eq!(best(16, 32), ("GPT-OSS 20B".into(), Fit::Great));
+        assert_eq!(best(24, 64), ("Qwen3.8 27B".into(), Fit::Great));
+        // Macs give two thirds of their memory to the GPU.
+        assert_eq!(best(64 * 2 / 3, 64), ("Qwen4 35B-A3B".into(), Fit::Great));
+        let big_mac = ranked(128 * 2 / 3, 128);
+        assert!(big_mac.contains(&("GPT-OSS 120B".into(), Fit::Great)), "{big_mac:?}");
+
+        let small = ranked(6, 16);
+        assert!(small.iter().skip_while(|(_, f)| *f != Fit::WontFit).all(|(_, f)| *f == Fit::WontFit), "{small:?}");
+        assert_eq!(small[1], ("Gemma 4 E4B Instruct".into(), Fit::Slow));
     }
 
     #[test]

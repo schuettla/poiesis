@@ -54,252 +54,192 @@ pub fn estimate_speed(size_mb: u64, fit: Fit) -> String {
     .to_string()
 }
 
-/// The curated "recommended" overlay for the consumer persona (D-5). Small,
-/// broadly-capable instruct models with widely-mirrored GGUF builds.
+fn hf_url(repo: &str, file: &str) -> String {
+    format!("https://huggingface.co/{repo}/resolve/main/{file}?download=true")
+}
+
+/// The curated "recommended" overlay for the consumer persona (D-5), strongest
+/// first: on a machine where several run great, the first of them is the pick
+/// (`rank_for_machine`). Sizes are MiB as Hugging Face lists them, and every
+/// architecture here is one the pinned engine build knows.
 pub fn recommended_catalog() -> Vec<CatalogModel> {
-    fn hf_url(repo: &str, file: &str) -> String {
-        format!("https://huggingface.co/{repo}/resolve/main/{file}?download=true")
+    /// `file` and `eyes` (the vision file) are a name in `repo` and its size in MB.
+    fn model(
+        id: &str,
+        name: &str,
+        description: &str,
+        quant: &str,
+        repo: &str,
+        file: (&str, u64),
+        eyes: Option<(&str, u64)>,
+        license: &str,
+    ) -> CatalogModel {
+        CatalogModel {
+            id: format!("curated:{id}"),
+            name: name.into(),
+            description: description.into(),
+            quant: quant.into(),
+            size_mb: file.1,
+            vision: eyes.is_some(),
+            mmproj_url: eyes.map(|(f, _)| hf_url(repo, f)),
+            mmproj_mb: eyes.map_or(0, |(_, mb)| mb),
+            url: hf_url(repo, file.0),
+            source: "curated".into(),
+            license: Some(license.into()),
+        }
     }
     vec![
-        CatalogModel {
-            id: "curated:llama-3.2-3b-q4".into(),
-            name: "Llama 3.2 3B Instruct".into(),
-            description: "Fast, capable, and small — a great first model for most PCs.".into(),
-            quant: "Q4_K_M".into(),
-            size_mb: 2020,
-            vision: false,
-            mmproj_url: None,
-            mmproj_mb: 0,
-            url: hf_url(
-                "bartowski/Llama-3.2-3B-Instruct-GGUF",
-                "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
-            ),
-            source: "curated".into(),
-            license: Some("Llama 3.2 Community".into()),
-        },
-        CatalogModel {
-            id: "curated:qwen2.5-7b-q4".into(),
-            name: "Qwen 2.5 7B Instruct".into(),
-            description: "Stronger reasoning and coding; needs a bit more memory.".into(),
-            quant: "Q4_K_M".into(),
-            size_mb: 4680,
-            vision: false,
-            mmproj_url: None,
-            mmproj_mb: 0,
-            url: hf_url(
-                "bartowski/Qwen2.5-7B-Instruct-GGUF",
-                "Qwen2.5-7B-Instruct-Q4_K_M.gguf",
-            ),
-            source: "curated".into(),
-            license: Some("Apache-2.0".into()),
-        },
-        CatalogModel {
-            id: "curated:llama-3.1-8b-q4".into(),
-            name: "Llama 3.1 8B Instruct".into(),
-            description: "A well-rounded general assistant for capable machines.".into(),
-            quant: "Q4_K_M".into(),
-            size_mb: 4920,
-            vision: false,
-            mmproj_url: None,
-            mmproj_mb: 0,
-            url: hf_url(
-                "bartowski/Meta-Llama-3.1-8B-Instruct-GGUF",
-                "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
-            ),
-            source: "curated".into(),
-            license: Some("Llama 3.1 Community".into()),
-        },
-        CatalogModel {
-            id: "curated:gemma-3-4b-q4".into(),
-            name: "Gemma 3 4B Instruct".into(),
-            description: "Google's latest small model — quick and efficient for everyday chat.".into(),
-            quant: "Q4_K_M".into(),
-            size_mb: 2549,
-            vision: true,
-            mmproj_url: Some(hf_url(
-                "bartowski/google_gemma-3-4b-it-GGUF",
-                "mmproj-google_gemma-3-4b-it-f16.gguf",
-            )),
-            mmproj_mb: 811,
-            url: hf_url(
-                "bartowski/google_gemma-3-4b-it-GGUF",
-                "google_gemma-3-4b-it-Q4_K_M.gguf",
-            ),
-            source: "curated".into(),
-            license: Some("Gemma".into()),
-        },
-        CatalogModel {
-            id: "curated:qwen3-8b-q4".into(),
-            name: "Qwen3 8B".into(),
-            description: "Alibaba's newest generation; sharper reasoning than Qwen 2.5 at a similar size.".into(),
-            quant: "Q4_K_M".into(),
-            size_mb: 5151,
-            vision: false,
-            mmproj_url: None,
-            mmproj_mb: 0,
-            url: hf_url(
-                "bartowski/Qwen_Qwen3-8B-GGUF",
-                "Qwen_Qwen3-8B-Q4_K_M.gguf",
-            ),
-            source: "curated".into(),
-            license: Some("Apache-2.0".into()),
-        },
-        CatalogModel {
-            id: "curated:gemma-3-12b-q4".into(),
-            name: "Gemma 3 12B Instruct".into(),
-            description: "A step up in quality from the 4B — still comfortable on mid-range GPUs.".into(),
-            quant: "Q4_K_M".into(),
-            size_mb: 7475,
-            vision: true,
-            mmproj_url: Some(hf_url(
-                "bartowski/google_gemma-3-12b-it-GGUF",
-                "mmproj-google_gemma-3-12b-it-f16.gguf",
-            )),
-            mmproj_mb: 814,
-            url: hf_url(
-                "bartowski/google_gemma-3-12b-it-GGUF",
-                "google_gemma-3-12b-it-Q4_K_M.gguf",
-            ),
-            source: "curated".into(),
-            license: Some("Gemma".into()),
-        },
-        CatalogModel {
-            id: "curated:qwen3-14b-q4".into(),
-            name: "Qwen3 14B".into(),
-            description: "Strong reasoning and long-context handling for capable machines.".into(),
-            quant: "Q4_K_M".into(),
-            size_mb: 9216,
-            vision: false,
-            mmproj_url: None,
-            mmproj_mb: 0,
-            url: hf_url(
-                "bartowski/Qwen_Qwen3-14B-GGUF",
-                "Qwen_Qwen3-14B-Q4_K_M.gguf",
-            ),
-            source: "curated".into(),
-            license: Some("Apache-2.0".into()),
-        },
-        CatalogModel {
-            id: "curated:gpt-oss-20b-q4".into(),
-            name: "GPT-OSS 20B".into(),
-            description: "OpenAI's first open-weight model — a mixture-of-experts tuned for reasoning and agentic tasks.".into(),
-            quant: "Q4_K_M".into(),
-            size_mb: 11776,
-            vision: false,
-            mmproj_url: None,
-            mmproj_mb: 0,
-            url: hf_url(
-                "unsloth/gpt-oss-20b-GGUF",
-                "gpt-oss-20b-Q4_K_M.gguf",
-            ),
-            source: "curated".into(),
-            license: Some("Apache-2.0".into()),
-        },
-        CatalogModel {
-            id: "curated:muse-glimmer-30b-q4".into(),
-            name: "Muse Glimmer 30B".into(),
-            description: "Meta Superintelligence Lab's newest agentic model — reasoning, tool use, and multimodal understanding in one 30B checkpoint. Released days ago; still largely unproven.".into(),
-            quant: "UD-Q4_K_XL".into(),
-            size_mb: 16282,
-            vision: true,
-            mmproj_url: Some(hf_url(
-                "unsloth/Muse-Glimmer-30B-GGUF",
-                "mmproj-Muse-Glimmer-30B-Q8_0.gguf",
-            )),
-            mmproj_mb: 1956,
-            url: hf_url(
-                "unsloth/Muse-Glimmer-30B-GGUF",
-                "Muse-Glimmer-30B-UD-Q4_K_XL.gguf",
-            ),
-            source: "curated".into(),
-            license: Some("Apache-2.0".into()),
-        },
-        CatalogModel {
-            id: "curated:gemma-3-27b-q4".into(),
-            name: "Gemma 3 27B Instruct".into(),
-            description: "Google's largest widely-run Gemma — near-flagship quality; needs a high-VRAM GPU.".into(),
-            quant: "Q4_K_M".into(),
-            size_mb: 16947,
-            vision: true,
-            mmproj_url: Some(hf_url(
-                "bartowski/google_gemma-3-27b-it-GGUF",
-                "mmproj-google_gemma-3-27b-it-f16.gguf",
-            )),
-            mmproj_mb: 818,
-            url: hf_url(
-                "bartowski/google_gemma-3-27b-it-GGUF",
-                "google_gemma-3-27b-it-Q4_K_M.gguf",
-            ),
-            source: "curated".into(),
-            license: Some("Gemma".into()),
-        },
-        CatalogModel {
-            id: "curated:gemma-4-26b-a4b-q4".into(),
-            name: "Gemma 4 26B-A4B Instruct".into(),
-            description: "Google's newest generation, mixture-of-experts — flagship quality with lighter compute per token.".into(),
-            quant: "Q4_K_M".into(),
-            size_mb: 17408,
-            vision: true,
-            mmproj_url: Some(hf_url(
-                "bartowski/google_gemma-4-26B-A4B-it-GGUF",
-                "mmproj-google_gemma-4-26B-A4B-it-f16.gguf",
-            )),
-            mmproj_mb: 1137,
-            url: hf_url(
-                "bartowski/google_gemma-4-26B-A4B-it-GGUF",
-                "google_gemma-4-26B-A4B-it-Q4_K_M.gguf",
-            ),
-            source: "curated".into(),
-            license: Some("Gemma".into()),
-        },
-        CatalogModel {
-            id: "curated:qwen3.6-27b-q4".into(),
-            name: "Qwen3.6 27B".into(),
-            description: "Alibaba's latest release; their strongest mid-size model to date.".into(),
-            quant: "Q4_K_M".into(),
-            size_mb: 18432,
-            vision: true,
-            mmproj_url: Some(hf_url(
-                "bartowski/Qwen_Qwen3.6-27B-GGUF",
-                "mmproj-Qwen_Qwen3.6-27B-f16.gguf",
-            )),
-            mmproj_mb: 884,
-            url: hf_url(
-                "bartowski/Qwen_Qwen3.6-27B-GGUF",
-                "Qwen_Qwen3.6-27B-Q4_K_M.gguf",
-            ),
-            source: "curated".into(),
-            license: Some("Apache-2.0".into()),
-        },
-        CatalogModel {
-            id: "curated:qwen3-32b-q4".into(),
-            name: "Qwen3 32B".into(),
-            description: "The largest Qwen3 in this catalog — top-tier reasoning for high-VRAM machines.".into(),
-            quant: "Q4_K_M".into(),
-            size_mb: 20234,
-            vision: false,
-            mmproj_url: None,
-            mmproj_mb: 0,
-            url: hf_url(
-                "bartowski/Qwen_Qwen3-32B-GGUF",
-                "Qwen_Qwen3-32B-Q4_K_M.gguf",
-            ),
-            source: "curated".into(),
-            license: Some("Apache-2.0".into()),
-        },
+        model(
+            "qwen4-35b-a3b-q4",
+            "Qwen4 35B-A3B",
+            "Alibaba's newest, for a 48 GB card or a 64 GB Mac.",
+            "Q4_K_M",
+            "lmstudio-community/Qwen4-35B-A3B-GGUF",
+            ("Qwen4-35B-A3B-Q4_K_M.gguf", 34407),
+            Some(("mmproj-Qwen4-35B-A3B-BF16.gguf", 861)),
+            "Apache-2.0",
+        ),
+        model(
+            "gpt-oss-120b-mxfp4",
+            "GPT-OSS 120B",
+            "OpenAI's large one, for a 96 GB card or a 128 GB Mac.",
+            "MXFP4",
+            "ggml-org/gpt-oss-120b-GGUF",
+            ("gpt-oss-120b-MXFP4.gguf", 60451),
+            None,
+            "Apache-2.0",
+        ),
+        model(
+            "qwen3.8-27b-q4",
+            "Qwen3.8 27B",
+            "Strong all-rounder for a 24 GB card.",
+            "UD-Q4_K_M",
+            "unsloth/Qwen3.8-27B-GGUF",
+            ("Qwen3.8-27B-UD-Q4_K_M.gguf", 15797),
+            Some(("mmproj-F16.gguf", 885)),
+            "Apache-2.0",
+        ),
+        model(
+            "gemma-4-26b-a4b-q4",
+            "Gemma 4 26B-A4B Instruct",
+            "High quality from Google, quick for its size.",
+            "Q4_K_M",
+            "bartowski/google_gemma-4-26B-A4B-it-GGUF",
+            ("google_gemma-4-26B-A4B-it-Q4_K_M.gguf", 16245),
+            Some(("mmproj-google_gemma-4-26B-A4B-it-f16.gguf", 1137)),
+            "Apache-2.0",
+        ),
+        model(
+            "glm-4.7-flash-q4",
+            "GLM 4.7 Flash",
+            "Z.ai's small model, good at coding and tools.",
+            "Q4_K_M",
+            "unsloth/GLM-4.7-Flash-GGUF",
+            ("GLM-4.7-Flash-Q4_K_M.gguf", 17464),
+            None,
+            "MIT",
+        ),
+        model(
+            "muse-glimmer-1.5-30b-q4",
+            "Muse Glimmer 1.5 30B",
+            "Meta's open model for reasoning, tools and images.",
+            "UD-Q4_K_XL",
+            "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+            ("Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf", 14960),
+            Some(("mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf", 1960)),
+            "Apache-2.0",
+        ),
+        model(
+            "devstral-small-2-24b-q4",
+            "Devstral Small 2 24B",
+            "Mistral's coding model, for work with tools.",
+            "Q4_K_M",
+            "unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF",
+            ("Devstral-Small-2-24B-Instruct-2512-Q4_K_M.gguf", 13670),
+            Some(("mmproj-F16.gguf", 837)),
+            "Apache-2.0",
+        ),
+        model(
+            "gpt-oss-20b-q4",
+            "GPT-OSS 20B",
+            "OpenAI's smaller one, for a 16 GB card.",
+            "Q4_K_M",
+            "unsloth/gpt-oss-20b-GGUF",
+            ("gpt-oss-20b-Q4_K_M.gguf", 11086),
+            None,
+            "Apache-2.0",
+        ),
+        model(
+            "ministral-3-14b-q4",
+            "Ministral 3 14B",
+            "Mistral's everyday model for a 12 GB card.",
+            "Q4_K_M",
+            "unsloth/Ministral-3-14B-Instruct-2512-GGUF",
+            ("Ministral-3-14B-Instruct-2512-Q4_K_M.gguf", 7857),
+            Some(("mmproj-F16.gguf", 837)),
+            "Apache-2.0",
+        ),
+        model(
+            "qwen3.5-9b-q4",
+            "Qwen3.5 9B",
+            "Good reasoning for its size; made for an 8 GB card.",
+            "Q4_K_M",
+            "unsloth/Qwen3.5-9B-GGUF",
+            ("Qwen3.5-9B-Q4_K_M.gguf", 5417),
+            Some(("mmproj-F16.gguf", 876)),
+            "Apache-2.0",
+        ),
+        model(
+            "gemma-4-e4b-q4",
+            "Gemma 4 E4B Instruct",
+            "Google's model for laptops, quick in everyday chat.",
+            "Q4_K_M",
+            "unsloth/gemma-4-E4B-it-GGUF",
+            ("gemma-4-E4B-it-Q4_K_M.gguf", 4747),
+            Some(("mmproj-F16.gguf", 944)),
+            "Apache-2.0",
+        ),
+        model(
+            "qwen3.5-4b-q4",
+            "Qwen3.5 4B",
+            "Small and quick. The one for modest PCs.",
+            "Q4_K_M",
+            "unsloth/Qwen3.5-4B-GGUF",
+            ("Qwen3.5-4B-Q4_K_M.gguf", 2614),
+            Some(("mmproj-F16.gguf", 641)),
+            "Apache-2.0",
+        ),
     ]
+}
+
+/// `EYE-10`: models that were recommended once and can see: the model's file, then its
+/// repo, vision file and that file's size in MB. No longer offered, but a library that
+/// has one from before vision files came with the download can still fetch its own.
+const RETIRED_EYES: [(&str, &str, &str, u64); 5] = [
+    ("google_gemma-3-4b-it-Q4_K_M.gguf", "bartowski/google_gemma-3-4b-it-GGUF", "mmproj-google_gemma-3-4b-it-f16.gguf", 811),
+    ("google_gemma-3-12b-it-Q4_K_M.gguf", "bartowski/google_gemma-3-12b-it-GGUF", "mmproj-google_gemma-3-12b-it-f16.gguf", 814),
+    ("google_gemma-3-27b-it-Q4_K_M.gguf", "bartowski/google_gemma-3-27b-it-GGUF", "mmproj-google_gemma-3-27b-it-f16.gguf", 818),
+    ("Muse-Glimmer-30B-UD-Q4_K_XL.gguf", "unsloth/Muse-Glimmer-30B-GGUF", "mmproj-Muse-Glimmer-30B-Q8_0.gguf", 1956),
+    ("Qwen_Qwen3.6-27B-Q4_K_M.gguf", "bartowski/Qwen_Qwen3.6-27B-GGUF", "mmproj-Qwen_Qwen3.6-27B-f16.gguf", 884),
+];
+
+/// The vision file and its size of a retired model, by the model's file name.
+pub fn retired_vision_file(file: &str) -> Option<(String, u64)> {
+    RETIRED_EYES.iter().find(|(f, ..)| *f == file).map(|(_, repo, eyes, mb)| (hf_url(repo, eyes), *mb))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// `EYE-10`: the six curated models that can see come with their vision file, and
+    /// `EYE-10`: the curated models that can see come with their vision file, and
     /// "sees" means exactly that there is one.
     #[test]
     fn curated_models_that_see_bring_their_vision_file() {
         let catalog = recommended_catalog();
+        let mut ids = std::collections::HashSet::new();
         for m in &catalog {
+            assert!(ids.insert(m.id.clone()), "{} twice", m.id);
             assert_eq!(m.vision, m.mmproj_url.is_some(), "{}", m.id);
             assert_eq!(m.vision, m.mmproj_mb > 0, "{}", m.id);
             if let Some(eyes) = &m.mmproj_url {
@@ -307,7 +247,6 @@ mod tests {
                 assert!(eyes.starts_with(repo) && eyes.contains("mmproj"), "{}", m.id);
             }
         }
-        let seeing: Vec<&str> = catalog.iter().filter(|m| m.vision).map(|m| m.id.as_str()).collect();
-        assert_eq!(seeing.len(), 6, "{seeing:?}");
+        assert!(catalog.iter().any(|m| m.vision) && catalog.iter().any(|m| !m.vision));
     }
 }

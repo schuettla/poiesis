@@ -6,4 +6,4 @@ pub mod catalog;
 pub mod huggingface;
 pub mod github;
 
-pub use catalog::recommended_catalog;
+pub use catalog::{recommended_catalog, retired_vision_file};

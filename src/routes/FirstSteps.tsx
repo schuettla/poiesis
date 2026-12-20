@@ -142,7 +142,7 @@ export default function FirstSteps() {
               <ul className="fs-needs">
                 <li>An internet connection, only for the download.</li>
                 <li>{pick ? `About ${sizeLabel(downloadMb(pick))} of free disk space.` : "Some free disk space."}</li>
-                <li>A few minutes. It depends on your connection.</li>
+                <li>Time for the download: a few minutes, or an hour for a big model on a slow connection.</li>
                 <li>Nothing else. No account, no key, no payment.</li>
               </ul>
 

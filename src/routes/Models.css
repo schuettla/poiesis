@@ -729,7 +729,7 @@
   white-space: nowrap;
 }
 .catalog-size {
-  width: 64px;
+  min-width: 64px;
   text-align: right;
   flex: none;
 }

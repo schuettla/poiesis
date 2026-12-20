@@ -183,13 +183,18 @@ fn detect_nvidia() -> Vec<GpuInfo> {
         .collect()
 }
 
-/// Fallback GPU probe via Windows CIM/WMI. Note: `AdapterRAM` is a uint32 and
-/// saturates at ~4 GB, so VRAM here is a lower bound for large cards — accurate
-/// VRAM for NVIDIA comes from `detect_nvidia`.
+/// GPU probe via Windows CIM/WMI. Its `AdapterRAM` is a uint32 and stops at 4 GB,
+/// so the size comes from the display driver's 64-bit registry value where there is
+/// one, matched by the adapter's name. `AdapterRAM` is the fallback.
 #[cfg(target_os = "windows")]
 fn detect_gpus_system(_ram_mb: u64) -> Vec<GpuInfo> {
-    let script = "Get-CimInstance Win32_VideoController | \
-        Select-Object Name, AdapterRAM, DriverVersion | ConvertTo-Json -Compress";
+    let script = "$mem = @{}; \
+        Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' -ErrorAction SilentlyContinue | \
+        ForEach-Object { $v = $_.'HardwareInformation.qwMemorySize'; \
+            if ($_.DriverDesc -and $v -is [long] -and $v -gt $mem[$_.DriverDesc]) { $mem[$_.DriverDesc] = $v } }; \
+        Get-CimInstance Win32_VideoController | \
+        Select-Object Name, DriverVersion, @{ n = 'AdapterRAM'; e = { if ($mem[$_.Name]) { $mem[$_.Name] } else { $_.AdapterRAM } } } | \
+        ConvertTo-Json -Compress";
     use std::os::windows::process::CommandExt;
     let out = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
@@ -309,8 +314,15 @@ fn merge_gpus(nvidia: Vec<GpuInfo>, system: Vec<GpuInfo>) -> Vec<GpuInfo> {
             result.push(g);
         }
     }
-    // Discrete (known vendor) first, integrated/unknown last.
-    result.sort_by_key(|g| matches!(g.vendor, GpuVendor::Unknown | GpuVendor::Intel));
+    // Discrete (known vendor) first, integrated/unknown last, and the bigger card of a
+    // vendor ahead of the graphics built into its CPU.
+    result.sort_by_key(|g| {
+        (
+            matches!(g.vendor, GpuVendor::Unknown | GpuVendor::Intel),
+            g.vendor != GpuVendor::Nvidia,
+            std::cmp::Reverse(g.vram_mb.unwrap_or(0)),
+        )
+    });
     result
 }
 
@@ -380,6 +392,33 @@ mod tests {
             ram_mb: 32768,
             gpus: merged,
         }).backend, crate::runtime::manifest::Backend::Vulkan);
+    }
+
+    /// A Ryzen with a Radeon card has two AMD GPUs, and Windows may name the small one first.
+    #[test]
+    fn the_card_goes_before_the_graphics_in_the_cpu() {
+        let gpu = |vendor, name: &str, mb| GpuInfo { vendor, name: name.into(), vram_mb: Some(mb), driver_version: None };
+        let merged = merge_gpus(
+            Vec::new(),
+            vec![gpu(GpuVendor::Amd, "AMD Radeon(TM) Graphics", 512), gpu(GpuVendor::Amd, "AMD Radeon RX 7900 XTX", 24560)],
+        );
+        assert_eq!(merged[0].vram_mb, Some(24560));
+
+        let mixed = merge_gpus(
+            vec![gpu(GpuVendor::Nvidia, "GeForce RTX 4060", 8188)],
+            vec![gpu(GpuVendor::Amd, "AMD Radeon(TM) Graphics", 16384)],
+        );
+        assert_eq!(mixed[0].vendor, GpuVendor::Nvidia, "shared memory set aside for the CPU's graphics is not a bigger card");
+    }
+
+    /// The adapter list alone, without `nvidia-smi`: no card may stop at WMI's 4 GB.
+    #[cfg(windows)]
+    #[test]
+    fn windows_reports_the_whole_card() {
+        for g in detect_gpus_system(0) {
+            println!("{g:?}");
+            assert_ne!(g.vram_mb, Some(4095), "{} is cut off at 4 GB", g.name);
+        }
     }
 
     #[test]

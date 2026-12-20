@@ -16,7 +16,7 @@ import { useAppStore } from "../lib/store";
 import type { Model } from "../lib/types";
 import { isMediaModel, isChatModel, favoriteTabOf, type FavoriteTab } from "../lib/modelPrefs";
 import { classifyModelLink, noGgufMessage } from "../lib/addLink";
-import { cardSize, downloadMb } from "../lib/firstSteps";
+import { cardSize, downloadMb, sizeLabel } from "../lib/firstSteps";
 import {
   CatalogRow,
   FavoritesSection,
@@ -751,7 +751,11 @@ function FirstRun({
   );
 }
 
-/** Door 1 on the Chat tab: the curated GGUF catalog with fit badges. */
+/** How many models the Recommended door leads with. */
+const BEST = 3;
+
+/** Door 1 on the Chat tab: the curated GGUF catalog with fit badges. It arrives
+ * best for this PC first; the first few show, the rest on request. */
 function RecommendedChat({
   catalog,
   onAdded,
@@ -765,6 +769,10 @@ function RecommendedChat({
   const progress = useAppStore((s) => s.modelDownloads);
   const downloadCatalogModel = useAppStore((s) => s.downloadCatalogModel);
   const have = new Set(libraryModels.map((m) => m.path.split(/[\\/]/).pop()));
+  const [all, setAll] = useState(false);
+  const best = catalog.filter((e) => e.fit !== "wont-fit").slice(0, BEST);
+  // A download that is running stays in sight.
+  const shown = all ? catalog : catalog.filter((e) => best.includes(e) || progress[e.id] !== undefined);
 
   async function download(entry: CatalogEntry) {
     try {
@@ -776,30 +784,45 @@ function RecommendedChat({
   }
 
   return (
-    <div className="model-rows catalog-list">
-      {catalog.map((entry) => {
-        const prog = progress[entry.id];
-        const state: CatalogState = have.has(filenameOf(entry.url))
-          ? "owned"
-          : prog === undefined
-            ? "idle"
-            : prog;
-        return (
-          <CatalogRow
-            key={entry.id}
-            name={entry.name}
-            description={entry.description}
-            chips={entry.vision ? ["Sees images"] : []}
-            fit={entry.fit}
-            fitLabel={FIT_LABEL[entry.fit]}
-            size={cardSize(entry)}
-            details={[entry.quant, entry.speed, entry.license ?? ""]}
-            state={state}
-            onDownload={() => download(entry)}
-          />
-        );
-      })}
-    </div>
+    <>
+      {best.length === 0 && catalog.length > 0 && (
+        <p className="add-help">None of these fit this PC. An online account works on any computer.</p>
+      )}
+      <div className="model-rows catalog-list">
+        {shown.map((entry) => {
+          const prog = progress[entry.id];
+          const state: CatalogState = have.has(filenameOf(entry.url))
+            ? "owned"
+            : prog === undefined
+              ? "idle"
+              : prog;
+          return (
+            <CatalogRow
+              key={entry.id}
+              name={entry.name}
+              description={entry.description}
+              chips={entry.vision ? ["Sees images"] : []}
+              fit={entry.fit}
+              fitLabel={FIT_LABEL[entry.fit]}
+              size={sizeLabel(downloadMb(entry))}
+              details={[
+                entry.quant,
+                entry.speed,
+                entry.mmproj_mb ? `${sizeLabel(entry.mmproj_mb)} of it to see images` : "",
+                entry.license ?? "",
+              ]}
+              state={state}
+              onDownload={() => download(entry)}
+            />
+          );
+        })}
+      </div>
+      {catalog.length > best.length && (
+        <button className="link-button" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+          {all ? "Show fewer" : `Show all ${catalog.length} models`}
+        </button>
+      )}
+    </>
   );
 }
 
