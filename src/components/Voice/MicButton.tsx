@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { inTauri, voiceCatalog, voiceDownload, voiceSettings, voiceStatus, voiceTranscribe } from "../../lib/api";
 import { VoiceAudio, MicError } from "../../lib/voice/audio";
 import { Dictation } from "../../lib/voice/dictation";
+import { BAR_HAS_MIC, closeVoiceBar } from "../../lib/voice/controller";
+import { useAppStore } from "../../lib/store";
 import { MicIcon } from "../Icons/Icons";
 import "./MicButton.css";
 
@@ -32,6 +34,7 @@ export default function MicButton({
   const [phase, setPhase] = useState<Phase>("idle");
   const [setup, setSetup] = useState<Setup>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const barOpen = useAppStore((s) => s.voiceBarOpen);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const dictation = useRef<Dictation | null>(null);
   const pressedAt = useRef(0);
@@ -60,11 +63,20 @@ export default function MicButton({
     };
   }, [phase, cancel]);
   useEffect(() => cancel, [cancel]);
+  // The voice control bar has the mic while it is open (`VC-UI-7`).
+  useEffect(() => {
+    if (barOpen) cancel();
+    else setNotice((n) => (n === BAR_HAS_MIC ? null : n));
+  }, [barOpen, cancel]);
 
   async function begin(): Promise<boolean> {
     setNotice(null);
     if (!inTauri()) {
       setNotice("Voice works in the desktop app.");
+      return false;
+    }
+    if (barOpen) {
+      setNotice(BAR_HAS_MIC);
       return false;
     }
     const status = await voiceStatus();
@@ -175,6 +187,11 @@ export default function MicButton({
             <span>Downloading{setup.percent !== null ? ` ${setup.percent}%` : "…"}</span>
           )}
           {!setup && notice && <span>{notice}</span>}
+          {!setup && notice === BAR_HAS_MIC && (
+            <button className="mic-pop-btn" onClick={() => void closeVoiceBar()}>
+              Close the bar
+            </button>
+          )}
           {setup?.kind !== "downloading" && (
             <button
               className="mic-pop-close"

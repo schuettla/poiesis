@@ -44,6 +44,8 @@ pub enum Requirement {
     DesktopSystem,
     /// The desktop driver is installed (`CU-3`).
     DesktopDriver,
+    /// The hearing model is downloaded (`VC-UI-4`).
+    Hearing,
     /// macOS allows Poiesis this (`CU-18`). Only listed on a Mac.
     MacPermission(Permission),
 }
@@ -172,6 +174,24 @@ pub const REGISTRY: &[Experiment] = &[
         default_on: false,
         graduation: "Used in 20 chats over a month, in at least 5 different apps, with no action that landed in the wrong window and no guard that you had to work around.",
     },
+    Experiment {
+        id: "voice-control",
+        title: "Voice control",
+        summary: "Press a shortcut in any app and say what you want. I do it there.",
+        what_changes: &[
+            "Ctrl+Alt+Space opens a small bar on top of your apps, with the microphone on. Close it and the microphone is off",
+            "What you say is turned into text on this computer. The text, and what I read in a window, go to your chat model, which may be a cloud model",
+            "If you pick Live on the Voice page, your voice and pictures of the window go to Google through OpenRouter instead, and you pay for each minute. It asks you first",
+            "Opening the bar lets me use your desktop in that chat. I still ask before I use a new app, and before I send, pay or delete. For those three I take a click, not a spoken yes",
+            "Say stop, press Escape twice or press the shortcut again to stop me",
+            "A phone you allow in the Remote tab can do the same from afar. It sees pictures of the window I work in",
+        ],
+        records: "How long each command took, in Activity. Each opening of the bar is a chat in your list.",
+        requires: &[Requirement::Experiment("desktop"), Requirement::Hearing],
+        stage: Stage::Early,
+        default_on: false,
+        graduation: "Used on 20 days, half of the commands start within 2 seconds, and no command acted in the wrong window.",
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Experiment> {
@@ -213,13 +233,14 @@ pub fn in_workspace(db: &Db, conv: &crate::db::Conversation) -> bool {
 pub struct Facts {
     pub decision_model: bool,
     pub vision: bool,
+    pub hearing: bool,
 }
 
 /// One requirement, as the card shows it.
 #[derive(Debug, Clone, Serialize)]
 pub struct RequirementView {
     /// `decision-model` | `vision` | `provider` | `experiment` | `mail-account` | `evidence` |
-    /// `desktop-system` | `desktop-driver` | `mac-accessibility` | `mac-screen`
+    /// `desktop-system` | `desktop-driver` | `mac-accessibility` | `mac-screen` | `hearing`
     pub kind: &'static str,
     pub label: String,
     pub met: bool,
@@ -275,6 +296,12 @@ fn requirement_view(registry: &[Experiment], db: &Db, facts: Facts, req: Require
             fix_view: None,
         },
         Requirement::MacPermission(p) => permission_view(p, crate::mac_permissions::granted(p)),
+        Requirement::Hearing => RequirementView {
+            kind: "hearing",
+            label: "My hearing".into(),
+            met: facts.hearing,
+            fix_view: Some("voice"),
+        },
     }
 }
 
@@ -309,7 +336,7 @@ pub struct ExperimentView {
     /// Not seen on the Experiments screen yet (the tab's dot).
     pub is_new: bool,
     /// What this computer can't do here, said under the summary.
-    pub note: Option<&'static str>,
+    pub note: Option<String>,
 }
 
 const SEEN_KEY: &str = "experiments.seen";
@@ -345,7 +372,7 @@ fn list_in(registry: &[Experiment], db: &Db, facts: Facts) -> Vec<ExperimentView
                 can_turn_on: requires.iter().all(|r| r.met),
                 requires,
                 is_new: !seen.iter().any(|s| s == e.id),
-                note: (e.id == "desktop" && crate::agent::desktop::wayland()).then_some(WAYLAND_NOTE),
+                note: (e.id == "desktop" && crate::agent::desktop::wayland()).then(|| WAYLAND_NOTE.to_string()),
             }
         })
         .collect()
@@ -444,7 +471,19 @@ mod tests {
         ..BASE
     };
     const FIXTURE: &[Experiment] = &[BASE, ON_TOP];
-    const HAVE_MODEL: Facts = Facts { decision_model: true, vision: false };
+    const HAVE_MODEL: Facts = Facts { decision_model: true, vision: false, hearing: false };
+
+    #[test]
+    fn voice_control_needs_the_desktop_and_my_hearing() {
+        let db = Db::open_in_memory().unwrap();
+        let deaf = set(&db, "voice-control", true, Facts::default()).unwrap_err();
+        assert!(deaf.starts_with("Voice control needs: "), "{deaf}");
+        db.set_setting(&setting_key("desktop"), "on").unwrap();
+        let deaf = set(&db, "voice-control", true, Facts::default()).unwrap_err();
+        assert_eq!(deaf, "Voice control needs: my hearing.");
+        set(&db, "voice-control", true, Facts { hearing: true, ..Default::default() }).unwrap();
+        assert!(is_on(&db, "voice-control"));
+    }
 
     #[test]
     fn the_workspace_experiment_is_registered_and_off_by_default() {
@@ -568,7 +607,7 @@ mod tests {
         assert_eq!(exp.requires, &[Requirement::DecisionModel]);
         assert!(!is_on(&db, "fast-slow"));
         assert!(set(&db, "fast-slow", true, Facts::default()).is_err());
-        set(&db, "fast-slow", true, Facts { decision_model: true, vision: false }).unwrap();
+        set(&db, "fast-slow", true, Facts { decision_model: true, ..Default::default() }).unwrap();
         assert!(is_on(&db, "fast-slow"));
     }
 

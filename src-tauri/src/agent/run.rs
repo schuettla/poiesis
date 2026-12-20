@@ -804,7 +804,7 @@ impl AgentEventSink {
     pub fn step_error(&self, id: &str, error: &str) {
         self.send(AgentEvent::StepError {
             id: id.to_string(),
-            error: error.to_string(),
+            error: error_line(error).to_string(),
         });
     }
     pub fn file_changed(&self, op: &str, path: &str, undo_token: Option<&str>) {
@@ -940,7 +940,7 @@ impl AgentEventSink {
             text: text.to_string(),
         });
     }
-    fn done(&self) {
+    pub(crate) fn done(&self) {
         self.send(AgentEvent::Done);
     }
     fn cancelled(&self) {
@@ -1624,6 +1624,18 @@ pub fn tool_spec_tokens(db: &Db, mgr: &RuntimeManager, conversation_id: &str, ti
     super::decide::thought::spec_tokens(&registry.specs, &registry.tool_names()) as usize
 }
 
+/// The specs a turn of this chat would be offered, and which of them belong to connected apps.
+pub fn tool_specs_preview(
+    db: &Db,
+    mgr: &RuntimeManager,
+    conversation_id: &str,
+    tier: ModelTier,
+) -> (Vec<serde_json::Value>, std::collections::HashSet<String>) {
+    let registry = ToolRegistry::build(db, mgr, conversation_id, None, true, false, tier);
+    let apps = registry.mcp.keys().cloned().collect();
+    (registry.specs, apps)
+}
+
 /// `AGC-1`/`AGC-3`: which of the loop's own tools this run is offered.
 ///
 /// A child never speaks to the user: it keeps only `compact`, which touches
@@ -1837,6 +1849,10 @@ pub struct RunOptions {
     /// every agent below it inherits. Only the gateway sets it.
     #[serde(default)]
     pub remote: bool,
+    /// `VC-3`: this turn was said to the voice control bar. Skipped by serde, so no window and no
+    /// phone can set it.
+    #[serde(skip)]
+    pub control: Option<crate::voice_control::Control>,
 }
 
 impl RunOptions {
@@ -2220,6 +2236,8 @@ struct TurnCtx<'a> {
     desktop_later: Vec<serde_json::Value>,
     /// `CU-12`: the person said no to it, so this run does not ask again.
     desktop_refused: std::sync::atomic::AtomicBool,
+    /// The last request by part, for the context dialog.
+    context: std::sync::Mutex<Option<super::context_sizes::ContextSizes>>,
 }
 
 /// `HRN-6`: everything that changes from one turn to the next.
@@ -2683,6 +2701,10 @@ async fn run_agent_inner(
     {
         desktop_later = registry.with_desktop_ask(db, read_only);
     }
+    // `VC-12`: a run of voice control may show where a control is, without touching it.
+    if rc.options.control.is_some() && run.parent.is_none() && registry.has_tool("get_window_state") {
+        registry.specs.push(super::desktop::point_spec());
+    }
     // `USE-13` then `USE-4`: match the message against the user's handover rules
     // first, so a handover the user just agreed to is never taken off the menu.
     // Never for a child, a resume, an unattended run or a run with no tools.
@@ -2804,6 +2826,7 @@ async fn run_agent_inner(
         desktop: Default::default(),
         desktop_later,
         desktop_refused: Default::default(),
+        context: Default::default(),
         registry,
         mcp_pool: Default::default(),
         extra_read_roots: Default::default(),
@@ -2962,7 +2985,8 @@ async fn run_agent_inner(
             run_cost(rc.provenance, model_name, run.usage()),
             final_plan,
         );
-        RunOutcome { text, stop_reason: reason, steps: run.steps(), usage: run.usage() }
+        let context = cx.context.lock().unwrap().clone();
+        RunOutcome { text, stop_reason: reason, steps: run.steps(), usage: run.usage(), context }
     };
 
     // `WRK-3`: how this run works, once, before anything is asked of the model.
@@ -2993,6 +3017,8 @@ async fn run_agent_inner(
     if let Some(name) = rc.options.skill.as_deref() {
         cx.preload_skill(&mut st, name, rc.options.skill_args.as_deref()).await;
     }
+    // `VC-9`: the voice control bar's first look at the window in front, the same way.
+    cx.first_look(&mut st).await;
 
     // `HRN-6`: one turn is six named phases. Everything that used to sit inline
     // here now has a name, a signature, and a place for the next feature to go.
@@ -3580,6 +3606,8 @@ fn apply_switch(&self, slug: &str) {
             }
             None => false,
         };
+        let app_tools: std::collections::HashSet<&str> = self.registry.mcp.keys().map(String::as_str).collect();
+        let sizes = super::context_sizes::ContextSizes::measure(&st.messages, tools, &app_tools);
         let mut stalls = 0;
         let outcome = loop {
             let out = drive_turn_adapting(
@@ -3612,6 +3640,15 @@ fn apply_switch(&self, slug: &str) {
         }
         hide_plan(&mut st.messages, planned_pushed);
         self.tell_panel_if_refused().await;
+
+        {
+            let mut context = self.context.lock().unwrap();
+            let mut sizes = super::context_sizes::ContextSizes::follow(context.take(), sizes);
+            if let Some(usage) = outcome.as_ref().ok().and_then(TurnOutcome::usage) {
+                sizes.counted(usage);
+            }
+            *context = Some(sizes);
+        }
 
         // `OBS-1`: charge this turn to the run before branching on how it ended,
         // so a turn that goes on to fail still counts what it spent.
@@ -3962,6 +3999,31 @@ async fn preload_skill(&self, st: &mut RunState, name: &str, args: Option<&str>)
     self.dispatch_batch(st, &[skill_preload_call(name, args)]).await;
 }
 
+
+/// `VC-9`: read the window in front of the person before the first request, so the model does not
+/// spend one on asking for it. Only for an app that already has a yes: "open Spotify" must not ask
+/// about the app that happens to be in front.
+async fn first_look(&self, st: &mut RunState) {
+    let Some(control) = self.rc.options.control.as_ref() else { return };
+    let Some(front) = control.front.as_ref() else { return };
+    if !self.tools_enabled || self.headless || !self.tool_names.iter().any(|n| n == "get_window_state") {
+        return;
+    }
+    // For a phone only its own session's yes counts (`D14`).
+    let allowed = (!control.phone && self.db.has_capability_grant("desktop-app", &front.key).unwrap_or(false))
+        || self.perms.chat_app_allowed(self.conversation_id, &front.key);
+    if !allowed {
+        return;
+    }
+    let look = ToolCallReq {
+        id: format!("call_look_{}", uuid::Uuid::new_v4().simple()),
+        name: "get_window_state".to_string(),
+        arguments: serde_json::json!({ "pid": front.pid, "window_id": front.window_id }).to_string(),
+    };
+    // The run has read nothing yet, and the step says which app it looks at.
+    self.desktop.lock().await.names.insert(front.pid, front.app.clone());
+    self.dispatch_batch(st, &[look]).await;
+}
 
 /// **dispatch** and **record** — run a turn's tool calls, then write down what
 /// each one did: the transcript the model sees next turn, the reliability stat,
@@ -5097,6 +5159,11 @@ async fn dispatch_unscrubbed(
     if name == super::desktop::ASK_TOOL && !self.desktop_later.is_empty() {
         return self.ask_desktop(call_id).await;
     }
+    // `VC-12`: a ring around a control. It touches nothing, so it has no gate of its own; the
+    // guards of a click are inside.
+    if name == super::desktop::POINT_TOOL && registry.has_tool(name) {
+        return self.point_out(call_id, args).await;
+    }
     // `TEAM-15`: the board's one tool belongs to the run and to the team it is in, not to a toolset:
     // the table only has it when the team's lines let this run post to someone.
     if name == "post" && registry.has_tool("post") {
@@ -5312,10 +5379,19 @@ impl TurnCtx<'_> {
             call_id,
             headless: self.headless,
             remote: self.rc.remote,
+            phone: self.rc.options.control.as_ref().is_some_and(|c| c.phone),
             on: super::desktop::switched_on(self.db, self.conversation_id),
             own: std::process::id(),
             patience: super::desktop::PATIENCE,
+            front: self.rc.options.control.as_ref().and_then(|_| crate::voice_control::foreground_window()),
+            quick: self.rc.options.control.is_some(),
         }
+    }
+
+    /// Where this run's desktop driver is: the voice control bar keeps one from command to
+    /// command (`VC-9`), any other run has its own.
+    fn drivers(&self) -> &McpPool {
+        self.rc.options.control.as_ref().map_or(&self.mcp_pool, |c| c.driver.pool())
     }
 
     /// Let another chat have the desktop while this run waits for the person. The driver goes
@@ -5324,7 +5400,7 @@ impl TurnCtx<'_> {
         if !self.desktop.lock().await.release() {
             return;
         }
-        self.mcp_pool.lock().await.remove(super::desktop::ID);
+        self.drivers().lock().await.remove(super::desktop::ID);
         if let Some(panel) = super::desktop::panel_of(self.conversation_id) {
             super::desktop::publish(self.sink, self.conversation_id, super::desktop::DesktopPanelState { live: false, ..panel });
         }
@@ -5360,10 +5436,26 @@ impl TurnCtx<'_> {
         let env = self.desktop_env(call_id);
         let sees = self.rc.vision && !self.pictures_refused.load(std::sync::atomic::Ordering::Relaxed);
         let runtimes = self.mgr.runtimes_dir();
+        if let Some(clock) = self.rc.options.control.as_ref().and_then(|c| c.clock.as_ref()) {
+            clock.step();
+        }
         let (text, picture) =
-            super::desktop::call(&env, &mut run, &self.mcp_pool, &runtimes, self.data_dir, name, args, sees).await?;
+            super::desktop::call(&env, &mut run, self.drivers(), &runtimes, self.data_dir, name, args, sees).await?;
         *view = picture;
         Ok((text, None))
+    }
+
+    /// `VC-12`: "show me how". A ring on the screen, or for a phone on its picture of the window.
+    async fn point_out(&self, call_id: &str, args: &serde_json::Value) -> Result<(String, Option<String>), String> {
+        use super::desktop;
+        let Some(control) = self.rc.options.control.as_ref() else {
+            return Err("I can only show this from voice control.".to_string());
+        };
+        let mut run = self.desktop.lock().await;
+        let env = self.desktop_env(call_id);
+        let runtimes = self.mgr.runtimes_dir();
+        let said = desktop::show_where(&env, &mut run, &control.screen, self.drivers(), &runtimes, self.data_dir, args).await?;
+        Ok((said, None))
     }
 
     /// `USE-12`: everything a look at a tool call needs from this run.
@@ -6049,6 +6141,8 @@ fn describe(name: &str, args: &serde_json::Value, registry: &ToolRegistry) -> (S
         super::commands::describe_ask(args)
     } else if name == super::desktop::ASK_TOOL && registry.has_tool(name) {
         ("asked to use".to_string(), "your desktop".to_string())
+    } else if name == super::desktop::POINT_TOOL && registry.has_tool(name) {
+        ("showed you".to_string(), super::desktop::pointed(args))
     } else if super::decide::tools::handles(name) {
         ("asked for".to_string(), super::decide::tools::requested(args).join(", "))
     } else if name == "post" && registry.has_tool("post") {
@@ -6088,6 +6182,16 @@ fn summarize(output: &str) -> Option<String> {
         // panics the run. `ellipsize` already appends the ellipsis, and
         // returns the string untouched when it's short enough.
         Some(format!("— {}", crate::media::ellipsize(trimmed, 48)))
+    }
+}
+
+/// What the person reads of a failed step. Text from outside is wrapped for the model; the step
+/// shows that text by itself, so here only what Poiesis says in front of it is left.
+fn error_line(error: &str) -> &str {
+    match error.split_once("<untrusted id=") {
+        None => error,
+        Some((own, _)) if own.trim().is_empty() => "That did not work.",
+        Some((own, _)) => own.trim(),
     }
 }
 
@@ -6297,7 +6401,7 @@ mod tests {
     /// report. A local run, an unreported run and an unpriced model are `None`.
     #[test]
     fn cost_is_none_whenever_it_cannot_be_known() {
-        let used = Some(Usage { prompt_tokens: 1_000_000, output_tokens: 0 });
+        let used = Some(Usage { prompt_tokens: 1_000_000, output_tokens: 0, cached_tokens: None });
         assert_eq!(run_cost("local", "claude-sonnet-4-5", used), None, "on this machine");
         assert_eq!(run_cost("cloud", "claude-sonnet-4-5", None), None, "no usage reported");
         assert_eq!(run_cost("cloud", "no-such-model-xyz", used), None, "no price");
@@ -8443,6 +8547,19 @@ mod tests {
         let note = summarize(output).expect("a one-line result summarises");
         assert!(note.starts_with("— Generated an image"));
         assert!(note.ends_with('…'), "a cut result says so: {note}");
+    }
+
+    /// A failed step once showed the model's whole wrapped block, controls of the window and all.
+    #[test]
+    fn a_failed_step_is_one_line_without_the_wrapped_text() {
+        let text = "run_steps: step 1 of 1 failed\n- Button";
+        let wrapped = crate::agent::untrusted::wrap("Code window", text, &crate::agent::untrusted::scan(text));
+        let (sink, seen) = recording_sink();
+        sink.step_error("a", &wrapped);
+        sink.step_error("b", &format!("Paint did not answer.\n{wrapped}"));
+        sink.step_error("c", "couldn't open Paint: program not found");
+        let shown: Vec<String> = seen.lock().unwrap().iter().map(|e| e["error"].as_str().unwrap().to_string()).collect();
+        assert_eq!(shown, ["That did not work.", "Paint did not answer.", "couldn't open Paint: program not found"]);
     }
 
     #[test]

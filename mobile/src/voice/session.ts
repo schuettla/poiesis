@@ -46,10 +46,24 @@ export interface SessionHost {
   busy(): boolean;
 }
 
+/** Voice control (`VC-4`): each sentence goes out at once, and talking never stops the work. */
+export interface ControlPort {
+  said(text: string): Promise<void>;
+  speechStarted(): void;
+  /** The words so far are a stop. */
+  stop(): void;
+  /** The computer ended voice control. */
+  ended(why: string): void;
+  /** An event of the live model or of a run it started. */
+  turn(event: unknown): void;
+}
+
 export interface SessionDeps {
   api: VoiceApi;
   makeAudio(events: VoiceAudioEvents): AudioPort;
-  host: SessionHost;
+  /** The chat that takes the turns. Not set in control mode. */
+  host?: SessionHost;
+  control?: ControlPort;
   turns?: SpokenTurns;
   now?: () => number;
   /** For tests: how long to wait for the last reply to wind down. */
@@ -98,6 +112,8 @@ export class VoiceSession implements SpeechBridge {
   /** Replies whose speech already failed once: say so once, not per token. */
   private readonly spokeBadly = new Set<number>();
   private pushFailures = 0;
+  /** The live model's voice plays under its own ids, below zero, so they meet no reply's. */
+  private liveSound = -1;
 
   constructor(private readonly deps: SessionDeps) {
     this.turns = deps.turns ?? new SpokenTurns();
@@ -119,7 +135,7 @@ export class VoiceSession implements SpeechBridge {
   }
 
   private async open(): Promise<void> {
-    setVoiceUi({ floor: "starting", error: null, problem: null, hint: null, user: "", reply: "", muted: false });
+    setVoiceUi({ floor: "starting", error: null, problem: null, hint: null, user: "", reply: "", muted: false, live: null });
     try {
       await this.deps.api.start((e) => this.onEvent(e));
       const audio = this.deps.makeAudio({
@@ -162,6 +178,20 @@ export class VoiceSession implements SpeechBridge {
   /** Stop button or Escape: Poiesis stops talking at once, and its run stops. */
   stopSpeaking(): void {
     this.cutOff(this.turns.current, true);
+  }
+
+  /** The live model stops talking at once. */
+  private hush(): void {
+    this.audio?.cancel(this.liveSound);
+    this.liveSound -= 1;
+  }
+
+  /** Says a finished answer of voice control out loud. */
+  speakAnswer(text: string): void {
+    if (!this.running) return;
+    const generation = this.turns.begin();
+    this.token(generation, text);
+    void this.end(generation);
   }
 
   // ---- speech bridge: what the chat store calls ----
@@ -251,7 +281,7 @@ export class VoiceSession implements SpeechBridge {
     this.audio?.cancel(generation);
     void this.deps.api.cancel(generation).catch(() => undefined);
     void this.deps.api.assistant("finished", generation).catch(() => undefined);
-    if (stopRun) this.deps.host.stopRun();
+    if (stopRun) this.deps.host?.stopRun();
     this.settle(generation);
   }
 
@@ -297,10 +327,27 @@ export class VoiceSession implements SpeechBridge {
   private onEvent(e: VoiceEvent): void {
     switch (e.type) {
       case "floor":
-        if (useVoiceStore.getState().floor !== e.state) setVoiceUi({ floor: e.state, floorSince: this.now() });
+        if (useVoiceStore.getState().floor !== e.state) {
+          if (e.state === "user_speaking") this.deps.control?.speechStarted();
+          setVoiceUi({ floor: e.state, floorSince: this.now() });
+        }
         break;
       case "partial":
         setVoiceUi({ user: e.text });
+        if (e.stop) this.deps.control?.stop();
+        break;
+      case "control_ended":
+        this.deps.control?.ended(e.text);
+        break;
+      case "turn":
+        this.deps.control?.turn(e.event);
+        break;
+      case "live":
+        setVoiceUi({ live: e.on });
+        if (!e.on) {
+          this.hush();
+          setVoiceUi({ hint: "Live is not available. Your computer is listening." });
+        }
         break;
       case "transcript":
         this.userLanguage = e.language;
@@ -314,9 +361,14 @@ export class VoiceSession implements SpeechBridge {
         this.audio?.setDuck(1, 0.12);
         break;
       case "yield":
-        // Speaking over Poiesis for long enough: it stops, and so does its run.
+        // Speaking over Poiesis for long enough: it stops, and so does its run. In control mode only
+        // its voice stops, and the words go into the work.
         this.audio?.setDuck(1, 0);
-        this.cutOff(this.turns.current, true);
+        this.hush();
+        this.cutOff(this.turns.current, !this.deps.control);
+        break;
+      case "live_audio":
+        this.audio?.enqueue(this.liveSound, e.seq, decodePcm16(e.pcm), e.sample_rate);
         break;
       case "audio": {
         const g = e.generation;
@@ -348,7 +400,7 @@ export class VoiceSession implements SpeechBridge {
    * generation, so what it says next is still spoken. */
   private async steer(text: string): Promise<void> {
     try {
-      await this.deps.host.sendSpoken(text);
+      await this.deps.host?.sendSpoken(text);
     } catch (e) {
       this.trouble(`That did not work: ${plainReason(e)}`);
     }
@@ -358,9 +410,19 @@ export class VoiceSession implements SpeechBridge {
    * talking over a reply stops it, and talking while Poiesis still works adds to that work. */
   private async beginTurn(text: string): Promise<void> {
     setVoiceUi({ problem: null });
+    const { control, host } = this.deps;
+    if (control) {
+      // Not waited for: the person has the floor again at once and can go on talking.
+      const generation = this.turns.begin();
+      this.finished.add(generation);
+      void this.deps.api.assistant("finished", generation).catch(() => undefined);
+      void control.said(text).catch((e) => this.trouble(`That did not work: ${plainReason(e)}`));
+      return;
+    }
+    if (!host) return;
     const last = this.turns.current;
     const open = last > 0 && !this.finished.has(last);
-    if (open && !this.started.has(last) && this.deps.host.busy()) {
+    if (open && !this.started.has(last) && host.busy()) {
       // Still working, nothing said yet.
       await this.steer(text);
       return;
@@ -369,16 +431,16 @@ export class VoiceSession implements SpeechBridge {
     if (open) this.cutOff(last, true);
     const deadline = this.now() + (this.deps.busyWaitMs ?? BUSY_WAIT_MS);
     // A reply the user just cut in on needs a moment to wind down.
-    while (this.deps.host.busy() && this.now() < deadline) {
+    while (host.busy() && this.now() < deadline) {
       await new Promise((r) => setTimeout(r, 50));
     }
-    if (this.deps.host.busy()) {
+    if (host.busy()) {
       await this.steer(text);
       return;
     }
     const generation = this.turns.begin();
     try {
-      await this.deps.host.sendSpoken(text);
+      await host.sendSpoken(text);
     } catch (e) {
       // The chat shows its own error as the reply.
       this.trouble(`That did not work: ${plainReason(e)}`);

@@ -84,6 +84,8 @@ fn build(f: &serde_json::Value) -> PromptInputs {
             .collect(),
         today_line: s("today_line"),
         spoken: false,
+        control: false,
+        control_phone: false,
         context_refs: Default::default(),
         recalled_matches: Vec::new(),
     }
@@ -194,6 +196,34 @@ fn the_spoken_sentence_matches_the_shared_golden() {
     }
     let want = std::fs::read_to_string(&path).unwrap_or_default();
     assert_eq!(on, want, "SPOKEN_GUIDANCE changed: update the golden");
+}
+
+/// `VC-3`: the voice control sentence, in a file of its own. It takes the place of the spoken one.
+#[test]
+fn the_control_sentence_matches_its_golden() {
+    let on = compose_system_prompt(&PromptInputs { base: "BASE".into(), control: true, ..Default::default() });
+    let phone =
+        compose_system_prompt(&PromptInputs { base: "BASE".into(), control: true, control_phone: true, ..Default::default() });
+    // The bar's text, then the phone's.
+    let got = format!("{on}\n\n--- from a phone ---\n\n{phone}");
+    let path = fixture_dir().join("voice").join("control-prompt.golden.txt");
+    if std::env::var("UPDATE_PROMPT_GOLDEN").is_ok() {
+        std::fs::write(&path, &got).expect("write the golden");
+        return;
+    }
+    let want = std::fs::read_to_string(&path).unwrap_or_default();
+    assert_eq!(got, want, "CONTROL_GUIDANCE or CONTROL_PHONE_GUIDANCE changed: update the golden");
+    let both = compose_system_prompt(&PromptInputs { base: "BASE".into(), control: true, spoken: true, ..Default::default() });
+    assert_eq!(both, on);
+}
+
+#[test]
+fn a_chat_not_from_the_bar_gets_the_same_prompt() {
+    let spoken = compose_system_prompt(&PromptInputs { base: "BASE".into(), spoken: true, ..Default::default() });
+    let typed = compose_system_prompt(&PromptInputs { base: "BASE".into(), ..Default::default() });
+    for prompt in [spoken, typed] {
+        assert!(!prompt.contains("(not for me)"), "{prompt}");
+    }
 }
 
 /// It goes last, after the tool guidance, so nothing above can undo it.

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { getSetting, inTauri, setSetting } from "../../lib/api";
 import { useAppStore } from "../../lib/store";
+import Toggle from "../Toggle/Toggle";
+import ToolSetting from "../Tools/ToolSetting";
 
 /**
  * `SUB-UI-7`: delegation's caps, inline under its toggle in Settings → Tools.
@@ -61,11 +63,11 @@ export default function DelegationCaps() {
   };
 
   return (
-    <div className="delegation-caps">
+    <>
       {FIELDS.map((f) => (
-        <label key={f.key} className="delegation-cap">
-          <span>{f.label}</span>
+        <ToolSetting key={f.key} title={f.label}>
           <input
+            className="field-input"
             type="number"
             min={f.min}
             max={f.max}
@@ -73,29 +75,29 @@ export default function DelegationCaps() {
             onChange={(e) => setValues((old) => ({ ...old, [f.key]: e.target.value }))}
             onBlur={(e) => commit(f.key, e.target.value, f.min, f.max, f.fallback)}
           />
-        </label>
+        </ToolSetting>
       ))}
-      <label className="delegation-nested">
-        <input
-          type="checkbox"
+      <ToolSetting title="Let an agent I started hand work out again (off is safer)">
+        <Toggle
           checked={nested}
-          onChange={(e) => {
-            setNested(e.target.checked);
-            setSetting(NESTED_KEY, e.target.checked ? "true" : "false").catch(() => {});
+          onChange={(on) => {
+            setNested(on);
+            setSetting(NESTED_KEY, on ? "true" : "false").catch(() => {});
           }}
         />
-        Let an agent I started hand work out again (off is safer)
-      </label>
-      <p className="delegation-note">
-        Child conversations do not appear in the Rail. You will find one in Library if you go
-        looking, and inside the turn that started it.
-      </p>
-      <p className="delegation-note">
-        External agents (Claude Code, Codex…) have their own limits.{" "}
-        <button className="link-button inline" onClick={() => openEngines()}>
-          External agents →
-        </button>
-      </p>
-    </div>
+      </ToolSetting>
+      <div className="tools-setting">
+        <p className="tools-setting-hint">
+          Child conversations do not appear in the Rail. You will find one in Library if you go
+          looking, and inside the turn that started it.
+        </p>
+        <p className="tools-setting-hint">
+          External agents (Claude Code, Codex…) have their own limits.{" "}
+          <button className="link-button inline" onClick={() => openEngines()}>
+            External agents →
+          </button>
+        </p>
+      </div>
+    </>
   );
 }

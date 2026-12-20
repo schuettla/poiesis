@@ -71,6 +71,62 @@ function rig(opts: { busy?: () => boolean } = {}) {
   };
 }
 
+/** A session as the voice control bar runs it. */
+function barRig() {
+  let emit: (e: VoiceEvent) => void = () => undefined;
+  const r = rig();
+  r.api.start.mockImplementation(async (onEvent) => {
+    emit = onEvent;
+  });
+  const control = { said: vi.fn(async () => undefined), speechStarted: vi.fn(), stop: vi.fn() };
+  const session = new VoiceSession({
+    api: r.api,
+    makeAudio: () => r.audio,
+    control,
+  });
+  return { session, control, api: r.api, audio: r.audio, emit: (e: VoiceEvent) => emit(e) };
+}
+
+describe("control mode", () => {
+  beforeEach(() => resetVoiceUi());
+
+  it("in control mode cutting in does not stop the run", async () => {
+    const r = barRig();
+    await r.session.start();
+    r.session.speakAnswer("It is bold.");
+    const generation = r.session.current();
+    expect(r.api.speak).toHaveBeenCalledWith(generation, "It is bold.", false);
+    r.emit(audioEvent(generation, 0, "It is bold."));
+    r.emit({ type: "yield" });
+    // Only the voice stops: there is no run to stop from here.
+    expect(r.audio.cancel).toHaveBeenCalledWith(generation);
+    expect(r.control.stop).not.toHaveBeenCalled();
+  });
+
+  it("two sentences in a row are both sent", async () => {
+    const r = barRig();
+    await r.session.start();
+    r.emit({ type: "transcript", text: "make it bold", language: "en" });
+    r.emit({ type: "transcript", text: "and bigger", language: "en" });
+    await vi.waitFor(() => expect(r.control.said).toHaveBeenCalledTimes(2));
+    expect(r.control.said).toHaveBeenLastCalledWith("and bigger");
+    // The floor is given back at once, both times.
+    expect(r.api.assistant.mock.calls.filter(([state]) => state === "finished")).toHaveLength(2);
+  });
+
+  it("says when the person starts, and a stop does not wait for the pause", async () => {
+    const r = barRig();
+    await r.session.start();
+    r.emit({ type: "floor", state: "user_speaking" });
+    r.emit({ type: "floor", state: "user_speaking" });
+    r.emit({ type: "partial", text: "stop the" });
+    expect(r.control.speechStarted).toHaveBeenCalledTimes(1);
+    expect(r.control.stop).not.toHaveBeenCalled();
+    r.emit({ type: "partial", text: "stop", stop: true });
+    expect(r.control.stop).toHaveBeenCalledTimes(1);
+  });
+});
+
 const audioEvent = (generation: number, seq: number, text: string, notice = false): VoiceEvent => ({
   type: "audio",
   generation,
@@ -399,5 +455,36 @@ describe("VoiceSession problems", () => {
 describe("voice ui state", () => {
   it("starts off", () => {
     expect(useVoiceStore.getState()).toMatchObject({ floor: initialVoiceUi.floor, shown: false });
+  });
+});
+
+describe("the live model's voice", () => {
+  beforeEach(() => resetVoiceUi());
+
+  it("keeps what it answers while a job runs until the person speaks again", async () => {
+    const r = barRig();
+    await r.session.start();
+    r.emit({ type: "live_text", text: "I am at" });
+    r.emit({ type: "live_text", text: "I am at the second verse." });
+    expect(useVoiceStore.getState().liveText).toBe("I am at the second verse.");
+    r.emit({ type: "floor", state: "user_speaking" });
+    expect(useVoiceStore.getState().liveText).toBe("");
+  });
+
+  it("plays without a reply of the screen's own, and stops when the person speaks", async () => {
+    const r = barRig();
+    await r.session.start();
+    r.emit({ type: "live", on: true });
+    expect(useVoiceStore.getState().live).toBe(true);
+    r.emit({ type: "live_audio", seq: 1, sample_rate: 24000, pcm: pcmBase64([1, 2]) });
+    const id = r.audio.enqueue.mock.calls[0][0];
+    expect(id).toBeLessThan(0);
+    r.emit({ type: "yield" });
+    expect(r.audio.cancel).toHaveBeenCalledWith(id);
+    // What it says next is not silenced with what was cut off.
+    r.emit({ type: "live_audio", seq: 2, sample_rate: 24000, pcm: pcmBase64([1, 2]) });
+    expect(r.audio.enqueue.mock.calls[1][0]).not.toBe(id);
+    r.emit({ type: "live", on: false });
+    expect(useVoiceStore.getState().live).toBe(false);
   });
 });

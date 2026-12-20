@@ -1,0 +1,18 @@
+/* Settings > Working dir. Cards and rows are `RuntimeParts`; only the folder's
+   own columns are here. */
+.wd-path {
+  overflow-wrap: anywhere;
+}
+.wd-glyph {
+  flex: none;
+  display: inline-flex;
+  color: var(--ink-muted);
+}
+.wd-name {
+  overflow-wrap: anywhere;
+}
+.wd-size {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}

@@ -2,6 +2,8 @@ import { useCallback, useEffect } from "react";
 import { Lockup } from "./components/Art";
 import Chat from "./screens/Chat";
 import Chats from "./screens/Chats";
+import Control from "./screens/Control";
+import { useControl } from "./control";
 import Pair from "./screens/Pair";
 import { useStore } from "./store";
 import { leaveVoice } from "./voice/controller";
@@ -29,14 +31,22 @@ export default function App() {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [resume]);
 
-  // An open chat is one step in the webview's history, so the phone's own back gesture returns to the list
-  // (Tauri goes back in the history while there is one, and closes the app when there is none).
+  // An open chat or voice control is one step in the webview's history, so the phone's own back gesture returns to
+  // the list (Tauri goes back in the history while there is one, and closes the app when there is none).
   useEffect(() => {
-    if (screen === "chat" && window.history.state?.screen !== "chat") window.history.pushState({ screen: "chat" }, "");
+    if (screen !== "chats" && window.history.state?.screen !== screen) window.history.pushState({ screen }, "");
+    // Back at the list by a button: the step that screen left behind goes too.
+    else if (screen === "chats" && window.history.state?.screen) window.history.back();
   }, [screen]);
   useEffect(() => {
     const onPop = () => {
-      if (useStore.getState().screen === "chat") closeChat();
+      const now = useStore.getState().screen;
+      if (now === "chat") closeChat();
+      else if (now === "control") {
+        useControl.getState().leave();
+        // It asks first while something runs, and stays meanwhile.
+        if (useControl.getState().asking) window.history.pushState({ screen: "control" }, "");
+      }
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -63,11 +73,11 @@ export default function App() {
   }
 
   // A question from another chat: a pill under the bar opens the chat where its card is.
-  const elsewhere = approvals.find((a) => a.conversationId && (a.conversationId !== active || screen !== "chat"));
+  const elsewhere = approvals.find((a) => a.conversationId && (a.conversationId !== active || screen === "chats"));
   const where = elsewhere ? chats.find((c) => c.id === elsewhere.conversationId)?.title : undefined;
   return (
     <main className="app">
-      {screen === "chat" ? <Chat onBack={back} /> : <Chats />}
+      {screen === "chat" ? <Chat onBack={back} /> : screen === "control" ? <Control /> : <Chats />}
       {elsewhere?.conversationId && (
         <button className="ask-pill" onClick={() => void openChat(elsewhere.conversationId!)}>
           <span className="ask-dot" aria-hidden />

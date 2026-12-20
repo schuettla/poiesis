@@ -150,6 +150,8 @@ pub struct RunOutcome {
     pub steps: usize,
     /// `OBS-1`. `None` when no provider on this run reported its usage.
     pub usage: Option<Usage>,
+    /// The last request of this run by part. `None` for an agent app, whose requests are its own.
+    pub context: Option<super::context_sizes::ContextSizes>,
 }
 
 /// The room one run is given (`HRN-5`). Replaces the bare `MAX_ITERATIONS`
@@ -478,6 +480,7 @@ impl RunHandle {
             return None;
         }
         Some(Usage {
+            cached_tokens: None,
             prompt_tokens: self.prompt_tokens.load(Ordering::Relaxed),
             output_tokens: self.output_tokens.load(Ordering::Relaxed),
         })

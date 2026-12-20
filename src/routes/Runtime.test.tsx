@@ -46,10 +46,10 @@ describe("the Runtime page", () => {
   it("shows the same five tabs in both modes", async () => {
     useAppStore.setState({ expert: false, runtimeTab: null } as never);
     await act(async () => root.render(<Runtime />));
-    expect(tabs().map((t) => t.label)).toEqual(["Chat", "Images", "Voice", "Embedding", "Your servers"]);
+    expect(tabs().map((t) => t.label)).toEqual(["Chat", "Images", "Hearing", "Embedding", "Your servers"]);
 
     await act(async () => useAppStore.setState({ expert: true } as never));
-    expect(tabs().map((t) => t.label)).toEqual(["Chat", "Images", "Voice", "Embedding", "Your servers"]);
+    expect(tabs().map((t) => t.label)).toEqual(["Chat", "Images", "Hearing", "Embedding", "Your servers"]);
   });
 
   it("opens Your servers from the deep link", async () => {

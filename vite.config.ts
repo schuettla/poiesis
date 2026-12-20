@@ -41,6 +41,8 @@ export default defineConfig(async () => ({
     target: "chrome105",
     minify: !process.env.TAURI_DEBUG ? "esbuild" : false,
     sourcemap: !!process.env.TAURI_DEBUG,
+    // The main window, and the voice control bar (`VC-1`).
+    rollupOptions: { input: { main: "index.html", voicebar: "voicebar.html", voicepoint: "voicepoint.html" } },
   },
 
   // Unit tests over lib/ logic default to `node` — the frontend is designed to

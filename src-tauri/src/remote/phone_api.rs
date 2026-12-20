@@ -42,7 +42,7 @@ const MAX_ARTIFACT_CHARS: usize = 100_000;
 const WATCHED: [&str; 2] = [crate::waiting::AWAY_EVENT, TURN_EVENT];
 /// Of a remote turn's events, the feed carries only these. The phone that started the turn already has the rest on
 /// its own stream, and every token sent twice would double the traffic over the relay.
-const FEED_TURN_EVENTS: [&str; 3] = ["permission", "permission_gone", "turn_finalized"];
+const FEED_TURN_EVENTS: [&str; 4] = ["permission", "permission_gone", "question_gone", "turn_finalized"];
 
 /// Does this app event go to the phone's feed?
 fn feed_carries(name: &str, payload: &Value) -> bool {
@@ -88,7 +88,7 @@ impl Backend for AppBackend {
             "status" => {
                 let fleet = self.0.state::<crate::agent::fleet::Fleet>();
                 let running: Vec<String> = fleet.roots().iter().map(|r| r.conversation_id.clone()).collect();
-                Ok(status(&desktop_name(), &sender, &running))
+                Ok(status(&desktop_name(), &sender, &running, crate::voice_control::phone::offer(&db, &sender)))
             }
             "conversations" => conversations(&db),
             "messages" => messages(&db, &text_arg(&args, "conversation_id")?),
@@ -157,6 +157,15 @@ impl Backend for AppBackend {
                 crate::commands::voice::voice_cancel_speech_cmd(self.0.state::<crate::runtime::voice_session::VoiceSessions>(), generation);
                 Ok(Value::Null)
             }
+            "control_open" => crate::voice_control::phone::open(&self.0, sender).await,
+            "control_view" => {
+                let fresh = args.get("fresh").and_then(Value::as_bool).unwrap_or(false);
+                crate::voice_control::phone::view(&self.0, &sender.id, fresh).await
+            }
+            "control_close" => {
+                crate::voice_control::phone::drop_session(&self.0, Some(&sender.id), None);
+                Ok(json!({ "closed": true }))
+            }
             "read_media" => {
                 let path = text_arg(&args, "path")?;
                 let mgr = self.0.state::<crate::runtime::RuntimeManager>();
@@ -177,7 +186,8 @@ impl Backend for AppBackend {
         let sender = self.admit(id)?;
         match cmd {
             "send" => self.send(sender, args, out).await,
-            "voice_start" => self.voice(args, out, audio).await,
+            "voice_start" => self.voice(sender, args, out, audio).await,
+            "control_say" => self.control_say(sender, args, out).await,
             "subscribe" => {
                 self.subscribe(out).await;
                 Ok(())
@@ -231,11 +241,48 @@ impl AppBackend {
         }
     }
 
+    /// Words from the phone's voice control screen (`VC-15`). On its own task, so a phone that
+    /// drops out does not cut the work short.
+    async fn control_say(&self, sender: pairing::Sender, args: Value, out: UnboundedSender<Value>) -> Result<(), String> {
+        let text = args.get("text").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+        if text.is_empty() {
+            return Err("There is nothing to send.".into());
+        }
+        if text.chars().count() > MAX_TEXT {
+            return Err("That message is too long for the phone.".into());
+        }
+        let app = self.0.clone();
+        let task = tauri::async_runtime::spawn(async move {
+            crate::voice_control::phone::say(&app, sender, text, out).await
+        });
+        task.await.map_err(|_| "The turn stopped unexpectedly.".to_string())?
+    }
+
     /// A live voice session for this phone: events go up the stream, the phone's microphone comes down it. The
     /// stream lives as long as the phone keeps it open; closing it, or losing the link, ends the session.
-    async fn voice(&self, args: Value, out: UnboundedSender<Value>, mut audio: UnboundedReceiver<Vec<u8>>) -> Result<(), String> {
+    async fn voice(
+        &self,
+        sender: pairing::Sender,
+        args: Value,
+        out: UnboundedSender<Value>,
+        mut audio: UnboundedReceiver<Vec<u8>>,
+    ) -> Result<(), String> {
+        let control = self.0.state::<crate::voice_control::VoiceControl>();
+        if control.is_open() {
+            return Err("Voice control is in use on your computer.".into());
+        }
+        // `VC-14`: for voice control, words come while the person speaks and a stop counts at once.
+        let controlling = args.get("control").and_then(Value::as_bool).unwrap_or(false);
+        let mut session = None;
+        let mut _lingers = None;
+        if controlling {
+            let (stream, ended) = control.voice_began(&sender.id).ok_or(crate::voice_control::phone::ENDED_HERE)?;
+            // However this ends, the session stays a while, for a phone that comes back.
+            _lingers = Some(Lingers(self.0.clone(), sender.id.clone(), stream));
+            session = Some(ended);
+        }
         let language = args.get("ui_language").and_then(Value::as_str).unwrap_or("en").chars().take(16).collect::<String>();
-        let ready = out.clone();
+        let (ready, told) = (out.clone(), out.clone());
         let events = tauri::ipc::Channel::<crate::runtime::voice_session::VoiceEvent>::new(move |body| {
             if let tauri::ipc::InvokeResponseBody::Json(text) = body {
                 if let Ok(event) = serde_json::from_str::<Value>(&text) {
@@ -244,12 +291,13 @@ impl AppBackend {
             }
             Ok(())
         });
-        crate::commands::voice::voice_start_cmd(
+        crate::commands::voice::voice_start(
             self.0.clone(),
             self.0.state::<Db>(),
             self.0.state::<crate::runtime::RuntimeManager>(),
             self.0.state::<crate::runtime::voice_session::VoiceSessions>(),
             language,
+            controlling,
             events,
         )
         .await
@@ -257,11 +305,30 @@ impl AppBackend {
         // The phone waits for this before it opens its microphone.
         let _ = ready.send(json!({ "type": "ready" }));
         // However this ends, the microphone session ends with it.
-        let _end = EndVoice(self.0.clone());
         let sessions = self.0.state::<crate::runtime::voice_session::VoiceSessions>();
-        while let Some(bytes) = audio.recv().await {
-            // A lost batch is nothing; the session goes on.
-            let _ = crate::commands::voice::push_audio(&sessions, &bytes);
+        let _end = sessions.get().map(|own| EndVoice(self.0.clone(), own));
+        let Some(mut ended) = session else {
+            while let Some(bytes) = audio.recv().await {
+                // A lost batch is nothing; the session goes on.
+                let _ = crate::commands::voice::push_audio(&sessions, &bytes);
+            }
+            return Ok(());
+        };
+        loop {
+            tokio::select! {
+                bytes = audio.recv() => match bytes {
+                    Some(bytes) => {
+                        let _ = crate::commands::voice::push_audio(&sessions, &bytes);
+                    }
+                    None => break,
+                },
+                _ = ended.changed() => {
+                    if let Some(why) = ended.borrow().clone() {
+                        let _ = told.send(json!({ "type": "control_ended", "text": why }));
+                    }
+                    break;
+                }
+            }
         }
         Ok(())
     }
@@ -285,12 +352,21 @@ impl AppBackend {
     }
 }
 
-/// Ends the live voice session when dropped, however the stream that held it ended.
-struct EndVoice(AppHandle);
+/// Starts the closing of a voice control session when dropped (`VC-15`).
+struct Lingers(AppHandle, String, u64);
+
+impl Drop for Lingers {
+    fn drop(&mut self) {
+        crate::voice_control::phone::voice_gone(&self.0, &self.1, self.2);
+    }
+}
+
+/// Ends this stream's live voice session when dropped, however the stream ended.
+struct EndVoice(AppHandle, std::sync::Arc<crate::runtime::voice_session::VoiceSession>);
 
 impl Drop for EndVoice {
     fn drop(&mut self) {
-        self.0.state::<crate::runtime::voice_session::VoiceSessions>().replace(None);
+        self.0.state::<crate::runtime::voice_session::VoiceSessions>().end(&self.1);
     }
 }
 
@@ -340,13 +416,18 @@ fn text_arg(args: &Value, key: &str) -> Result<String, String> {
         .ok_or_else(|| "That request was not complete.".to_string())
 }
 
-pub fn status(name: &str, sender: &pairing::Sender, running: &[String]) -> Value {
-    json!({
+/// `control` is voice control: `on`, `ask` (this phone is not allowed yet), or left out.
+pub fn status(name: &str, sender: &pairing::Sender, running: &[String], control: Option<&str>) -> Value {
+    let mut told = json!({
         "name": name,
         "label": sender.label,
         "active": sender.conversation_id,
         "running": running,
-    })
+    });
+    if let Some(control) = control {
+        told["control"] = control.into();
+    }
+    told
 }
 
 /// The chats the phone lists: the top-level ones, newest first, with only what a list row needs. A
@@ -627,6 +708,39 @@ mod tests {
             ("error", AgentEvent::Error { message: "No model is running.".into() }),
             ("permission", AgentEvent::Permission { request }),
             ("permission_gone", AgentEvent::PermissionGone { id: "req1".into() }),
+            (
+                "question",
+                AgentEvent::Question {
+                    run_id: "r1".into(),
+                    id: "q1".into(),
+                    question: "Which heading?".into(),
+                    options: vec![crate::agent::QuestionOption { label: "The first".into(), detail: None }],
+                    multi: false,
+                    title: None,
+                    check: None,
+                },
+            ),
+            ("question_gone", AgentEvent::QuestionGone { id: "q1".into() }),
+            (
+                "desktop",
+                AgentEvent::Desktop {
+                    state: crate::agent::desktop::DesktopPanelState {
+                        app: "Notepad".into(),
+                        title: "Notes.txt".into(),
+                        picture: Some("shot.png".into()),
+                        trail: vec!["looked at Notepad".into()],
+                        live: true,
+                        reading: false,
+                        window: Some(3),
+                    },
+                },
+            ),
+            (
+                "point",
+                AgentEvent::Point {
+                    items: vec![crate::agent::desktop::Spotted { label: "Bold".into(), x: 0.5, y: 0.25, w: 0.1, h: 0.05 }],
+                },
+            ),
             (
                 "artifact",
                 AgentEvent::Artifact { id: "art1".into(), title: "Notes".into(), kind: "markdown".into(), content: "# Notes".into(), meta_json: None },

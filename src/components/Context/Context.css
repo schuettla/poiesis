@@ -19,59 +19,6 @@
   color: var(--ink);
 }
 
-.context-panel-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 49;
-  background: color-mix(in srgb, var(--ink) 18%, transparent);
-  backdrop-filter: blur(3px);
-  animation: fade-in var(--dur) var(--ease-out);
-}
-
-/* A dialog, so it takes the dialog family's parts: the same card as Confirm
-   (paper, hairline, --radius-xl, modal shadow), a head divided from its body
-   like the palette's, and the Timeline's frame for the list inside it. */
-.context-panel {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 50;
-  width: min(480px, calc(100vw - 48px));
-  max-height: 76vh;
-  display: flex;
-  flex-direction: column;
-  background: var(--paper);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-modal);
-  overflow: hidden;
-  animation: context-in var(--dur) var(--ease-out);
-}
-/* Centred with a transform, so the arrival has to carry that transform. */
-@keyframes context-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(0.96);
-  }
-}
-
-.context-panel-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px 12px 12px 20px;
-  border-bottom: 1px solid var(--paper-edge);
-}
-.context-panel-title {
-  margin: 0;
-  font-family: var(--font-sans);
-  font-size: var(--fs-ui-lg);
-  font-weight: 600;
-  color: var(--ink);
-}
 .context-panel-close {
   flex: none;
   display: inline-flex;
@@ -93,13 +40,6 @@
   background: var(--fill-press);
 }
 
-.context-panel-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 16px 20px 20px;
-}
 .context-panel-empty {
   margin: 0;
   font-family: var(--font-sans);
@@ -107,97 +47,344 @@
   color: var(--ink-muted);
 }
 
-/* One framed list, rows divided by the inner hairline — not a card per layer. */
-.context-layers {
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
+/* The context dialogs (`ContextDialog`): the confirm card at a fixed size, like Session
+   details. What is above and below the body stays; only the body scrolls. */
+.cu-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100vw - 48px));
+  height: min(620px, calc(100vh - 80px));
 }
-.context-layer + .context-layer {
-  border-top: 1px solid var(--paper-edge);
+.cu-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
 }
-.context-layer summary {
+.cu-head .context-panel-close {
+  margin: -4px -6px 0 0;
+}
+.cu-about {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 12px 0 10px;
-  list-style: none;
+  gap: 6px;
+  margin: var(--sp-1) 0 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-footnote);
+  color: var(--ink-muted);
+}
+.cu-dialog > .context-panel-empty {
+  margin-top: var(--sp-5);
+}
+
+.cu {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: var(--sp-5);
   font-family: var(--font-sans);
   font-size: var(--fs-ui);
-  font-weight: 500;
-  color: var(--ink-muted);
-  cursor: pointer;
-}
-.context-layer summary::-webkit-details-marker {
-  display: none;
-}
-.context-layer summary:hover {
   color: var(--ink);
-  background: var(--fill-quiet);
+  font-variant-numeric: tabular-nums;
 }
-.context-layer[open] summary {
-  color: var(--ink);
-}
-.context-layer-twisty {
+.cu-sum {
   flex: none;
-  display: inline-flex;
-  color: var(--ink-faint);
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  color: var(--ink-muted);
 }
-.context-layer-twisty svg {
-  transition: transform var(--dur) var(--ease-out);
-}
-.context-layer[open] .context-layer-twisty svg {
-  transform: rotate(90deg);
-}
-.context-layer summary:hover .context-layer-twisty {
+.cu-sum strong {
+  font-size: var(--fs-page);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: var(--tracking-display);
   color: var(--ink);
 }
-.context-layer-label {
+.cu-free {
+  margin-left: auto;
+}
+.cu-free.over {
+  color: var(--danger);
+}
+.cu-bar {
+  flex: none;
+  height: 6px;
+  margin-top: var(--sp-3);
+  border-radius: var(--radius-xs);
+  background: var(--fill-press);
+  overflow: hidden;
+}
+.cu-bar span {
+  display: block;
+  min-width: 3px;
+  height: 100%;
+  border-radius: var(--radius-xs);
+  background: var(--ink);
+  transition: width var(--dur-slow) var(--ease-out);
+}
+.cu-bar span.high {
+  background: var(--danger);
+}
+.cu-tabs {
+  flex: none;
+  margin-top: var(--sp-5);
+}
+/* The rows reach 8px past the text column, so their hover fill has room. */
+.cu-body {
   flex: 1;
-  min-width: 0;
+  min-height: 0;
+  margin: var(--sp-4) calc(-1 * var(--sp-2)) 0;
+  padding: 0 var(--sp-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
-.context-layer-badge {
-  font-weight: 400;
+.cu-note {
+  flex: none;
+  margin: var(--sp-3) 0 0;
   font-size: var(--fs-footnote);
-  color: var(--ink-faint);
-  white-space: nowrap;
+  color: var(--ink-muted);
 }
-.context-layer-body {
-  padding: 0 12px 12px;
-  animation: fade-in var(--dur) var(--ease-out);
+
+/* Everything that is used, the parts told apart by how much ink they take. */
+.cu-strip {
+  display: flex;
+  gap: 2px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
 }
-.context-layer-sources {
-  margin: 0 0 6px;
+.cu-strip span {
+  flex-basis: 0;
+  min-width: 3px;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.cu-strip.pointing span:not(.at) {
+  opacity: 0.35;
+}
+.cu-left-out {
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius);
+  background: var(--fill-quiet);
+  font-size: var(--fs-footnote);
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+.cu-group {
+  margin-top: var(--sp-4);
+}
+.cu-label {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 0 var(--sp-1);
+  padding-right: 44px;
   font-family: var(--font-sans);
   font-size: var(--fs-caption);
-  color: var(--ink-faint);
-}
-/* The layer's literal text: the same inset well the permission diff and the
-   Self lesson text sit in. */
-.context-layer-text {
-  margin: 0;
-  padding: 10px 12px;
-  max-height: 260px;
-  overflow: auto;
-  background: var(--paper-edge);
-  border-radius: var(--radius);
-  font-family: var(--font-mono);
-  font-size: var(--fs-footnote);
-  line-height: 1.55;
+  font-weight: 600;
   color: var(--ink-muted);
-  white-space: pre-wrap;
+}
+.cu-rows,
+.cu-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cu-rows {
+  margin: 0 calc(-1 * var(--sp-2));
+}
+.cu-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 30px;
+  padding: 0 var(--sp-2);
+  background: none;
+  border: none;
+  border-radius: var(--radius);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+.cu-row:not(:disabled) {
+  cursor: pointer;
+}
+.cu-row:hover,
+.cu-row.at {
+  background: var(--fill-hover);
+}
+.cu-row:not(:disabled):active {
+  background: var(--fill-press);
+}
+.cu-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-xs);
+}
+.cu-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-footnote);
+  color: var(--ink-muted);
+}
+.cu-tokens,
+.cu-share {
+  flex: none;
+  width: 44px;
+  text-align: right;
+}
+.cu-tokens {
+  margin-left: auto;
+}
+.cu-share {
+  width: 36px;
+  color: var(--ink-muted);
+}
+.cu-items {
+  padding: 2px 52px var(--sp-2) 26px;
+  font-size: var(--fs-footnote);
+  color: var(--ink-muted);
+  animation: fade-in var(--dur) var(--ease-out);
+}
+.cu-items li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  line-height: 22px;
+}
+.cu-items li span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cu-over-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.cu-told {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin: 0;
+  color: var(--ink-muted);
+}
+.cu-told strong {
+  font-size: var(--fs-title);
+  font-weight: 600;
+  color: var(--ink);
+}
+.cu-chart {
+  display: flex;
+  height: 168px;
+  margin-top: var(--sp-4);
+  border-bottom: 1px solid var(--paper-edge-2);
+}
+.cu-chart > span {
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  justify-content: center;
+  min-width: 0;
+  max-width: 40px;
+}
+.cu-chart > span > span {
+  width: 72%;
+  min-height: 2px;
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+  background: var(--ink-faint);
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.cu-chart > span.down > span {
+  background: var(--paper-edge-2);
+}
+.cu-chart > span.at > span {
+  background: var(--ink);
+}
+.cu-facts {
+  margin: var(--sp-4) 0 0;
+}
+.cu-facts > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 30px;
+}
+.cu-facts > div + div {
+  border-top: 1px solid var(--paper-edge);
+}
+.cu-facts dt {
+  color: var(--ink-muted);
+}
+.cu-facts dd {
+  margin: 0;
+}
+
+/* "What I'm working from": the same rows, each with a word of what it holds. */
+.cs .cu-body {
+  margin-top: 0;
+}
+.cs .cu-group:first-child {
+  margin-top: 0;
+}
+.cs .cu-row {
+  gap: var(--sp-3);
+  min-height: 36px;
+}
+.cs-name {
+  flex: none;
+  width: 168px;
+  font-weight: 500;
+}
+.cs-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-muted);
+}
+.cs-twisty {
+  display: inline-flex;
+  color: var(--ink-muted);
+}
+.cs-open {
+  padding: var(--sp-1) var(--sp-2) var(--sp-3);
+  animation: fade-in var(--dur) var(--ease-out);
+}
+.cs-text,
+.cs-notes {
+  margin: 0;
+  padding: var(--sp-3);
+  border-radius: var(--radius);
+  background: var(--fill-quiet);
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
-.context-layer-empty {
-  margin: 0;
-  font-family: var(--font-sans);
-  font-size: var(--fs-footnote);
-  font-style: italic;
-  color: var(--ink-faint);
+.cs-text {
+  white-space: pre-wrap;
 }
-.context-layer-edit {
-  margin-top: 6px;
-  padding: 4px 0;
+.cs-notes {
+  list-style: none;
+}
+.cs-notes li + li {
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--paper-edge);
+}
+.cs-notes small {
+  display: block;
+  font-size: var(--fs-footnote);
+  color: var(--ink-muted);
+}
+.cs-open .btn-text {
+  margin-top: var(--sp-1);
   font-size: var(--fs-footnote);
 }

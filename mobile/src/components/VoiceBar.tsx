@@ -6,7 +6,7 @@ import { MicIcon, MicOffIcon, StopIcon } from "./Icons";
 import Mark from "./Mark";
 
 /** Who has the floor, in one or two words. Same words as the desktop's voice surface. */
-export function stateLine(floor: string, muted: boolean): string {
+export function stateLine(floor: string, muted: boolean, live = false): string {
   if (muted) return "Mic is muted";
   switch (floor) {
     case "starting":
@@ -14,7 +14,8 @@ export function stateLine(floor: string, muted: boolean): string {
       return "Getting ready";
     case "user_speaking":
     case "listening":
-      return "Listening";
+      // `VC-UI-14`: so you always know who listens.
+      return live ? "Live with Gemini" : "Listening";
     case "thinking":
       return "Thinking";
     case "speaking":
@@ -59,15 +60,25 @@ function useInkGlow() {
   return glow;
 }
 
+/** How the bar works on the voice control screen (VC-UI-10): Stop is about the work, not my voice. */
+export interface ControlBar {
+  working: boolean;
+  stop: () => void;
+  mute: (muted: boolean) => void;
+  end: () => void;
+  retry: () => void;
+}
+
 /**
  * Voice inside the chat: the bar takes the composer's place. What you say lands in the chat as your message, the
  * answer arrives there as text and is spoken, and questions show in the chat where you tap them. A glow along the
  * bar rises with the voice that has the floor. The bar never changes height, so nothing above it jumps.
  */
-export default function VoiceBar() {
-  const { floor, user, muted, hint, error, problem } = useVoiceStore();
+export default function VoiceBar({ control }: { control?: ControlBar }) {
+  const { floor, user, muted, hint, error, problem, live } = useVoiceStore();
   const glow = useInkGlow();
-  const busy = floor === "thinking" || floor === "speaking";
+  const busy = control ? control.working : floor === "thinking" || floor === "speaking";
+  const end = control ? control.end : () => void leaveVoice();
 
   if (error) {
     return (
@@ -80,10 +91,10 @@ export default function VoiceBar() {
             {error}
           </p>
           <div className="voice-controls">
-            <button className="btn btn-secondary btn-sm" onClick={() => void leaveVoice()}>
+            <button className="btn btn-secondary btn-sm" onClick={end}>
               Close
             </button>
-            <button className="btn btn-primary btn-sm" onClick={() => void openVoice()}>
+            <button className="btn btn-primary btn-sm" onClick={control ? control.retry : () => void openVoice()}>
               Try again
             </button>
           </div>
@@ -121,16 +132,16 @@ export default function VoiceBar() {
           <div className="voice-text">
             <p className="voice-state" aria-live="polite">
               {floor !== "off" && floor !== "starting" && !muted && <span className="voice-live-dot" aria-hidden />}
-              {stateLine(floor, muted)}
+              {stateLine(floor, muted, !!control && live === true)}
             </p>
             <p className={`voice-heard${busy ? " is-older" : ""}`}>{tail(user)}</p>
           </div>
           <div className="voice-controls">
             <button
               className={`round-btn quiet${busy ? "" : " is-hidden"}`}
-              aria-label="Stop the answer"
+              aria-label={control ? "Stop what I am doing" : "Stop the answer"}
               tabIndex={busy ? 0 : -1}
-              onClick={() => voiceSession().stopSpeaking()}
+              onClick={control ? control.stop : () => voiceSession().stopSpeaking()}
             >
               <StopIcon size={18} />
             </button>
@@ -138,11 +149,11 @@ export default function VoiceBar() {
               className={`round-btn quiet${muted ? " is-on" : ""}`}
               aria-pressed={muted}
               aria-label={muted ? "Unmute the microphone" : "Mute the microphone"}
-              onClick={() => voiceSession().setMuted(!muted)}
+              onClick={() => (control ? control.mute(!muted) : voiceSession().setMuted(!muted))}
             >
               {muted ? <MicOffIcon size={22} /> : <MicIcon size={22} />}
             </button>
-            <button className="btn btn-primary btn-sm" onClick={() => void leaveVoice()}>
+            <button className="btn btn-primary btn-sm" onClick={end}>
               End
             </button>
           </div>

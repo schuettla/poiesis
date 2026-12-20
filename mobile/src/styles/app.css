@@ -459,10 +459,14 @@ p {
   color: var(--ink-muted);
 }
 
-.fab {
+.fabs {
   position: absolute;
   right: var(--sp-4);
   bottom: var(--sp-4);
+  display: flex;
+  gap: var(--sp-2);
+}
+.fab {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
@@ -478,6 +482,14 @@ p {
 }
 .fab:active {
   transform: scale(0.96);
+}
+.fab-quiet {
+  border: 1px solid var(--hairline);
+  background: var(--paper);
+  color: var(--ink);
+}
+.fab:disabled {
+  opacity: 0.4;
 }
 
 /* ---- cards: questions and things waiting ---- */
@@ -871,6 +883,170 @@ p {
 .voice-note {
   color: var(--caution);
 }
+/* ---- voice control ---- */
+.control-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.desktop-view {
+  flex: none;
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3) 0;
+}
+.desktop-frame {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  height: 40vh;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--canvas);
+  align-items: center;
+}
+.desktop-picture {
+  position: relative;
+  display: block;
+  line-height: 0;
+}
+.desktop-picture img {
+  max-width: 100%;
+  max-height: 40vh;
+}
+.desktop-frame.is-real {
+  display: block;
+  overflow: auto;
+  text-align: left;
+}
+.desktop-frame.is-real .desktop-picture {
+  width: max-content;
+}
+.desktop-frame.is-real img {
+  max-width: none;
+  max-height: none;
+}
+.desktop-mark {
+  position: absolute;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.desktop-ring-label {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  padding: 2px 6px;
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-footnote);
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.desktop-mark.is-low .desktop-ring-label {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.desktop-view figcaption {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.desktop-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-footnote);
+  color: var(--ink-muted);
+}
+.desktop-look {
+  min-height: 44px;
+}
+.control-last {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+}
+.control-start {
+  margin: auto 0;
+  text-align: center;
+  color: var(--ink-muted);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.control-start h2 {
+  margin-bottom: var(--sp-2);
+  font-family: var(--font-serif);
+  font-size: var(--fs-display);
+  font-weight: 500;
+  color: var(--ink);
+}
+.control-step {
+  font-size: var(--fs-callout);
+  color: var(--ink-muted);
+}
+.control-step::first-letter {
+  text-transform: uppercase;
+}
+.control-asks {
+  flex: none;
+  padding: 0 var(--sp-3) var(--sp-2);
+}
+.control-retry {
+  display: flex;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+/* Live words: a light that passes back and forth through the words that say what is
+   happening now. Ink only: the words rest pale and the pass brings them to full ink.
+   The words are painted by their own background, so this is off wherever that could
+   leave them unreadable or moving against a preference.
+   The gradient is three times the words wide, so the positions below take the middle
+   of the light from just before the first letter to just past the last: it is on the
+   words for the whole pass. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .live-words {
+    --live-rest: color-mix(in srgb, var(--ink) 36%, transparent);
+    background-image: linear-gradient(
+      90deg,
+      var(--live-rest) 38%,
+      var(--ink) 46%,
+      var(--ink) 54%,
+      var(--live-rest) 62%
+    );
+    background-size: 300% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: live-words 1.2s var(--ease-in-out) infinite alternate;
+  }
+}
+@keyframes live-words {
+  from {
+    background-position: 80% 0;
+  }
+  to {
+    background-position: 20% 0;
+  }
+}
+/* Turned sideways, the picture takes the left part. */
+@media (orientation: landscape) {
+  .control-body {
+    flex-direction: row;
+  }
+  .desktop-view {
+    flex: 0 0 55%;
+  }
+}
+
 /* ---- sheets ---- */
 .sheet-backdrop {
   position: fixed;

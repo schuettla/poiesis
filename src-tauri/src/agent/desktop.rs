@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -138,6 +138,9 @@ allow:
     - drag
     - run_steps
 ";
+
+/// The driver's word for "this can't be done without bringing the window to the front".
+pub const BACKGROUND_UNAVAILABLE: &str = "background_unavailable";
 
 /// No call to the driver waits longer than this. The stdio transport has no limit of its own.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -557,6 +560,8 @@ pub struct Element {
     pub role: String,
     pub is_password: bool,
     pub frame: Option<Rect>,
+    /// Where it is on the screen, for a ring around it (`VC-12`).
+    pub screen: Option<ScreenRect>,
     /// The process whose window was read.
     pub pid: Option<u32>,
     /// The window that was read.
@@ -595,6 +600,27 @@ struct Owner {
 /// `OWNER` is one for the whole program, so tests that claim it take turns.
 #[cfg(test)]
 pub(crate) static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The driver the voice control bar keeps from one command to the next (`VC-9`).
+static KEPT: Mutex<Weak<McpPool>> = Mutex::new(Weak::new());
+
+/// Remember the bar's driver. There is only ever one, so it ends when a run works with its own.
+pub fn keep(pool: &Arc<McpPool>) {
+    *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(pool);
+}
+
+/// End the kept driver, unless `pool` is the one that holds it.
+async fn end_kept_unless(pool: &McpPool) {
+    let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner()).upgrade();
+    if let Some(kept) = kept.filter(|kept| !std::ptr::eq(Arc::as_ptr(kept), pool)) {
+        kept.lock().await.remove(ID);
+    }
+}
+
+/// Does a run have the desktop now?
+pub fn in_use() -> bool {
+    OWNER.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
 
 /// The chat that has the desktop.
 #[cfg(test)]
@@ -1300,12 +1326,20 @@ pub struct Env<'a> {
     pub call_id: &'a str,
     pub headless: bool,
     pub remote: bool,
+    /// `VC-15`: voice control from a phone. A tap on yes for an app lasts until voice control is
+    /// closed (`D14`), and bringing such an app forward is not asked about (`D15`).
+    pub phone: bool,
     /// The person lets this chat use the desktop, as of this call.
     pub on: bool,
     /// This process.
     pub own: u32,
     /// How long to wait for a chat that has the desktop ([`PATIENCE`]).
     pub patience: Duration,
+    /// `VC-9`: for a run of the voice control bar, the window in front of the person now. Working
+    /// in it takes nothing from them, so it is not asked about.
+    pub front: Option<u64>,
+    /// `VC-9`: move the cursor in a short, fixed time.
+    pub quick: bool,
 }
 
 impl Env<'_> {
@@ -1581,14 +1615,9 @@ pub async fn ask_for_chat(env: &Env<'_>) -> Result<String, String> {
     Ok("The person said yes. Find the window with list_windows, then work in it.".to_string())
 }
 
-/// Every guard and question before a call reaches the driver. Returns the call as it is to
-/// be sent, and the apps it is about.
-pub async fn admit(
-    env: &Env<'_>,
-    run: &mut DesktopRun,
-    name: &str,
-    args: &Value,
-) -> Result<(Value, Vec<(Spot, App)>), String> {
+/// What every desktop call and every ring starts with: the person is here, the switch is on, and
+/// the desktop is this run's.
+async fn take_desktop(env: &Env<'_>, run: &mut DesktopRun) -> Result<(), String> {
     if env.headless {
         return Err("Using apps on the desktop needs the person here, and this run is unattended.".to_string());
     }
@@ -1597,18 +1626,24 @@ pub async fn admit(
     }
     run.wait_for_turn(env).await?;
     run.conversation_id = env.conversation_id.to_string();
-    let checked = prepare(name, &run.by_token(name, args)).and_then(|(sent, calls)| {
-        let apps = guard(env, run, &calls)?;
-        Ok((sent, calls, apps))
-    });
-    let (sent, calls, apps) = checked.inspect_err(|e| env.log(&format!("refused: {e}")))?;
+    Ok(())
+}
 
-    // The app (D4). A turn sent from outside asks every time (`REM-4`).
+/// Whether the person said yes to this app already, for a chat.
+pub fn has_yes(db: &Db, perms: &PermissionManager, chat: &str, key: &str, phone: bool, remote: bool) -> bool {
+    if phone {
+        perms.chat_app_allowed(chat, key)
+    } else {
+        !remote && (db.has_capability_grant("desktop-app", key).unwrap_or(false) || perms.chat_app_allowed(chat, key))
+    }
+}
+
+/// The app (D4). A turn sent from outside asks every time (`REM-4`). The phone's voice control
+/// asks once for each app in its session: what was said "always" here does not count there.
+async fn consent(env: &Env<'_>, run: &mut DesktopRun, apps: &[(Spot, App)]) -> Result<(), String> {
     let mut asked: HashSet<&str> = HashSet::new();
-    for (at, app) in &apps {
-        let allowed = !env.remote
-            && (env.db.has_capability_grant("desktop-app", &app.key).unwrap_or(false)
-                || env.perms.chat_app_allowed(env.conversation_id, &app.key));
+    for (at, app) in apps {
+        let allowed = has_yes(env.db, env.perms, env.conversation_id, &app.key, env.phone, env.remote);
         if allowed || !asked.insert(&app.key) {
             continue;
         }
@@ -1629,6 +1664,25 @@ pub async fn admit(
             }
         }
     }
+    Ok(())
+}
+
+/// Every guard and question before a call reaches the driver. Returns the call as it is to
+/// be sent, and the apps it is about.
+pub async fn admit(
+    env: &Env<'_>,
+    run: &mut DesktopRun,
+    name: &str,
+    args: &Value,
+) -> Result<(Value, Vec<(Spot, App)>), String> {
+    take_desktop(env, run).await?;
+    let checked = prepare(name, &run.by_token(name, args)).and_then(|(sent, calls)| {
+        let apps = guard(env, run, &calls)?;
+        Ok((sent, calls, apps))
+    });
+    let (sent, calls, apps) = checked.inspect_err(|e| env.log(&format!("refused: {e}")))?;
+
+    consent(env, run, &apps).await?;
 
     let app_for = |run: &DesktopRun, a: &Value| {
         let at = spot_of(Some(run), a)?;
@@ -1643,7 +1697,15 @@ pub async fn admit(
         if !fronts {
             continue;
         }
+        // `D15`: every app of this call has its yes by now.
+        if env.phone && app_for(run, a).is_some() {
+            continue;
+        }
         let (at, app) = app_for(run, a).unwrap_or(((0, None), "the app".to_string()));
+        // It is in front already, so nothing is brought anywhere.
+        if env.front.is_some() && env.front == at.1 {
+            continue;
+        }
         if !fronted.insert(app.clone()) || (!env.remote && run.fronted.contains(&app)) {
             continue;
         }
@@ -1758,6 +1820,12 @@ fn frame(v: &Value) -> Option<Rect> {
     Some(Rect { x: n(["x", "x"])?, y: n(["y", "y"])?, w: n(["w", "width"])?, h: n(["h", "height"])? })
 }
 
+/// As [`frame`], for a place on the screen, which may be left of or above the main monitor.
+fn screen_rect(v: &Value) -> Option<ScreenRect> {
+    let n = |keys: [&str; 2]| Some(keys.iter().find_map(|k| v.get(*k))?.as_f64()?.round() as i32);
+    Some(ScreenRect { x: n(["x", "x"])?, y: n(["y", "y"])?, w: n(["w", "width"])?, h: n(["h", "height"])? })
+}
+
 /// Words a password field is labelled with, in the languages most likely met.
 const PASSWORD_WORDS: &[&str] = &[
     "password", "passwort", "kennwort", "passphrase", "passcode", "contraseña", "mot de passe", "senha", "wachtwoord",
@@ -1818,11 +1886,13 @@ fn learn(run: &mut DesktopRun, v: &Value, at: Option<Spot>) {
                         || secret("role")
                         || secret("subrole"),
                     frame: o.get("screenshot_frame").and_then(frame),
+                    screen: o.get("frame").and_then(screen_rect),
                     pid: at.map(|(pid, _)| pid),
                     window: at.and_then(|(_, window)| window),
                 };
                 if element.window.is_some_and(|w| run.unplaced.contains(&w)) {
                     element.frame = None;
+                    element.screen = None;
                 }
                 if run.os == "linux" && holds_text(&element) && element.label.as_deref().is_some_and(names_a_password) {
                     element.is_password = true;
@@ -1937,6 +2007,7 @@ pub async fn call(
     let (sent, apps) = admit(env, run, name, args).await?;
     let shaped = shape(name, &sent, &cached_tools(env.db), sees);
 
+    end_kept_unless(pool).await;
     let mut pool = pool.lock().await;
     match until_cancelled(env.cancel, ensure_driver(&mut pool, env.db, runtimes)).await {
         Some(started) => started?,
@@ -1944,7 +2015,12 @@ pub async fn call(
     }
     let client = pool.get_mut(ID).expect("just started");
     if !run.started {
-        let session = client.call_tool_full("start_session", json!({ "session": SESSION }));
+        let mut opening = json!({ "session": SESSION });
+        if env.quick {
+            // The cursor is still seen, and each click is at least 0.4 s sooner.
+            opening["cursor_motion"] = json!({ "timing": "fixed", "glide_duration_ms": 200 });
+        }
+        let session = client.call_tool_full("start_session", opening);
         match until_cancelled(env.cancel, tokio::time::timeout(TIMEOUT, session)).await {
             None => {
                 pool.remove(ID);
@@ -2044,10 +2120,194 @@ pub async fn call(
         show(env, run, at, &app_name, state, format!("{verb} {target}"), sees);
     }
     if reply.is_error {
-        return Err(text);
+        // The one refusal a caller acts on by itself (`VC-10`). It is not always in the words.
+        let code = reply.structured.as_ref().and_then(|s| s.get("code")).and_then(Value::as_str);
+        return Err(match code.filter(|c| *c == BACKGROUND_UNAVAILABLE && !text.contains(c)) {
+            Some(code) => format!("{text}\n({code})"),
+            None => text,
+        });
     }
     env.log(&format!("did: {verb} {target}"));
     Ok((text, view))
+}
+
+// ---- showing instead of doing (`VC-12`) ----
+
+/// "Show me how". Only a run of voice control has it.
+pub const POINT_TOOL: &str = "point_out";
+/// So many rings at once, at most.
+const MAX_RINGS: usize = 3;
+
+pub fn point_spec() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": POINT_TOOL,
+            "description": "Draw a ring around a control on the user's screen, to show them where it is. Use it when they ask how or where. It does not click.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "maxItems": MAX_RINGS,
+                        "description": "The controls, in the order the person uses them.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "element_token": { "type": "string", "description": "From get_window_state." },
+                                "label": { "type": "string", "description": "A few words shown beside the ring." }
+                            },
+                            "required": ["element_token", "label"]
+                        }
+                    }
+                },
+                "required": ["items"]
+            }
+        }
+    })
+}
+
+fn items(args: &Value) -> impl Iterator<Item = &Value> {
+    args.get("items").and_then(Value::as_array).into_iter().flatten()
+}
+
+fn labelled(item: &Value) -> Option<String> {
+    let label = item.get("label").and_then(Value::as_str)?.trim();
+    (!label.is_empty()).then(|| crate::media::ellipsize(label, 40))
+}
+
+/// What the step line says is shown.
+pub fn pointed(args: &Value) -> String {
+    let names: Vec<String> = items(args).filter_map(labelled).collect();
+    if names.is_empty() {
+        "where it is".to_string()
+    } else {
+        names.join(", ")
+    }
+}
+
+/// A place on the screen, in the driver's screen pixels. Signed: a monitor to the left of the main
+/// one has negative places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+/// One control to show.
+#[derive(Debug, Clone)]
+pub struct Ring {
+    pub label: String,
+    /// The window it is in.
+    pub at: Spot,
+    token: String,
+    /// `None` when its app does not say where it is.
+    pub screen: Option<ScreenRect>,
+}
+
+/// A ring on the newest picture, in parts of it (0 to 1). A phone draws these (`VC-16`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Spotted {
+    pub label: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// The checks of a click, without the click: each control is one I read, and its app may be used.
+/// Nothing is sent to the app, so nothing is asked about a send or about coming forward.
+pub async fn aim(env: &Env<'_>, run: &mut DesktopRun, args: &Value) -> Result<Vec<Ring>, String> {
+    take_desktop(env, run).await?;
+    let mut tokens = Vec::new();
+    for item in items(args) {
+        let token = token(item).ok_or("Name each control by its element_token from get_window_state.")?;
+        tokens.push((token.to_string(), labelled(item)));
+    }
+    if tokens.is_empty() || tokens.len() > MAX_RINGS {
+        return Err(format!("Give one to {MAX_RINGS} controls."));
+    }
+    let calls: Vec<(String, Value)> =
+        tokens.iter().map(|(token, _)| ("click".to_string(), json!({ "element_token": token }))).collect();
+    let apps = guard(env, run, &calls).inspect_err(|e| env.log(&format!("refused: {e}")))?;
+    consent(env, run, &apps).await?;
+    let rings: Vec<Ring> = tokens
+        .into_iter()
+        .filter_map(|(token, label)| {
+            let e = run.elements.get(&token)?;
+            let label = label.or_else(|| e.label.clone()).unwrap_or_default();
+            Some(Ring { label, at: (e.pid?, e.window), screen: e.screen, token })
+        })
+        .collect();
+    env.log(&format!("showed: {}", pointed(args)));
+    Ok(rings)
+}
+
+/// Where the rings are on the newest picture. One that is not on it is left out.
+pub fn on_picture(run: &DesktopRun, rings: &[Ring]) -> Vec<Spotted> {
+    let Some(shown) = run.shown.as_ref().filter(|s| s.width > 0 && s.height > 0) else { return Vec::new() };
+    let (width, height) = (f64::from(shown.width), f64::from(shown.height));
+    let read = |token: &str| token.split(':').next().unwrap_or_default().to_string();
+    rings
+        .iter()
+        .filter(|ring| same(ring.at, shown.at))
+        .filter_map(|ring| {
+            // The newest read of the control at that place, else the read the model named.
+            let newest = run
+                .elements
+                .iter()
+                .filter(|(_, e)| e.window == ring.at.1 && ring.screen.is_some() && e.screen == ring.screen)
+                .filter(|(_, e)| e.frame.is_some())
+                .max_by_key(|(token, _)| read(token))
+                .map(|(_, e)| e);
+            let f = newest.or_else(|| run.elements.get(&ring.token))?.frame?;
+            let part = |n: u32, of: f64| (f64::from(n) / of).min(1.0);
+            Some(Spotted {
+                label: ring.label.clone(),
+                x: part(f.x, width),
+                y: part(f.y, height),
+                w: part(f.w, width),
+                h: part(f.h, height),
+            })
+        })
+        .collect()
+}
+
+/// "Show me how", from a turn or from the live model: a ring on this screen, or for a phone on
+/// its picture of the window. Says what was drawn.
+pub async fn show_where(
+    env: &Env<'_>,
+    run: &mut DesktopRun,
+    screen: &crate::voice_control::Screen,
+    pool: &McpPool,
+    runtimes: &Path,
+    data_dir: &Path,
+    args: &Value,
+) -> Result<String, String> {
+    let rings = aim(env, run, args).await?;
+    let shown = if env.phone {
+        let mut spots = on_picture(run, &rings);
+        // A model that can't see has no picture of the window yet, so one is taken for the phone.
+        if let (true, Some((pid, window))) = (spots.len() < rings.len(), rings.first().map(|r| r.at)) {
+            let look = json!({ "pid": pid, "window_id": window });
+            call(env, run, pool, runtimes, data_dir, "get_window_state", &look, true).await?;
+            spots = on_picture(run, &rings);
+        }
+        if spots.is_empty() {
+            return Err("I can't mark it on the picture. Tell them where it is in words.".to_string());
+        }
+        let count = spots.len();
+        env.sink.emit(super::AgentEvent::Point { items: spots });
+        count
+    } else {
+        // A window must not be built on an async thread.
+        let (screen, rings) = (screen.clone(), rings.clone());
+        tauri::async_runtime::spawn_blocking(move || screen.point(&rings)).await.map_err(|e| e.to_string())??
+    };
+    let of = if shown < rings.len() { format!(" of {}", rings.len()) } else { String::new() };
+    Ok(format!("I drew {shown}{of} ring(s). Nothing was clicked. Tell them in one short sentence."))
 }
 
 // ---- the panel (`CU-UI-4`) ----
@@ -2062,6 +2322,9 @@ pub struct DesktopPanelState {
     pub live: bool,
     /// The model reads the window's controls; it is shown no pictures.
     pub reading: bool,
+    /// The window's id, for a phone that wants another look (`VC-16`).
+    #[serde(skip)]
+    pub window: Option<u64>,
 }
 
 /// Per conversation, in memory. After a restart the driver is gone, so there is nothing to show.
@@ -2078,6 +2341,45 @@ pub fn publish(sink: &AgentEventSink, conversation_id: &str, state: DesktopPanel
         .get_or_insert_with(HashMap::new)
         .insert(conversation_id.to_string(), state.clone());
     sink.desktop(state);
+}
+
+/// The ids of the windows on the screen, the front one first, without Poiesis's own. `None` where
+/// nothing is done with them: only Windows tells which app a window id belongs to.
+pub async fn windows_now() -> Option<Vec<u64>> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let list = || xcap::Window::all().ok().map(|all| all.iter().filter_map(|w| w.id().ok().map(u64::from)).collect());
+    tauri::async_runtime::spawn_blocking(list).await.ok().flatten()
+}
+
+/// The first window that was not there before.
+fn newcomer(before: &[u64], now: &[u64]) -> Option<u64> {
+    now.iter().copied().find(|w| !before.contains(w))
+}
+
+/// `open_app` opened an app in this chat: what comes next is about it, and not about the window I
+/// worked in before. An app that was open already shows no new window; then no window is
+/// remembered, and the one in front counts.
+pub async fn follow_opened(sink: &AgentEventSink, conversation_id: &str, app: &str, before: Option<Vec<u64>>) {
+    let mut window = None;
+    if let Some(before) = before {
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        while window.is_none() && std::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            window = windows_now().await.and_then(|now| newcomer(&before, &now));
+        }
+    }
+    opened(sink, conversation_id, app, window);
+}
+
+/// The panel moves on to an app that was just opened. I have not looked at it, so there is no picture.
+fn opened(sink: &AgentEventSink, conversation_id: &str, app: &str, window: Option<u64>) {
+    let before = panel_of(conversation_id);
+    let (live, reading) = before.as_ref().map_or((false, false), |p| (p.live, p.reading));
+    let trail = before.map(|p| p.trail).unwrap_or_default();
+    let state = DesktopPanelState { app: app.to_string(), title: String::new(), picture: None, trail, live, reading, window };
+    publish(sink, conversation_id, state);
 }
 
 /// Publish what the last call did.
@@ -2102,7 +2404,7 @@ fn show(env: &Env<'_>, run: &DesktopRun, at: Spot, app: &str, state: Option<&Val
     publish(
         env.sink,
         env.conversation_id,
-        DesktopPanelState { app: app.to_string(), title, picture, trail, live: true, reading: !sees },
+        DesktopPanelState { app: app.to_string(), title, picture, trail, live: true, reading: !sees, window: at.1 },
     );
 }
 
@@ -2250,9 +2552,12 @@ mod tests {
                 call_id: "call-1",
                 headless: false,
                 remote: false,
+                phone: false,
                 on: true,
                 own: OWN,
                 patience: Duration::from_millis(50),
+                front: None,
+                quick: false,
             }
         }
 
@@ -2290,8 +2595,67 @@ mod tests {
         run
     }
 
+    /// `VC-12`: what a read of a window with one button says, as `learn` takes it in.
+    fn learned(run: &mut DesktopRun, snapshot: &str, label: &str) {
+        let state = json!({
+            "pid": 7, "window_id": 3, "snapshot_id": snapshot,
+            "elements": [{
+                "element_token": format!("{snapshot}:1"), "role": "Button", "label": label,
+                "frame": { "x": -1800.0, "y": 100.0, "w": 60.0, "h": 30.0 },
+                "screenshot_frame": { "x": 400.0, "y": 150.0, "w": 80.0, "h": 30.0 }
+            }]
+        });
+        learn(run, &state, None);
+    }
+
     fn element(label: &str, is_password: bool, pid: u32) -> Element {
-        Element { label: Some(label.into()), role: "button".into(), is_password, frame: None, pid: Some(pid), window: None }
+        let role = "button".into();
+        Element { label: Some(label.into()), role, is_password, frame: None, screen: None, pid: Some(pid), window: None }
+    }
+
+    #[tokio::test]
+    async fn a_ring_needs_a_known_element() {
+        let _turn = TURN.lock().await;
+        let fx = Fixture::new();
+        let mut run = run_with(procs());
+        let env = fx.env("c1", "r1");
+        let unknown = json!({ "items": [{ "element_token": "s9:1", "label": "Bold" }] });
+        assert!(aim(&env, &mut run, &unknown).await.unwrap_err().contains("I don't know that element"));
+        for none_or_many in [json!({ "items": [] }), json!({ "items": vec![json!({ "element_token": "s9:1" }); 4] })] {
+            assert!(aim(&env, &mut run, &none_or_many).await.unwrap_err().contains("one to 3"));
+        }
+        assert_eq!(fx.asked(), 0);
+    }
+
+    /// `VC-12`: showing is not pressing. The app needs its yes; a button named Send asks nothing more.
+    #[tokio::test]
+    async fn a_ring_asks_for_the_app_and_nothing_about_a_send() {
+        let _turn = TURN.lock().await;
+        let fx = Fixture::new();
+        let mut run = run_with(procs());
+        learned(&mut run, "s1", "Send");
+        let env = fx.env("c1", "r1");
+        let args = json!({ "items": [{ "element_token": "s1:1", "label": "Send" }] });
+        let (rings, request) = tokio::join!(aim(&env, &mut run, &args), fx.answer(Decision::Once));
+        let rings = rings.unwrap();
+        assert_eq!(request["capability"], "desktop");
+        assert_eq!(fx.asked(), 1);
+        assert_eq!(rings[0].screen, Some(ScreenRect { x: -1800, y: 100, w: 60, h: 30 }), "left of the main monitor");
+
+        assert!(on_picture(&run, &rings).is_empty(), "there is no picture yet");
+        let shown = |window| Shown {
+            path: PathBuf::from("shot.png"),
+            at: (7, Some(window)),
+            app: "Notepad".into(),
+            title: String::new(),
+            width: 800,
+            height: 600,
+        };
+        run.shown = Some(shown(3));
+        let spot = Spotted { label: "Send".into(), x: 0.5, y: 0.25, w: 0.1, h: 0.05 };
+        assert_eq!(on_picture(&run, &rings), vec![spot]);
+        run.shown = Some(shown(4));
+        assert!(on_picture(&run, &rings).is_empty(), "a picture of another window");
     }
 
     #[test]
@@ -3033,6 +3397,34 @@ mod tests {
         assert!(seen.iter().any(|e| e["verb"] == "Waiting:" && e["target"] == "\u{201c}Edit the poem\u{201d} is using the desktop"), "{seen:?}");
     }
 
+    /// "Open Paint", then "Draw": the second was about the window from before Paint.
+    #[test]
+    fn an_opened_app_takes_the_place_of_the_window_before() {
+        assert_eq!(newcomer(&[1, 2], &[2, 9, 1]), Some(9));
+        assert_eq!(newcomer(&[1, 2], &[2, 1]), None, "it was open already");
+
+        let f = Fixture::new();
+        let code = DesktopPanelState {
+            app: "Code".into(),
+            title: "plan.md".into(),
+            picture: Some("code.png".into()),
+            trail: vec!["looked at Code".into()],
+            live: true,
+            reading: false,
+            window: Some(66),
+        };
+        publish(&f.sink, "opened", code.clone());
+        opened(&f.sink, "opened", "Paint", Some(9));
+        let panel = panel_of("opened").unwrap();
+        assert_eq!((panel.app.as_str(), panel.title.as_str(), panel.window), ("Paint", "", Some(9)));
+        assert_eq!(panel.picture, None, "a picture of Code is not one of Paint");
+        assert!(panel.live && panel.trail == ["looked at Code"]);
+
+        publish(&f.sink, "opened", code);
+        opened(&f.sink, "opened", "Paint", None);
+        assert_eq!(panel_of("opened").unwrap().window, None, "then the one in front counts, not Code");
+    }
+
     #[tokio::test]
     async fn the_owner_is_released_when_the_run_is_dropped() {
         let _turn = TURN.lock().await;
@@ -3042,7 +3434,7 @@ mod tests {
         publish(
             &f.sink,
             "drop",
-            DesktopPanelState { app: "Notepad".into(), title: String::new(), picture: None, trail: vec![], live: true, reading: false },
+            DesktopPanelState { app: "Notepad".into(), title: String::new(), picture: None, trail: vec![], live: true, reading: false, window: None },
         );
         assert_eq!(OWNER.lock().unwrap().as_ref().map(|o| o.run.clone()).as_deref(), Some("run-d"));
         drop(run);
@@ -3544,6 +3936,104 @@ mod tests {
         assert_eq!((panel.app.as_str(), panel.title.as_str(), panel.live), ("Notepad", "list.txt", true));
         assert_eq!(panel.trail, ["looked at Notepad"]);
         assert_eq!(f.db.count_activity_since("desktop", "did: ", 0).unwrap(), 1);
+    }
+
+    /// `VC-9`: what is in front is in front already. Another window of the app is still asked about.
+    #[tokio::test]
+    async fn a_window_in_front_is_not_asked_about_and_another_one_is() {
+        let _turn = TURN.lock().await;
+        let f = Fixture::new();
+        f.db.add_capability_grant("desktop-app", "notepad.exe").unwrap();
+        let mut run = run_with(procs());
+        let env = Env { front: Some(3), ..f.env("front", "r") };
+        let click = |window: u64| json!({ "pid": 7, "window_id": window, "x": 1, "y": 1, "delivery_mode": "foreground" });
+        admit(&env, &mut run, "click", &click(3)).await.unwrap();
+        assert_eq!(f.asked(), 0);
+        let other = click(4);
+        let (out, asked) = tokio::join!(admit(&env, &mut run, "click", &other), f.answer(Decision::Deny));
+        assert!(out.unwrap_err().contains("said no"));
+        assert_eq!(asked["capability"], "takeover");
+    }
+
+    /// `VC-10`: a command without a model asks for a new app like any other call.
+    #[tokio::test]
+    async fn an_instant_asks_for_a_new_app() {
+        let _turn = TURN.lock().await;
+        let f = Fixture::new();
+        let mut run = run_with(procs());
+        let front = crate::voice_control::Front { app: "Notepad".into(), key: "notepad.exe".into(), pid: 7, window_id: 3 };
+        let (tool, args) = crate::voice_control::instant::Instant::ScrollDown.call(&front);
+        let env = Env { front: Some(3), quick: true, ..f.env("instant", "voice-instant") };
+        let (out, asked) = tokio::join!(admit(&env, &mut run, tool, &args), f.answer(Decision::Deny));
+        assert_eq!(asked["capability"], "desktop");
+        assert!(out.unwrap_err().starts_with("The person said no"));
+    }
+
+    fn scroll_front() -> (&'static str, Value) {
+        let front = crate::voice_control::Front { app: "Notepad".into(), key: "notepad.exe".into(), pid: 7, window_id: 3 };
+        crate::voice_control::instant::Instant::ScrollDown.call(&front)
+    }
+
+    /// `D14`: one yes for the app, for this session and no other chat.
+    #[tokio::test]
+    async fn a_yes_on_the_phone_lasts_for_the_session_and_not_for_another_chat() {
+        let _turn = TURN.lock().await;
+        let f = Fixture::new();
+        let (tool, args) = scroll_front();
+        let mut run = run_with(procs());
+        let env = Env { remote: true, phone: true, ..f.env("phone", "r1") };
+        let (out, asked) = tokio::join!(admit(&env, &mut run, tool, &args), f.answer(Decision::Chat));
+        assert_eq!(asked["capability"], "desktop");
+        assert!(out.is_ok(), "{out:?}");
+        drop(run);
+        let mut run = run_with(procs());
+        let env = Env { remote: true, phone: true, ..f.env("phone", "r2") };
+        assert!(admit(&env, &mut run, tool, &args).await.is_ok(), "not asked again");
+        drop(run);
+        let mut run = run_with(procs());
+        let env = Env { remote: true, phone: true, ..f.env("another", "r3") };
+        let (out, asked) = tokio::join!(admit(&env, &mut run, tool, &args), f.answer(Decision::Deny));
+        assert_eq!(asked["capability"], "desktop");
+        assert!(out.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_yes_for_always_at_the_computer_does_not_count_on_the_phone() {
+        let _turn = TURN.lock().await;
+        let f = Fixture::new();
+        f.db.add_capability_grant("desktop-app", "notepad.exe").unwrap();
+        let (tool, args) = scroll_front();
+        let mut run = run_with(procs());
+        let env = Env { remote: true, phone: true, ..f.env("phone", "r") };
+        let (out, asked) = tokio::join!(admit(&env, &mut run, tool, &args), f.answer(Decision::Deny));
+        assert_eq!(asked["capability"], "desktop");
+        assert!(out.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_ordinary_phone_turn_still_asks_each_time() {
+        let _turn = TURN.lock().await;
+        let f = Fixture::new();
+        f.perms.add_chat_app("c", "notepad.exe");
+        let (tool, args) = scroll_front();
+        let mut run = run_with(procs());
+        let env = Env { remote: true, ..f.env("c", "r") };
+        let (out, asked) = tokio::join!(admit(&env, &mut run, tool, &args), f.answer(Decision::Deny));
+        assert_eq!(asked["capability"], "desktop");
+        assert!(out.is_err());
+    }
+
+    /// `VC-9`: the bar's kept driver ends when a run works with its own, and only then.
+    #[tokio::test]
+    async fn the_kept_driver_ends_when_another_one_is_used() {
+        let _turn = TURN.lock().await;
+        let kept = Arc::new(McpPool::new(HashMap::new()));
+        kept.lock().await.insert(ID.to_string(), fake_driver().await);
+        keep(&kept);
+        end_kept_unless(&kept).await;
+        assert!(kept.lock().await.contains_key(ID));
+        end_kept_unless(&McpPool::new(HashMap::new())).await;
+        assert!(!kept.lock().await.contains_key(ID));
     }
 
     // ---- step words ----

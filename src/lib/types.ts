@@ -503,6 +503,8 @@ export const ALL_VIEWS = [
   "providers",
   "engines",
   "runtime",
+  // `VOC-UI-6`: how I hear, how I sound, and voice control.
+  "voice",
   "apps",
   "settings",
   "library",
@@ -569,6 +571,7 @@ export const HUB_SECTIONS: { view: View; label: string; icon: string; group?: Hu
   { view: "apps", label: "Apps", icon: "◇", group: "capabilities" },
   { view: "vault", label: "Vault", icon: "⚿", group: "capabilities" },
   { view: "mail", label: "Mail", icon: "✉", group: "capabilities" },
+  { view: "voice", label: "Voice", icon: "∿", group: "capabilities" },
   { view: "remote", label: "Remote", icon: "⇆", group: "capabilities" },
   // Poiesis: who I am and how I work.
   { view: "self", label: "Self", icon: "", group: "poiesis" },

@@ -34,6 +34,7 @@ mod secrets;
 mod telemetry;
 pub mod vault;
 mod tray;
+pub mod voice_control;
 pub mod waiting;
 
 use tauri::{Emitter, Manager};
@@ -90,6 +91,7 @@ pub fn run() {
                 app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
                 app.handle().plugin(tauri_plugin_process::init())?;
                 app.handle().plugin(tauri_plugin_notification::init())?;
+                app.handle().plugin(tauri_plugin_global_shortcut::Builder::new().build())?;
                 commands::updater::manage(app.handle());
                 // REM-1: the tray icon and the login start. The icon is what is left when the
                 // window is closed.
@@ -99,7 +101,7 @@ pub fn run() {
 
             // No WebView2 microphone box: the user already asked to talk.
             #[cfg(windows)]
-            mic_permission::allow_for_app(app.handle());
+            mic_permission::allow_for(app.handle(), "main");
 
             // All local state (runtimes, models, db) lives under the app-data dir.
             let base_dir = app
@@ -239,6 +241,9 @@ pub fn run() {
             // than accepting work it cannot do.
             agent::background::init(app.handle().clone());
             waiting::init(app.handle().clone());
+            // `VC-2`: takes the shortcut when the experiment is on.
+            app.manage(voice_control::VoiceControl::default());
+            app.state::<voice_control::VoiceControl>().refresh(app.handle());
             // `REM-3`: the gateway for a phone. It reads its switch from the settings, so it
             // needs `app.manage(db)`; it does nothing until a transport hands it a message.
             let gateway = remote::Gateway::new(app.handle().clone());
@@ -277,6 +282,7 @@ pub fn run() {
             remote::cmd::remote_cancel_code_cmd,
             remote::cmd::remote_senders_cmd,
             remote::cmd::remote_remove_sender_cmd,
+            remote::cmd::remote_set_control_cmd,
             remote::cmd::remote_telegram_status_cmd,
             remote::cmd::remote_telegram_connect_cmd,
             remote::cmd::remote_telegram_disconnect_cmd,
@@ -301,6 +307,8 @@ pub fn run() {
             commands::conversations::conversation_summaries_cmd,
             commands::memory::get_memory_context_cmd,
             commands::memory::context_manifest_cmd,
+            commands::memory::context_sizes_cmd,
+            commands::memory::context_preview_cmd,
             commands::memory::list_memory_facts_cmd,
             commands::memory::update_memory_fact_cmd,
             commands::memory::keep_memory_fact_cmd,
@@ -363,6 +371,8 @@ pub fn run() {
             commands::conversations::search_messages_cmd,
             commands::conversations::list_artifacts_cmd,
             commands::conversations::list_all_artifacts_cmd,
+            commands::conversations::library_artifacts_cmd,
+            commands::conversations::library_sessions_cmd,
             commands::conversations::session_card_cmd,
             commands::conversations::session_report_cmd,
             commands::conversations::session_event_cmd,
@@ -529,6 +539,17 @@ pub fn run() {
             commands::decide::decide_usage_cmd,
             commands::experiments::experiments_list_cmd,
             commands::experiments::set_experiment_cmd,
+            commands::voice_control::voice_control_open_cmd,
+            commands::voice_control::voice_control_close_cmd,
+            commands::voice_control::voice_control_state_cmd,
+            commands::voice_control::voice_control_say_cmd,
+            commands::voice_control::voice_control_answer_cmd,
+            commands::voice_control::voice_control_stop_cmd,
+            commands::voice_control::voice_control_shortcut_cmd,
+            commands::voice_control::voice_control_mode_cmd,
+            commands::voice_control::voice_control_show_cmd,
+            commands::voice_control::voice_control_point_cmd,
+            commands::voice_control::voice_control_live_check_cmd,
             commands::experiments::experiments_seen_cmd,
             commands::experiments::experiment_report_cmd,
             commands::experiments::experiment_reset_cmd,

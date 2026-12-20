@@ -2,7 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import { VoiceRing } from "voice-ring";
 import { voiceDownload } from "../../lib/api";
 import { activityFor, activitySummary, ACTIVITY_SHOWN, type ActivityRow } from "../../lib/voice/activity";
-import { hideVoiceSurface, leaveVoice, openVoice, voiceNeeds, voiceSession, type VoiceNeeds } from "../../lib/voice/controller";
+import {
+  BAR_HAS_MIC,
+  closeVoiceBar,
+  hideVoiceSurface,
+  leaveVoice,
+  openVoice,
+  voiceNeeds,
+  voiceSession,
+  type VoiceNeeds,
+} from "../../lib/voice/controller";
 import { useVoiceStore } from "../../lib/voice/voiceStore";
 import { useAppStore } from "../../lib/store";
 import { MicIcon, MicOffIcon } from "../Icons/Icons";
@@ -98,6 +107,7 @@ export default function VoiceMode() {
       : null
   );
   const problem = useVoiceStore((s) => s.problem);
+  const barOpen = useAppStore((s) => s.voiceBarOpen);
   const startedAt = useVoiceStore((s) => s.startedAt);
   // What Poiesis did this turn: the last answer, if it came after voice began.
   const lastMessage = useAppStore((s) => {
@@ -194,9 +204,15 @@ export default function VoiceMode() {
         ) : error ? (
           <div className="voice-note voice-note-error" role="alert">
             <span>{error}</span>
-            <button className="voice-btn" onClick={() => void start()}>
-              Try again
-            </button>
+            {error === BAR_HAS_MIC && barOpen ? (
+              <button className="voice-btn" onClick={() => void closeVoiceBar().then(start)}>
+                Close the bar
+              </button>
+            ) : (
+              <button className="voice-btn" onClick={() => void start()}>
+                Try again
+              </button>
+            )}
           </div>
         ) : (
           <div className="voice-captions" aria-live="off">

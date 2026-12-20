@@ -20,7 +20,7 @@ export function Section({
   children?: ReactNode;
 }) {
   return (
-    <section className="model-section rt-section">
+    <section className="model-section rt-section" aria-label={title}>
       <div className="section-head">
         <h2 className="section-title">{title}</h2>
         {aside}

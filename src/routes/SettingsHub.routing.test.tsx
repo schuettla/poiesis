@@ -66,6 +66,7 @@ describe("the settings hub", () => {
     const byLabel: Record<string, View> = {
       "First steps": "firststeps",
       General: "settings",
+      Voice: "voice",
       Models: "models",
       Providers: "providers",
       Runtime: "runtime",

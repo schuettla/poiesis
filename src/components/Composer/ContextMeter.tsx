@@ -1,5 +1,6 @@
 import { useAppStore } from "../../lib/store";
-import { estimateTokens } from "../../lib/context";
+import { KEEP_RECENT, KEEP_RECENT_WORKSPACE, RESPONSE_RESERVE, estimateTokens } from "../../lib/context";
+import { fitting, setupTokens } from "../../lib/contextSizes";
 import "./ContextMeter.css";
 
 export type ContextUsage = { used: number; budget: number; fill: number; label: string };
@@ -10,6 +11,8 @@ export function useContextUsage(draft = ""): ContextUsage | null {
   const budget = useAppStore((s) => s.contextBudget);
   const conv = useAppStore((s) => s.conversations.find((c) => c.id === s.activeConversationId));
   const systemPrompt = useAppStore((s) => s.systemPrompt);
+  const sizes = useAppStore((s) => (s.activeConversationId ? s.contextSizes[s.activeConversationId] : undefined));
+  const setup = useAppStore((s) => (s.activeConversationId ? s.contextSetup[s.activeConversationId] : undefined));
 
   if (!conv || !budget) return null;
 
@@ -18,11 +21,17 @@ export function useContextUsage(draft = ""): ContextUsage | null {
   const cut = boundary ? conv.messages.findIndex((m) => m.id === boundary) : -1;
   const sent = conv.messages.slice(cut + 1);
 
-  const used =
-    estimateTokens(systemPrompt) +
+  // The instructions, memory, skills and tool specs that go with every message: as counted for
+  // the picked model, else as the last request measured them, else only the system prompt.
+  const last = sizes?.[sizes.length - 1];
+  const fixed =
+    (setup ?? (last ? setupTokens(last) : estimateTokens(systemPrompt))) +
     estimateTokens(conv.summary ?? "") +
-    estimateTokens(draft) +
-    sent.reduce((n, m) => n + estimateTokens(m.text), 0);
+    estimateTokens(draft);
+  // Older turns that do not fit are summarized or left out, so they take no room.
+  const turns = sent.map((m) => estimateTokens(m.text));
+  const keep = conv.workspace ? KEEP_RECENT_WORKSPACE : KEEP_RECENT;
+  const used = fixed + fitting(turns, budget * (1 - RESPONSE_RESERVE) - fixed, keep);
 
   const label = `~${used.toLocaleString()} / ${budget.toLocaleString()} tokens${
     conv.summary ? " · older turns summarized" : ""

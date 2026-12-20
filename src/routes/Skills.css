@@ -1,26 +1,116 @@
-/* Skills tab (SKL-UI-1) — reuses Apps.css's connector-card/field/btn
-   vocabulary; only what's specific to a skill row lives here. */
+/* Settings > Skills (SKL-UI-1). The cards and rows are those of Tools (`Tools.css`,
+   `RuntimeParts`); only what a skill needs beyond them is here. */
 
-.skills-header-actions {
+.skill-line {
+  cursor: default;
+}
+/* Everything but the switch opens the skill. */
+.skill-open {
+  flex: 1;
+  min-width: 0;
   display: flex;
-  gap: 10px;
-  margin-bottom: 4px;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.skill-caret {
+  display: inline-flex;
+  color: var(--ink-faint);
+}
+.skill-open:hover .skill-caret {
+  color: var(--ink);
 }
 
-/* Where a user's skills live. Stated once, near the top, because on a fresh
-   install the folder is empty and unnamed — the path is the instruction. */
-.skills-folder-line {
-  margin: -4px 0 18px;
+/* ---- an open skill ---- */
+.skill-details .rt-row {
+  align-items: baseline;
+  padding: 10px 0;
+  line-height: 1.5;
+}
+.skill-details .rt-value {
+  overflow-wrap: anywhere;
+}
+.skill-steps-block {
+  padding-top: 10px;
+  font-family: var(--font-sans);
   font-size: var(--fs-ui);
+}
+.skill-steps {
+  margin: 8px 0 0;
+  padding: 12px 14px;
+  background: var(--fill-quiet);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: var(--fs-footnote);
   line-height: 1.6;
-  color: var(--ink-muted);
-  max-width: 68ch;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
-.skills-nowrap {
-  white-space: nowrap;
-  font-family: var(--font-mono, monospace);
-  font-size: 0.92em;
+.skill-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
+.skill-details > .skill-buttons {
+  margin: 12px 0 4px;
+}
+.skill-error {
+  margin-bottom: 16px;
+}
+
+/* ---- write, edit, import ---- */
+.skill-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+}
+.skill-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.skill-steps-input {
+  font-family: var(--font-mono);
+  font-size: var(--fs-footnote);
+  line-height: 1.6;
+  resize: vertical;
+}
+/* SKL-4 import: skills other agents left on this machine. */
+.skill-found {
+  max-height: 380px;
+  overflow-y: auto;
+  border-top: 1px solid var(--paper-edge);
+  border-bottom: 1px solid var(--paper-edge);
+}
+.skill-found-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 6px;
+  font-family: var(--font-sans);
+  cursor: pointer;
+}
+.skill-found-row + .skill-found-row {
+  border-top: 1px solid var(--paper-edge);
+}
+.skill-found-row:hover {
+  background: var(--fill-hover);
+}
+.skill-found-row input {
+  flex: none;
+  margin-top: 3px;
+}
+
+/* A link inside a sentence that names a path. Used by the persona and team editors too. */
 .link-btn {
   background: none;
   border: none;
@@ -35,101 +125,4 @@
 }
 .link-btn:hover {
   color: var(--ink-strong, var(--ink));
-}
-
-.skills-write-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 12px;
-}
-
-.skill-source-badge {
-  font-size: var(--fs-caption);
-  color: var(--ink-faint);
-  border: 1px solid var(--paper-edge-2);
-  border-radius: var(--radius-lg);
-  padding: 1px 8px;
-}
-
-.skill-partial-chip {
-  font-size: var(--fs-caption);
-  color: var(--ink-muted);
-}
-
-.skill-when {
-  font-size: var(--fs-footnote);
-  color: var(--ink-faint);
-  margin-top: 2px;
-}
-
-.skill-usage {
-  font-size: var(--fs-footnote);
-  color: var(--ink-faint);
-  margin-top: 2px;
-}
-
-.skills-view-body {
-  margin-top: 8px;
-}
-
-.skills-view-pre {
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 320px;
-  overflow-y: auto;
-}
-
-/* SKL-4 import: skills other agents left on this machine. Deliberately a
-   panel the user opens, not a standing list — Poiesis doesn't survey the disk
-   for other products' folders unasked. */
-.skills-import {
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid var(--paper-edge-2);
-}
-.skills-import-lede {
-  margin: 0 0 10px;
-  font-size: var(--fs-ui);
-  line-height: 1.55;
-  color: var(--ink-muted);
-  max-width: 68ch;
-}
-.skills-import-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 12px 0;
-  max-height: 340px;
-  overflow-y: auto;
-}
-.skills-import-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: var(--radius);
-  cursor: pointer;
-}
-.skills-import-row:hover {
-  background: var(--fill-hover);
-}
-.skills-import-body {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-.skills-import-name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: var(--fs-ui);
-  color: var(--ink);
-}
-.skills-import-desc {
-  font-size: var(--fs-footnote);
-  line-height: 1.5;
-  color: var(--ink-faint);
 }

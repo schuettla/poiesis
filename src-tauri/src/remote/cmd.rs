@@ -2,7 +2,7 @@
 //! allow-list: remote cannot change remote (plan, Part III.8).
 
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use super::pairing::{self, Sender};
 use super::telegram::{self, Status as TelegramStatus, Telegram, TelegramApi};
@@ -128,15 +128,39 @@ pub fn remote_senders_cmd(db: State<'_, Db>) -> Vec<Sender> {
 /// Remove a paired sender. It has to pair again with a new code.
 #[tauri::command]
 pub fn remote_remove_sender_cmd(
+    app: AppHandle,
     gw: State<'_, Gateway>,
     db: State<'_, Db>,
     transport: String,
     id: String,
 ) -> Result<bool, String> {
     let removed = pairing::remove(&db, &transport, &id)?;
+    end_voice_control(&app, &id);
     // A phone that is removed loses its open link at once, not at its next request.
     gw.kick(&id);
     Ok(removed)
+}
+
+/// `VC-13`: may this phone use the apps on this computer? Only the window says so.
+#[tauri::command]
+pub fn remote_set_control_cmd(
+    app: AppHandle,
+    gw: State<'_, Gateway>,
+    db: State<'_, Db>,
+    id: String,
+    on: bool,
+) -> Result<RemoteStatus, String> {
+    crate::voice_control::phone::set_level(&db, &id, on)?;
+    if !on {
+        end_voice_control(&app, &id);
+    }
+    Ok(status(&gw, &db))
+}
+
+/// A phone that may no longer do it loses its session, and what runs for it stops.
+fn end_voice_control(app: &AppHandle, id: &str) {
+    let here = Some(crate::voice_control::phone::ENDED_HERE);
+    crate::voice_control::phone::drop_session(app, Some(id), here);
 }
 
 #[cfg(test)]

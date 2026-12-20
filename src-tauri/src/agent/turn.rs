@@ -19,6 +19,7 @@ use serde::Deserialize;
 use tauri::ipc::Channel;
 
 use crate::agent::context::{self, GatherOpts, KEEP_RECENT, KEEP_RECENT_WORKSPACE};
+use crate::agent::context_sizes::{ContextSizes, Item};
 use crate::agent::fleet::{ChatGuard, StopReason};
 use crate::agent::plan::Plan;
 use crate::agent::run::{AgentEventSink, RunOptions};
@@ -246,6 +247,14 @@ pub fn user_text(input: &TurnInput, pdfs: &[(String, PdfBody)], sees: bool) -> S
             input.model.name
         ));
     }
+    // `VC-3`: what "this" means to someone who talks over another app.
+    if let Some(front) = input.options.control.as_ref().and_then(|c| c.front.as_ref()) {
+        out.push_str(&front.line());
+    }
+    // `VC-20`: what the live model made of the words.
+    if let Some(task) = input.options.control.as_ref().and_then(|c| c.task.as_ref()) {
+        out.push_str(&format!("\n\n[The live model that listens handed this over to you: {task}]"));
+    }
     out
 }
 
@@ -351,17 +360,22 @@ fn folding_sink(channel: Channel<AgentEvent>) -> (AgentEventSink, Arc<Mutex<Turn
 // History, its budget and compaction
 // ---------------------------------------------------------------------------
 
-/// How many tokens of history, summary and prompt this turn may fill. Ported
-/// from the window's `resolveBudget`, and deliberately not the run's own
-/// `context_window` (the meter), which is read off the pricing table.
-pub fn context_budget(model: &TurnModel, provider: Option<&str>, engine_ctx: Option<u32>) -> usize {
+/// How many tokens of history, summary and prompt this turn may fill. The same
+/// rule as the window's `resolveBudget`.
+pub fn context_budget(model: &TurnModel, target: &ChatTarget, engine_ctx: Option<u32>) -> usize {
     match model.provenance.as_str() {
-        // Published windows of the hosted providers; OpenRouter's is the default.
-        "cloud" => match provider {
-            Some("anthropic") => 200_000,
-            Some("openai") => 128_000,
-            _ => DEFAULT_CLOUD_CTX,
-        },
+        // What the provider's catalog says of this very model. The figure per
+        // provider is only for a model the catalog has not told us about.
+        "cloud" => {
+            let provider = target.provider.as_deref().unwrap_or_default();
+            crate::cloud::tier_facts(provider, target.model.as_deref().unwrap_or_default())
+                .and_then(|f| f.window)
+                .unwrap_or(match provider {
+                    "anthropic" => 200_000,
+                    "openai" => 128_000,
+                    _ => DEFAULT_CLOUD_CTX,
+                })
+        }
         // `/v1/models` does not report a window, so the user's own figure is
         // the only one there is.
         "endpoint" => model.ctx_size.map_or(DEFAULT_ENDPOINT_CTX, |n| n as usize),
@@ -436,7 +450,7 @@ async fn budgeted_turns(
     let conversation_id = input.conversation_id.as_str();
     let conv = db.get_conversation(conversation_id).ok().flatten();
     let keep = if conv.as_ref().is_some_and(|c| c.workspace) { KEEP_RECENT_WORKSPACE } else { KEEP_RECENT };
-    let budget = context_budget(&input.model, input.target.provider.as_deref(), env.mgr.engine_ctx_size().await);
+    let budget = context_budget(&input.model, &input.target, env.mgr.engine_ctx_size().await);
 
     let mut summary = conv.as_ref().and_then(|c| c.summary.clone()).unwrap_or_default();
     let boundary = conv.and_then(|c| c.summary_upto_message_id);
@@ -479,6 +493,78 @@ async fn budgeted_turns(
 // Settings the turn reads
 // ---------------------------------------------------------------------------
 
+/// What the next message of a chat would carry besides itself, by part and thing by thing.
+#[derive(Debug, serde::Serialize)]
+pub struct ContextPreview {
+    #[serde(flatten)]
+    pub sizes: ContextSizes,
+    pub items: Vec<Item>,
+    /// Tokens of older messages that do not fit, and so are summarized or left out.
+    pub left_out: u64,
+}
+
+/// What a local model will run with once it is loaded. The running engine speaks for a
+/// loaded one; before that only the model list knows.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Planned {
+    pub window: usize,
+    pub tier: tier::ModelTier,
+}
+
+/// Build the next request of a chat without sending it, so the context dialog can show any
+/// chat, also one that has not run since it was opened. Nothing is written.
+pub async fn preview(
+    env: &TurnEnv<'_>,
+    conversation_id: &str,
+    model: &TurnModel,
+    target: &ChatTarget,
+    tools_enabled: bool,
+    planned: Option<Planned>,
+) -> ContextPreview {
+    let db = env.db;
+    let (tier, window) = match planned {
+        Some(p) => (p.tier, p.window),
+        None => (
+            crate::commands::agent::tier_of(env.mgr, db, target).await,
+            context_budget(model, target, env.mgr.engine_ctx_size().await),
+        ),
+    };
+    let tools_enabled = tier::tools_on(tools_enabled, tier);
+    let inputs = context::gather_preview(
+        db,
+        env.memory,
+        env.mgr,
+        env.embed_mgr,
+        GatherOpts { conversation_id, tools_enabled, tier, model_name: &model.name, query: "", attended: false },
+    )
+    .await;
+    let conv = db.get_conversation(conversation_id).ok().flatten();
+    let summary = conv.as_ref().and_then(|c| c.summary.clone()).unwrap_or_default();
+    let keep = if conv.as_ref().is_some_and(|c| c.workspace) { KEEP_RECENT_WORKSPACE } else { KEEP_RECENT };
+    let boundary = conv.and_then(|c| c.summary_upto_message_id);
+    let (specs, apps) = if tools_enabled {
+        crate::agent::run::tool_specs_preview(db, env.mgr, conversation_id, tier)
+    } else {
+        Default::default()
+    };
+    // Cut to the window the way a send is, with an empty message standing in for the next one.
+    let prior: Vec<_> = history(db, conversation_id, "", boundary.as_deref()).into_iter().map(|(_, t)| t).collect();
+    let spec_tokens = specs.iter().map(|s| context::estimate_tokens(&s.to_string())).sum();
+    let next = serde_json::json!({ "role": "user", "content": "" });
+    let system = context::compose_system_prompt(&inputs);
+    let cut = fit(&system, &summary, &prior, &next, window, keep, spec_tokens);
+    let left_out = prior[..cut.overflow].iter().map(|t| context::turn_tokens(t) as u64).sum();
+    let mut msgs = cut.turns;
+    context::insert_briefs(db, conversation_id, tools_enabled, false, &mut msgs);
+    // The stand-in is not part of what is shown.
+    msgs.pop();
+    let apps = apps.iter().map(String::as_str).collect();
+    let mut items = Vec::new();
+    let mut sizes = ContextSizes::itemize(&msgs, &specs, &apps, &mut items);
+    sizes.window = window as u64;
+    ContextPreview { sizes, items, left_out }
+}
+
 /// The conversation's own temperature, else its persona's, else the default.
 pub fn temperature_for(db: &crate::db::Db, conversation_id: &str) -> f32 {
     let from_json = |json: Option<&str>| -> Option<f32> {
@@ -503,7 +589,7 @@ pub fn temperature_for(db: &crate::db::Db, conversation_id: &str) -> f32 {
 /// Write the turn's end onto its assistant row, and say so. `TurnFinalized` is
 /// the last thing a turn sends: the window takes the saved timeline from it.
 fn finalize(
-    env: &TurnEnv<'_>,
+    db: &crate::db::Db,
     sink: &AgentEventSink,
     assistant_message_id: &str,
     fold: &Mutex<TurnFold>,
@@ -516,7 +602,7 @@ fn finalize(
     let steps_json = fold.lock().ok().and_then(|mut f| {
         let plan = f.plan.as_ref().filter(|p| !p.is_empty()).and_then(|p| serde_json::to_string(p).ok());
         let steps_json = f.timeline.steps_json();
-        let _ = env.db.finalize_message(
+        let _ = db.finalize_message(
             assistant_message_id,
             &f.text,
             steps_json.as_deref(),
@@ -690,7 +776,7 @@ pub async fn run_turn_held(env: &TurnEnv<'_>, input: TurnInput, on_event: Channe
     // `PAR-3`: one turn per chat. Before anything below changes who leads it.
     let Some(chat) = held.or_else(|| env.fleet.enter_chat(conversation_id, input.options.remote)) else {
         sink.emit(AgentEvent::Error { message: CHAT_BUSY.to_string() });
-        finalize(env, &sink, &assistant_id, &fold, None, None);
+        finalize(env.db, &sink, &assistant_id, &fold, None, None);
         return;
     };
 
@@ -703,7 +789,7 @@ pub async fn run_turn_held(env: &TurnEnv<'_>, input: TurnInput, on_event: Channe
         Ok(setup) => setup,
         Err(message) => {
             sink.emit(AgentEvent::Error { message });
-            finalize(env, &sink, &assistant_id, &fold, None, None);
+            finalize(env.db, &sink, &assistant_id, &fold, None, None);
             return;
         }
     };
@@ -763,7 +849,10 @@ pub async fn run_turn_held(env: &TurnEnv<'_>, input: TurnInput, on_event: Channe
         },
     )
     .await;
-    inputs.spoken = input.spoken;
+    // `VC-3`: the bar shows the answer as text, so it has a sentence of its own.
+    inputs.control = input.options.control.is_some();
+    inputs.control_phone = input.options.control.as_ref().is_some_and(|c| c.phone);
+    inputs.spoken = input.spoken && !inputs.control;
     let system = context::compose_system_prompt(&inputs);
     if !inputs.recalled_matches.is_empty() {
         sink.emit(AgentEvent::Recall {
@@ -778,6 +867,7 @@ pub async fn run_turn_held(env: &TurnEnv<'_>, input: TurnInput, on_event: Channe
     } else {
         0
     };
+    let window = context_budget(&input.model, &input.target, env.mgr.engine_ctx_size().await);
     let mut msgs = budgeted_turns(env, &input, &system, current, &user_id, &sink, spec_tokens).await;
     context::insert_briefs(db, conversation_id, tools_enabled, false, &mut msgs);
     // `TEAM-17`: who is speaking, and what the board says of its work, just before the message.
@@ -812,10 +902,84 @@ pub async fn run_turn_held(env: &TurnEnv<'_>, input: TurnInput, on_event: Channe
     if let Ok(fold) = fold.lock() {
         refs.fired = fold.fired.clone();
     }
+    refs.sizes = outcome.context.clone().map(|mut s| {
+        s.window = window as u64;
+        s
+    });
     let context_json = serde_json::to_string(&refs).ok();
     // Free before the last word goes out, so what the window sends next is not refused.
     drop(chat);
-    finalize(env, &sink, &assistant_id, &fold, context_json.as_deref(), Some(outcome.stop_reason));
+    finalize(env.db, &sink, &assistant_id, &fold, context_json.as_deref(), Some(outcome.stop_reason));
+}
+
+/// A turn no window started: a phone's (`REM-3`) or the voice control bar's (`VC-3`). The caller
+/// holds the chat.
+pub async fn run_from_rust(app: &tauri::AppHandle, input: TurnInput, channel: Channel<AgentEvent>, turn: ChatGuard) {
+    use tauri::Manager;
+
+    let mgr = app.state::<crate::runtime::RuntimeManager>();
+    let embed = app.state::<crate::runtime::EmbedManager>();
+    let rerank = app.state::<crate::runtime::RerankManager>();
+    let db = app.state::<crate::db::Db>();
+    let perms = app.state::<crate::permissions::PermissionManager>();
+    let memory = app.state::<crate::memory::MemoryStore>();
+    let pool = app.state::<crate::agent::browser::BrowserPool>();
+    let fleet = app.state::<crate::agent::fleet::Fleet>();
+    let grants = app.state::<crate::commands::files::DialogGrants>();
+    let env = TurnEnv {
+        mgr: &mgr,
+        embed_mgr: &embed,
+        rerank_mgr: &rerank,
+        db: &db,
+        perms: &perms,
+        memory: &memory,
+        browser_pool: &pool,
+        fleet: &fleet,
+        grants: &grants,
+    };
+    run_turn_held(&env, input, channel, Some(turn)).await;
+}
+
+/// `VC-10`: a turn without a model. The person's words and one line of mine are two messages of the
+/// chat, and the windows hear it as any turn. The caller holds the chat.
+pub struct PlainTurn {
+    sink: AgentEventSink,
+    fold: Arc<Mutex<TurnFold>>,
+    assistant: String,
+}
+
+impl PlainTurn {
+    pub fn begin(
+        db: &crate::db::Db,
+        conversation_id: &str,
+        text: &str,
+        channel: Channel<AgentEvent>,
+    ) -> Result<Self, crate::db::DbError> {
+        let row = |role: &str, content: &str| NewMessage {
+            role: role.into(),
+            content: content.into(),
+            model_name: None,
+            model_provenance: None,
+            steps_json: None,
+            attachments: Vec::new(),
+        };
+        let user = db.append_message(conversation_id, &row("user", text))?;
+        let assistant = db.append_message(conversation_id, &row("assistant", ""))?.id;
+        let (sink, fold) = folding_sink(channel);
+        sink.emit(AgentEvent::TurnSaved { user_message_id: Some(user.id), assistant_message_id: assistant.clone() });
+        Ok(Self { sink, fold, assistant })
+    }
+
+    /// Where the questions on the way are asked.
+    pub fn sink(&self) -> &AgentEventSink {
+        &self.sink
+    }
+
+    pub fn finish(self, db: &crate::db::Db, line: &str) {
+        self.sink.token(line);
+        self.sink.done();
+        finalize(db, &self.sink, &self.assistant, &self.fold, None, None);
+    }
 }
 
 /// `HRN-UI-5`, moved here by `HRW-1`: pick an interrupted run back up with its
@@ -838,6 +1002,7 @@ pub async fn resume_turn(
     on_event: Channel<AgentEvent>,
 ) -> bool {
     let db = env.db;
+    let ran_on = target.clone();
     let (sink, fold) = folding_sink(on_event);
     // `PAR-3`: one turn per chat.
     let chat = env.fleet.enter_chat(conversation_id, options.remote);
@@ -867,13 +1032,13 @@ pub async fn resume_turn(
     sink.emit(AgentEvent::TurnSaved { user_message_id: None, assistant_message_id: row.id.clone() });
     let Some(chat) = chat else {
         sink.emit(AgentEvent::Error { message: CHAT_BUSY.to_string() });
-        finalize(env, &sink, &row.id, &fold, None, None);
+        finalize(env.db, &sink, &row.id, &fold, None, None);
         return false;
     };
 
     let nothing = |text: &str| {
         sink.emit(AgentEvent::Token { text: text.to_string() });
-        finalize(env, &sink, &row.id, &fold, None, None);
+        finalize(env.db, &sink, &row.id, &fold, None, None);
         false
     };
 
@@ -900,7 +1065,7 @@ pub async fn resume_turn(
         Ok(setup) => setup,
         Err(message) => {
             sink.emit(AgentEvent::Error { message });
-            finalize(env, &sink, &row.id, &fold, None, None);
+            finalize(env.db, &sink, &row.id, &fold, None, None);
             return false;
         }
     };
@@ -928,7 +1093,11 @@ pub async fn resume_turn(
     )
     .await;
     drop(chat);
-    finalize(env, &sink, &row.id, &fold, None, Some(outcome.stop_reason));
+    if let Some(mut sizes) = outcome.context.clone() {
+        sizes.window = context_budget(model, &ran_on, env.mgr.engine_ctx_size().await) as u64;
+        let _ = db.set_message_context_sizes(&row.id, &sizes);
+    }
+    finalize(env.db, &sink, &row.id, &fold, None, Some(outcome.stop_reason));
     true
 }
 
@@ -962,6 +1131,17 @@ mod tests {
     #[test]
     fn a_plain_message_is_left_alone() {
         assert_eq!(user_text(&input("hello"), &[], false), "hello");
+    }
+
+    /// `VC-3`: only a turn from the bar says what is in front of the person.
+    #[test]
+    fn a_turn_from_the_bar_names_the_window_in_front() {
+        let mut i = input("make it bold");
+        i.options.control = Some(Default::default());
+        assert_eq!(user_text(&i, &[], false), "make it bold", "nothing known is nothing said");
+        let front = crate::voice_control::Front { app: "Notepad".into(), key: "notepad.exe".into(), pid: 4242, window_id: 1312 };
+        i.options.control = Some(crate::voice_control::Control { front: Some(front), ..Default::default() });
+        assert!(user_text(&i, &[], false).starts_with("make it bold\n\n[In front of the user: Notepad (pid 4242,"));
     }
 
     #[test]
@@ -1469,6 +1649,37 @@ mod tests {
         assert_eq!(rows[1].stop_reason, None, "a finished run leaves no stop reason");
         assert!(rows[0].spoken && rows[1].spoken, "spoken is saved on both rows");
         assert!(rig.db.message_context_json(&rows[1].id).unwrap().is_some(), "the record of what reached it");
+        let sizes = crate::commands::memory::answer_contexts(&rig.db, &conv).unwrap();
+        assert_eq!(sizes.len(), 1);
+        assert_eq!((sizes[0].message_id.as_str(), sizes[0].sizes.window), (rows[1].id.as_str(), 8192));
+        assert!(sizes[0].sizes.instructions > 0 && sizes[0].sizes.messages > 0, "{:?}", sizes[0].sizes);
+        // Looked at without sending anything: the same chat, both messages in it.
+        let model = TurnModel { name: "Fake".into(), provenance: "endpoint".into(), vision: false, ctx_size: Some(8192) };
+        let target = ChatTarget { provenance: Some("endpoint".into()), provider: None, model: Some("fake-model".into()) };
+        let next = preview(&rig.env(), &conv, &model, &target, true, None).await;
+        assert!(next.sizes.messages > 0 && next.sizes.instructions > 0, "{:?}", next.sizes);
+        assert!(next.items.iter().any(|i| i.label == "You: Say hi"), "{:?}", next.items);
+        assert_eq!(rig.db.list_messages(&conv).unwrap().len(), 2, "nothing is written");
+        // A small local model that is not loaded: its own window, and no tools, which it never gets.
+        let small = Planned { window: 4096, tier: tier::ModelTier::Chat };
+        let local = ChatTarget { provenance: Some("local".into()), provider: None, model: None };
+        let next = preview(&rig.env(), &conv, &model_with("local", None), &local, true, Some(small)).await;
+        assert_eq!((next.sizes.window, next.sizes.tools, next.sizes.apps, next.left_out), (4096, 0, 0, 0));
+        // More said than the window holds: the older part is left out, not counted as used.
+        for i in 0..12 {
+            let role = if i % 2 == 0 { "user" } else { "assistant" };
+            let said = crate::db::NewMessage {
+                role: role.into(),
+                content: "word ".repeat(400),
+                model_name: None,
+                model_provenance: None,
+                steps_json: None,
+                attachments: Vec::new(),
+            };
+            rig.db.append_message(&conv, &said).unwrap();
+        }
+        let next = preview(&rig.env(), &conv, &model_with("local", None), &local, true, Some(small)).await;
+        assert!(next.left_out > 0 && next.sizes.messages <= 3100, "{:?} {}", next.sizes, next.left_out);
 
         let events = events.lock().unwrap();
         assert_eq!(events[0]["type"], "turn_saved", "before anything slow: {events:?}");
@@ -2211,6 +2422,80 @@ mod tests {
         assert_eq!(loop_turns(&bodies).len(), 3, "and the run went on after the answer");
     }
 
+    /// A turn as the bar sends it, with its driver and the window in front.
+    #[cfg(not(target_os = "macos"))]
+    fn from_the_bar(conv: &str, target: ChatTarget, control: crate::voice_control::Control) -> TurnInput {
+        let mut turn = typed(conv, target, "Scroll to the end");
+        turn.tools_enabled = true;
+        turn.options.control = Some(control);
+        turn
+    }
+
+    /// `VC-9`: two commands use the same driver, and a turn that was not said to the bar has its own.
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn the_bar_keeps_one_driver_for_two_runs() {
+        use crate::agent::desktop;
+        let _turn = desktop::TURN.lock().await;
+        let rig = Rig::new();
+        crate::agent::run::tests_support::desktop_ready(&rig.db, rig.tmp.path());
+        let control = crate::voice_control::Control::default();
+        control.driver.pool().lock().await.insert(desktop::ID.to_string(), crate::agent::run::tests_support::fake_driver().await);
+        let looks = || call("list_windows", serde_json::json!({}));
+        let done = || serde_json::json!({ "content": "Done." });
+        let (url, bodies) = scripted_model(vec![looks(), done(), looks(), done(), looks(), done()]).await;
+        let (conv, target) = rig.full_conversation_on(&url);
+        rig.db.set_conversation_desktop_on(&conv, true).unwrap();
+        for _ in 0..2 {
+            let (channel, _) = recording_channel();
+            run_turn(&rig.env(), from_the_bar(&conv, target.clone(), control.clone()), channel).await;
+        }
+        let answered = |turns: &[serde_json::Value], at: usize| says(&turns[at], "A window.");
+        let turns = loop_turns(&bodies);
+        assert!(answered(&turns, 1) && answered(&turns, 3), "the kept driver answered both");
+        assert!(offers(&turns[0], "point_out"), "`VC-12`: a turn from the bar may show where something is");
+        assert!(control.driver.pool().lock().await.contains_key(desktop::ID), "and it is still there");
+
+        // Not from the bar: its own driver, which here is an empty file and does not start.
+        let mut typed_turn = typed(&conv, target, "List the windows");
+        typed_turn.tools_enabled = true;
+        let (channel, _) = recording_channel();
+        run_turn(&rig.env(), typed_turn, channel).await;
+        assert!(!offers(&loop_turns(&bodies)[4], "point_out"), "no other turn may");
+        assert!(says(loop_turns(&bodies).last().unwrap(), "The desktop driver did not start"));
+    }
+
+    /// `VC-9`: the window in front is read before the model's first word, once its app has a yes.
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn the_first_look_needs_a_yes_for_the_app() {
+        use crate::agent::desktop;
+        let _turn = desktop::TURN.lock().await;
+        let rig = Rig::new();
+        crate::agent::run::tests_support::desktop_ready(&rig.db, rig.tmp.path());
+        let done = || serde_json::json!({ "content": "Done." });
+        let (url, bodies) = scripted_model(vec![done(), done()]).await;
+        let (conv, target) = rig.full_conversation_on(&url);
+        rig.db.set_conversation_desktop_on(&conv, true).unwrap();
+        let front = crate::voice_control::Front { app: "Notepad".into(), key: "notepad.exe".into(), pid: 7, window_id: 3 };
+        let control = crate::voice_control::Control { front: Some(front), ..Default::default() };
+        let looked = |events: &[serde_json::Value]| events.iter().any(|e| e["type"] == "step_start");
+
+        let (channel, events) = recording_channel();
+        run_turn(&rig.env(), from_the_bar(&conv, target.clone(), control.clone()), channel).await;
+        assert!(!looked(&events.lock().unwrap()), "an app without a yes is not looked at");
+
+        rig.perms.add_chat_app(&conv, "notepad.exe");
+        let (channel, events) = recording_channel();
+        run_turn(&rig.env(), from_the_bar(&conv, target, control), channel).await;
+        assert!(looked(&events.lock().unwrap()));
+        let step = events.lock().unwrap().iter().find(|e| e["type"] == "step_start").unwrap()["target"].clone();
+        assert_eq!(step, "Notepad", "the step names the app");
+        // What it found is in front of the model at its first request.
+        let first = &loop_turns(&bodies)[1];
+        assert!(first["messages"].as_array().unwrap().iter().any(|m| m["role"] == "tool"), "{first}");
+    }
+
     /// A no is not a call that went wrong: the model is not told to send a corrected one, which
     /// is how a run once tried folder after folder.
     #[tokio::test]
@@ -2786,7 +3071,7 @@ REASON: fine".to_string()])],
         sink.emit(AgentEvent::Plan { run_id: "r".into(), plan });
         sink.token("Here you go");
 
-        finalize(&rig.env(), &sink, &row.id, &fold, None, Some(StopReason::MaxSteps));
+        finalize(&rig.db, &sink, &row.id, &fold, None, Some(StopReason::MaxSteps));
 
         let saved: serde_json::Value =
             serde_json::from_str(&rig.db.list_messages(&conv).unwrap()[0].steps_json.clone().unwrap()).unwrap();
@@ -2966,17 +3251,49 @@ REASON: fine".to_string()])],
     #[test]
     fn the_budget_is_the_providers_window_then_the_servers_then_the_engines() {
         let cloud = model_with("cloud", None);
-        assert_eq!(context_budget(&cloud, Some("anthropic"), None), 200_000);
-        assert_eq!(context_budget(&cloud, Some("openai"), None), 128_000);
-        assert_eq!(context_budget(&cloud, Some("openrouter"), None), 32_000);
-        assert_eq!(context_budget(&cloud, Some("somebody-else"), None), 32_000);
-        assert_eq!(context_budget(&cloud, None, None), 32_000);
+        let on = |provider: &str, model: &str| ChatTarget {
+            provenance: Some("cloud".into()),
+            provider: Some(provider.into()),
+            model: Some(model.into()),
+        };
+        let nowhere = ChatTarget::default();
+        assert_eq!(context_budget(&cloud, &on("anthropic", "not-listed"), None), 200_000);
+        assert_eq!(context_budget(&cloud, &on("openai", "not-listed"), None), 128_000);
+        assert_eq!(context_budget(&cloud, &on("openrouter", "not-listed"), None), 32_000);
+        assert_eq!(context_budget(&cloud, &on("somebody-else", "not-listed"), None), 32_000);
+        assert_eq!(context_budget(&cloud, &nowhere, None), 32_000);
 
-        assert_eq!(context_budget(&model_with("endpoint", Some(16_384)), None, Some(4096)), 16_384);
-        assert_eq!(context_budget(&model_with("endpoint", None), None, Some(4096)), 8192, "added without a window");
+        assert_eq!(context_budget(&model_with("endpoint", Some(16_384)), &nowhere, Some(4096)), 16_384);
+        assert_eq!(context_budget(&model_with("endpoint", None), &nowhere, Some(4096)), 8192, "added without a window");
 
-        assert_eq!(context_budget(&model_with("local", None), None, Some(12_000)), 12_000);
-        assert_eq!(context_budget(&model_with("local", None), None, None), 4096, "engine has not said");
+        assert_eq!(context_budget(&model_with("local", None), &nowhere, Some(12_000)), 12_000);
+        assert_eq!(context_budget(&model_with("local", None), &nowhere, None), 4096, "engine has not said");
+    }
+
+    /// A hosted model is budgeted by its own window, not by a figure for its whole provider.
+    #[test]
+    fn a_cloud_model_is_budgeted_by_the_window_its_catalog_gives() {
+        let listed = |model: &str, window| crate::cloud::CloudModel {
+            id: format!("openrouter:{model}"),
+            name: model.into(),
+            provider: "openrouter".into(),
+            model: model.into(),
+            vision: false,
+            tools: true,
+            prompt_per_mtok: None,
+            output_per_mtok: None,
+            window: Some(window),
+            score: None,
+        };
+        crate::cloud::remember_tier_facts(&[listed("test/budget-huge", 1_048_576), listed("test/budget-small", 16_384)]);
+        for (model, window) in [("test/budget-huge", 1_048_576), ("test/budget-small", 16_384)] {
+            let target = ChatTarget {
+                provenance: Some("cloud".into()),
+                provider: Some("openrouter".into()),
+                model: Some(model.into()),
+            };
+            assert_eq!(context_budget(&model_with("cloud", None), &target, None), window);
+        }
     }
 
     /// Earlier turns go in order, between the prompt and the new message; an

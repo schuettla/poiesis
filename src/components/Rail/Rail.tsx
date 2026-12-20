@@ -2,9 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { createPortal } from "react-dom";
 import { useAppStore } from "../../lib/store";
 import type { Conversation, Project, View } from "../../lib/types";
+import { isHubView } from "../../lib/types";
 import { groupByBucket, shortTime } from "../../lib/time";
-import ConfirmDialog from "../Confirm/ConfirmDialog";
-import ProjectMenuItems from "../Conversation/ProjectMenuItems";
 import StatusBar from "../StatusBar/StatusBar";
 import { PALETTE_SHORTCUT } from "../CommandPalette/CommandPalette";
 import {
@@ -12,7 +11,6 @@ import {
   ChevronIcon,
   FilterIcon,
   FolderIcon,
-  KebabIcon,
   LayoutIcon,
   PaperPlaneIcon,
   PhoneIcon,
@@ -55,60 +53,9 @@ import { ChatNow, ChatSlot } from "./ChatState";
 import { leaderOf } from "../../lib/leaders";
 import PersonaGlyph, { PoiesisGlyph, TeamGlyph } from "../Personas/PersonaGlyph";
 import WaitingDialog from "../Waiting/WaitingDialog";
+import { ChatMenu, RowMenu } from "./RowMenu";
 import { useSessionHover } from "./SessionHoverCard";
 import "./Rail.css";
-
-/** The ⋯ and its menu, shared by chat and project rows. It sits in the row's
- * trailing slot on top of the timestamp (or count), which it replaces on
- * hover — so the actions cost the title no width at rest. */
-function RowMenu({
-  label,
-  open,
-  setOpen,
-  children,
-}: {
-  label: string;
-  open: boolean;
-  setOpen: (open: boolean) => void;
-  children: ReactNode;
-}) {
-  return (
-    <div className="chat-menu-wrap">
-      <button
-        className="chat-more"
-        aria-label={`More actions for ${label}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title="More"
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen(!open);
-        }}
-      >
-        <KebabIcon size={14} />
-      </button>
-      {open && (
-        <>
-          <div
-            className="row-menu-backdrop"
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpen(false);
-            }}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setOpen(false);
-            }}
-          />
-          <div className="row-menu" role="menu" onClick={(e) => e.stopPropagation()}>
-            {children}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
 
 /** Drag the rail's right edge to resize it, like the Workbench's left edge. The width comes from
  * the pointer's distance to the window's left edge, so the divider tracks it exactly. */
@@ -466,12 +413,8 @@ function ChatRow({ c, active, now }: { c: Conversation; active: boolean; now: nu
   const hover = useSessionHover(c);
   // `SHL-24`: a chat is a destination. Selecting one here goes to it.
   const openSession = useAppStore((s) => s.openSession);
-  const reflect = useAppStore((s) => s.reflectConversation);
   const reflecting = useAppStore((s) => s.reflectingIds.includes(c.id));
   const digested = useAppStore((s) => s.digestedIds.includes(c.id));
-  const deleteConversation = useAppStore((s) => s.deleteConversation);
-  const scheduleConversation = useAppStore((s) => s.scheduleConversation);
-  const setSessionDetails = useAppStore((s) => s.setSessionDetails);
   const leaderId = leaderOf(c);
   const leader = useAppStore((s) =>
     leaderId.startsWith("persona:") ? s.personas.find((p) => `persona:${p.id}` === leaderId) : undefined
@@ -490,9 +433,7 @@ function ChatRow({ c, active, now }: { c: Conversation; active: boolean; now: nu
   const kidActive = useAppStore((s) => !!kids && s.view === "chat" && kids.some((k) => k.id === s.activeConversationId));
   const helpersOpen =
     tree.open[c.id] ?? (state === "running" || state === "needs-you" || state === "held" || active || kidActive);
-  // Removing a chat takes two steps: the menu, then a confirmation.
   const [menuOpen, setMenuOpen] = useState(false);
-  const [confirming, setConfirming] = useState(false);
   // The second line starts under the title, which a leader's face pushes right (14px and the 6px gap).
   const indent = leader || team || c.remoteSender ? 20 : 0;
 
@@ -586,71 +527,11 @@ function ChatRow({ c, active, now }: { c: Conversation; active: boolean; now: nu
             <time className="row-stamp" dateTime={new Date(c.updatedAt).toISOString()}>
               {shortTime(c.updatedAt, now)}
             </time>
-            <RowMenu label={c.title} open={menuOpen} setOpen={setMenuOpen}>
-              {!reflecting && !digested && (
-                <button
-                  className="row-menu-item"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    reflect(c.id);
-                  }}
-                >
-                  Reflect on this chat
-                </button>
-              )}
-              <button
-                className="row-menu-item"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  scheduleConversation(c.id);
-                }}
-              >
-                Schedule this…
-              </button>
-              <ProjectMenuItems conversationId={c.id} onDone={() => setMenuOpen(false)} />
-              {/* `DBG-3`: ids, runs and the log of this chat, for finding a fault. */}
-              <button
-                className="row-menu-item"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setSessionDetails(c.id);
-                }}
-              >
-                Session details…
-              </button>
-              <hr className="row-menu-sep" />
-              <button
-                className="row-menu-item danger"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setConfirming(true);
-                }}
-              >
-                Delete chat
-              </button>
-            </RowMenu>
+            <ChatMenu id={c.id} title={c.title} open={menuOpen} setOpen={setMenuOpen} />
           </span>
         </div>
         <ChatNow text={doing} indent={indent} live={state === "running"} since={since} />
 
-        {confirming && (
-          // Rendered inside the row, so its clicks must not reach the row.
-          <span onClick={(e) => e.stopPropagation()}>
-            <ConfirmDialog
-              title="Delete this chat?"
-              body={`“${c.title}” and everything said in it will be removed. This can't be undone.`}
-              onCancel={() => setConfirming(false)}
-              onConfirm={() => {
-                setConfirming(false);
-                deleteConversation(c.id);
-              }}
-            />
-          </span>
-        )}
       </div>
       {kids && helpersOpen && <HelperList kids={kids} now={now} />}
       {hover.cardPortal}
@@ -1199,24 +1080,7 @@ export default function Rail() {
   const updateWaiting = useAppStore((s) => updateIsWaiting(s.updateState));
   const reviewPending = soulPending || selfPending || consolidationPending;
   const settingsPending = reviewPending || updateWaiting;
-  const inSettingsHub = [
-    "models",
-    "providers",
-    "runtime",
-    "apps",
-    "skills",
-    "self",
-    "personas",
-    "tasks",
-    "activity",
-    "settings",
-    "workingdir",
-    "mail",
-    "remote",
-    "vault",
-    "tools",
-    "about",
-  ].includes(view);
+  const inSettingsHub = isHubView(view);
 
   useMinuteTick();
   const now = Date.now();

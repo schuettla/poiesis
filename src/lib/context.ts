@@ -10,6 +10,10 @@ export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
+/** Share of the window kept free for the answer and tool traffic. The figure of
+ * `RESPONSE_RESERVE` in Rust. */
+export const RESPONSE_RESERVE = 0.25;
+
 /** Recent turns that are never dropped — the thread of the live exchange. */
 export const KEEP_RECENT = 6;
 

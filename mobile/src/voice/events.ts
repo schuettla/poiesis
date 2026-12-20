@@ -2,7 +2,16 @@
  * link adds when the desktop has opened the session. */
 export type VoiceEvent =
   | { type: "floor"; state: "listening" | "user_speaking" | "thinking" | "speaking" }
-  | { type: "partial"; text: string }
+  /** `stop`: the words so far are a stop, so it does not wait for the pause. */
+  | { type: "partial"; text: string; stop?: boolean }
+  /** Voice control was ended at the computer. */
+  | { type: "control_ended"; text: string }
+  /** Whether the live model listens (`VC-UI-14`). */
+  | { type: "live"; on: boolean }
+  /** The live model's voice. */
+  | { type: "live_audio"; seq: number; sample_rate: number; pcm: string }
+  /** What the live model and its runs do, as a turn's events. */
+  | { type: "turn"; event: unknown }
   | { type: "transcript"; text: string; language: string | null }
   | { type: "duck" }
   | { type: "unduck" }

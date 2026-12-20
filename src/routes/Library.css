@@ -1,18 +1,231 @@
-/* The stable results shell: always rendered, so an empty filter can't collapse
-   the page. Height is reserved here rather than on the grid, which disappears
-   whenever a filter matches nothing. */
+/* ---- the page ----
+   A gallery takes more room than a settings page: more cards a row, the same cards. */
+.library .surface-inner {
+  max-width: 1120px;
+  padding-top: 40px;
+}
+/* The page's top room is inside the scroller's content: a sticky child stops below its
+   scroller's own padding, which would leave a strip of cards showing above the toolbar. */
+.surface.library {
+  padding-top: 0;
+}
+
+/* One line: the title, what is here (how many, and what this month's media cost, `CST-2`),
+   and the tabs at the far end. */
+.library-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+}
+.surface .library-head h1 {
+  margin: 0;
+}
+.library-head .model-tabs {
+  align-self: center;
+  margin: 0 0 0 auto;
+}
+.surface .library-facts {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  max-width: none;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.library-spend {
+  font-size: var(--fs-footnote);
+}
+.library-clear {
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  color: var(--ink);
+  background: none;
+  border: none;
+  text-decoration: underline;
+  text-decoration-color: var(--ink-faint);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.library-clear:hover {
+  text-decoration-color: var(--ink);
+}
+
+/* ---- toolbar: the same row on both tabs, always in reach while the list scrolls ---- */
+.library-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 20px;
+  padding: 12px 0;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--hairline);
+}
+.library-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 240px;
+  min-width: 200px;
+  height: var(--control);
+  box-sizing: border-box;
+  padding: 0 8px 0 10px;
+  color: var(--ink-faint);
+  background: var(--paper);
+  border: 1px solid var(--paper-edge-2);
+  border-radius: var(--radius);
+  cursor: text;
+  transition:
+    border-color var(--t-fast),
+    box-shadow var(--t-fast);
+}
+.library-search:focus-within {
+  border-color: var(--ink-faint);
+  box-shadow: var(--ring);
+}
+.library-search svg {
+  flex: none;
+}
+/* The label is the field; the input inside it is only its text. */
+.library-search input[type="search"],
+.library-search input[type="search"]:focus {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  color: var(--ink);
+  background: none;
+  border: none;
+  box-shadow: none;
+  outline: none;
+}
+.library-search input::placeholder {
+  color: var(--ink-muted);
+}
+
+/* Filters are words until one is used: no box at rest, a fill once it narrows the list. */
+.library-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.library-filter .select {
+  min-width: 0;
+}
+.library-filter .select-trigger {
+  gap: 6px;
+  padding: 0 8px 0 10px;
+  color: var(--ink-muted);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.library-filter .select-value {
+  max-width: 160px;
+}
+.library-filter .select-trigger:is(:hover, [aria-expanded="true"]) {
+  color: var(--ink);
+  background: var(--fill-hover);
+  border-color: transparent;
+  box-shadow: none;
+}
+.library-filter .select-trigger:focus-visible {
+  border-color: transparent;
+  box-shadow: var(--ring);
+}
+.library-filter.used .select-trigger {
+  color: var(--ink);
+  font-weight: 500;
+  background: var(--fill-selected);
+}
+/* The last one stands at the page's edge, so its list opens inward. */
+.library-filter.sort .select-list {
+  right: 0;
+  left: auto;
+  transform-origin: top right;
+}
+
+/* The kind filter is the shared segmented control (global.css), with each kind's
+   colour on it: a dot at rest, a wash once chosen. */
+.library-filter-row .filter-chip:is([data-kind="docs"], [data-kind="image"], [data-kind="video"])::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--kind);
+}
+.library-filter-row .filter-chip:is([data-kind="docs"], [data-kind="image"], [data-kind="video"])[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--kind) 18%, var(--paper));
+}
+
+/* ---- results ----
+   Always rendered, so an empty filter can't collapse the page: the height is reserved
+   here rather than on the grid, which disappears whenever a filter matches nothing. */
 .library-results {
   min-height: 50vh;
 }
+/* Walking the list by keyboard must not put a row under the toolbar. */
+.library-results [data-item] {
+  scroll-margin: 80px 0 24px;
+}
+.library-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.library-empty p {
+  margin: 0;
+}
+.library-more {
+  display: block;
+  margin: 16px auto 0;
+}
 
-/* Fill the full width. `auto-fill` (not `auto-fit`) keeps the empty column
-   tracks when a filter leaves only a few results, so the surviving cards keep
-   the same size instead of stretching — the grid structure is fixed, only the
-   number of filled cells changes. `align-content: start` keeps rows pinned to
-   the top so the block doesn't re-centre vertically as the count changes. */
+/* The end of a card's title line and of a row: the time, which gives its place to the ⋯ while
+   the pointer or the focus is there, as in the sidebar. */
+.library-slot {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 22px;
+  min-height: 20px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-footnote);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-faint);
+}
+.library-slot time {
+  white-space: nowrap;
+  transition: opacity var(--t-fast);
+}
+:is(.artifact-card, .library-chat):is(:hover, :focus-within) .library-slot .chat-more {
+  opacity: 1;
+}
+:is(.artifact-card, .library-chat):is(:hover, :focus-within) .library-slot:has(.chat-more) time,
+.library-slot:has(.chat-more[aria-expanded="true"]) time {
+  opacity: 0;
+}
+
+/* ---- cards ----
+   `auto-fill` (not `auto-fit`) keeps the empty column tracks when a filter leaves only a few
+   results, so the surviving cards keep the same size instead of stretching. */
 .artifact-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   align-content: start;
   gap: 16px;
 }
@@ -22,18 +235,19 @@
   flex-direction: column;
   /* Grid items default to `min-width: auto`, so a long filename in a nowrap
      title would set the card's floor at its full text width and push the track
-     wider than its share. Without this the Images filter can end up one card
-     per row purely because those titles are long. */
+     wider than its share. */
   min-width: 0;
-  border: 1px solid var(--paper-edge-2);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-lg);
-  overflow: hidden;
   cursor: pointer;
   background: var(--paper);
-  transition: border-color var(--t-fast), box-shadow var(--t-fast);
+  box-shadow: var(--shadow-xs);
+  transition:
+    border-color var(--t-fast),
+    box-shadow var(--t-fast);
 }
 .artifact-card:hover {
-  border-color: var(--ink-faint);
+  border-color: var(--paper-edge-2);
   box-shadow: var(--shadow-sm);
 }
 .artifact-card:focus-visible {
@@ -52,13 +266,17 @@
   --kind: var(--kind-video);
 }
 
-/* The tinted ground the document lies on. */
+/* The tinted ground the document lies on. It clips its own corners, not the card, whose menu
+   has to reach out of it. A long list draws only the previews near the screen. */
 .artifact-preview {
-  height: 176px;
-  padding: 18px 22px 0;
-  border-bottom: 1px solid var(--paper-edge-2);
-  background: color-mix(in srgb, var(--kind) 14%, var(--paper));
+  height: 168px;
+  box-sizing: border-box;
+  padding: 16px 20px 0;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: color-mix(in srgb, var(--kind) 10%, var(--paper));
   overflow: hidden;
+  content-visibility: auto;
 }
 
 /* The document itself: a sheet with room around it, running off the bottom
@@ -66,6 +284,7 @@
 .artifact-sheet {
   /* 2px taller than its ground, so the hover lift uncovers no gap below. */
   height: calc(100% + 2px);
+  box-sizing: border-box;
   background: var(--paper);
   border: 1px solid color-mix(in srgb, var(--kind) 22%, var(--hairline));
   border-bottom: none;
@@ -78,6 +297,19 @@
   transform: translateY(-2px);
 }
 
+/* A picture or a clip is its own sheet: it fills the ground, edge to edge. */
+.artifact-card:is([data-kind="image"], [data-kind="video"]) .artifact-preview {
+  padding: 0;
+}
+.artifact-card:is([data-kind="image"], [data-kind="video"]) .artifact-sheet {
+  height: 100%;
+  background: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  transform: none;
+}
+
 .preview-frame {
   display: block;
   width: 100%;
@@ -87,48 +319,93 @@
   background: #fff;
 }
 
-/* A web page is drawn at twice the sheet and scaled down, so the thumbnail
-   shows a page rather than its top left corner. */
+/* A web page is drawn at four times the sheet, about the width of a real window, and scaled
+   down, so the thumbnail shows a page and not its headline. */
 .preview-page {
-  width: 200%;
-  height: 200%;
-  transform: scale(0.5);
+  width: 400%;
+  height: 400%;
+  transform: scale(0.25);
   transform-origin: top left;
 }
 
-.preview-image {
+.preview-image,
+.preview-video {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
-  padding: 8px;
+  object-fit: cover;
+}
+.preview-clip {
+  position: relative;
+  height: 100%;
+}
+.preview-play {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: var(--shadow-sm);
+  transition: opacity var(--t-fast);
+}
+.preview-clip:hover .preview-play {
+  opacity: 0;
 }
 
 .preview-markdown {
+  height: 100%;
+  box-sizing: border-box;
   padding: 12px 14px;
+  overflow: hidden;
   font-family: var(--font-serif);
   font-size: var(--fs-footnote);
   line-height: 1.5;
   color: var(--ink-muted);
-  height: 100%;
-  overflow: hidden;
 }
 .preview-markdown p {
   margin: 0 0 0.5em;
+}
+.preview-markdown :is(ul, ol) {
+  margin: 0 0 0.5em;
+  padding-left: 1.4em;
+}
+/* A thumbnail's headings are barely larger than its text. Two classes, so the page
+   title's own style (`.surface h1`) does not reach into a card. */
+.artifact-card .preview-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0 0 4px;
+  font-family: var(--font-serif);
+  font-size: var(--fs-footnote);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+.artifact-card .preview-markdown h1 {
+  font-size: var(--fs-ui);
+}
+.preview-markdown img {
+  max-width: 100%;
 }
 .preview-markdown *:last-child {
   margin-bottom: 0;
 }
 
 .preview-code {
+  height: 100%;
+  box-sizing: border-box;
   margin: 0;
   padding: 12px 14px;
+  overflow: hidden;
   font-family: var(--font-mono);
   font-size: var(--fs-caption);
   line-height: 1.5;
   color: var(--ink-muted);
-  height: 100%;
-  overflow: hidden;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -138,132 +415,178 @@
   align-items: center;
   justify-content: center;
   height: 100%;
+  box-sizing: border-box;
+  padding: 12px;
   font-family: var(--font-sans);
   font-size: var(--fs-footnote);
-  color: var(--ink-faint);
+  color: var(--ink-muted);
   text-align: center;
-  padding: 12px;
 }
 
 .artifact-card-body {
-  padding: 12px 14px;
-  flex: 1;
   display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: 8px;
+  gap: 2px;
+  padding: 10px 14px 12px;
 }
-
 .artifact-card-head {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  align-items: center;
   gap: 10px;
   min-width: 0;
 }
-
 .artifact-title {
-  font-family: var(--font-sans);
-  font-size: var(--fs-ui);
-  font-weight: 600;
-  color: var(--ink);
-  margin: 0;
-  line-height: 1.35;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   flex: 1;
   /* Required for the ellipsis to engage: a flex item won't shrink below its
      min-content width without it, so a long title would widen the card. */
   min-width: 0;
-}
-
-.artifact-kind {
+  margin: 0;
+  overflow: hidden;
   font-family: var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-micro);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--ink-faint);
-  border: 1px solid var(--paper-edge-2);
-  border-radius: var(--radius-lg);
-  padding: 1px 7px;
-  flex-shrink: 0;
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
+/* Kind, then which engine made it (`ART-3`), then the chat it came from. */
 .artifact-card-meta {
   display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  min-width: 0;
   font-family: var(--font-sans);
   font-size: var(--fs-footnote);
+  line-height: 18px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+.artifact-kind {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.artifact-kind svg {
   color: var(--ink-faint);
 }
-
-/* `ART-3`: which engine made it, next to the date. */
-.artifact-provider {
-  white-space: nowrap;
-}
-
+.artifact-provider,
 .artifact-source {
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 50%;
-  margin-left: auto;
+}
+.artifact-provider {
+  flex: none;
+  max-width: 45%;
+}
+.artifact-source {
+  min-width: 0;
+}
+:is(.artifact-provider, .artifact-source)::before {
+  content: "·";
+  margin: 0 6px;
 }
 
-/* The title on the left, `ART-3`'s filter on the right. */
-.library-head {
+/* ---- the Chats tab: one line a chat, under the sidebar's date headings ---- */
+.library-group + .library-group {
+  margin-top: 20px;
+}
+.library-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.library-group-title {
+  margin: 0 0 4px;
+  padding: 0 12px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+.library-chat {
+  padding: 0 12px;
+  border-radius: var(--radius);
+  font-family: var(--font-sans);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background var(--t-fast);
+}
+.library-chat:hover,
+.library-chat:has(.chat-more[aria-expanded="true"]) {
+  background: var(--fill-hover);
+}
+.library-chat:active {
+  background: var(--fill-press);
+}
+.library-chat:focus-visible {
+  outline-offset: -2px;
+}
+.library-chat-line {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  margin-bottom: 8px;
+  gap: 8px;
+  min-height: 38px;
+  min-width: 0;
 }
-.surface .library-head h1 {
-  margin: 0;
+.library-chat-leader {
+  flex: none;
+  display: inline-flex;
 }
-
-.library-subhead {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  margin-bottom: 28px;
-}
-.surface .library-subhead .lede {
-  margin: 0;
-}
-
-/* The filter is the shared segmented control (global.css), with each kind's
-   colour on it: a dot at rest, a wash once chosen. */
-.library-filter-row .filter-chip[data-kind]:not([data-kind="all"])::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--kind);
-}
-.library-filter-row .filter-chip[data-kind]:not([data-kind="all"])[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--kind) 18%, var(--paper));
-}
-
-.preview-video {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  background: var(--ink);
-}
-
-/* `CST-2`: the running total, at the end of the line under the heading. */
-.library-spend {
-  margin-left: auto;
-  font-family: var(--font-sans);
-  font-size: var(--fs-timeline);
-  color: var(--ink-faint);
+.library-chat-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--fs-callout);
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.library-chat-rename {
+  flex: 1;
+  min-width: 0;
+  max-width: 480px;
+  /* The text stays where the title's was: the field grows outward. */
+  margin-left: -7px;
+  padding: 3px 6px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-callout);
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--ink-faint);
+  border-radius: var(--radius);
+  outline: none;
+}
+.library-chat-facts {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
+  margin-left: auto;
+  padding-left: 16px;
+  overflow: hidden;
+  font-size: var(--fs-footnote);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* One width for the time, so the facts before it end on one line down the list. */
+.library-chat .library-slot {
+  min-width: 48px;
+}
+.library-chat-snippet {
+  margin: -6px 0 0;
+  padding-bottom: 9px;
+  overflow: hidden;
+  font-size: var(--fs-footnote);
+  line-height: 1.5;
+  color: var(--ink-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.library-chat-snippet mark {
+  color: var(--ink);
+  font-weight: 600;
+  background: transparent;
 }

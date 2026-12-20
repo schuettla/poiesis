@@ -77,6 +77,9 @@ fn provider_message(body: &str) -> String {
     let text = serde_json::from_str::<serde_json::Value>(trimmed)
         .ok()
         .and_then(|v| {
+            if let Some(said) = upstream_message(&v) {
+                return Some(said);
+            }
             for path in ["/error/message", "/error", "/message", "/detail"] {
                 if let Some(s) = v.pointer(path).and_then(|m| m.as_str()) {
                     if !s.trim().is_empty() {
@@ -92,6 +95,26 @@ fn provider_message(body: &str) -> String {
         format!("{cut}…")
     } else {
         text
+    }
+}
+
+/// What the provider behind OpenRouter said. OpenRouter's own message is then only
+/// "Provider returned error"; the reason is in `metadata.raw`, often JSON in a string.
+fn upstream_message(body: &serde_json::Value) -> Option<String> {
+    let error = body.get("error")?;
+    if error.get("message")?.as_str()?.trim() != "Provider returned error" {
+        return None;
+    }
+    let meta = error.get("metadata")?;
+    let said = match meta.get("raw") {
+        Some(serde_json::Value::String(raw)) if !raw.trim().is_empty() => Some(provider_message(raw)),
+        Some(raw @ serde_json::Value::Object(_)) => Some(provider_message(&raw.to_string())),
+        _ => None,
+    };
+    match (meta.get("provider_name").and_then(|n| n.as_str()), said) {
+        (Some(name), Some(said)) => Some(format!("{name}: {said}")),
+        (Some(name), None) => Some(format!("{name} returned an error and gave no reason")),
+        (None, said) => said,
     }
 }
 
@@ -239,6 +262,9 @@ pub struct ToolCallReq {
 pub struct Usage {
     pub prompt_tokens: u64,
     pub output_tokens: u64,
+    /// How much of `prompt_tokens` came from the prefix cache. `None` when the provider did
+    /// not say, which is not the same as nothing cached.
+    pub cached_tokens: Option<u64>,
 }
 
 impl Usage {
@@ -254,12 +280,16 @@ impl Usage {
         Some(Self {
             prompt_tokens: prompt.unwrap_or(0),
             output_tokens: output.unwrap_or(0),
+            cached_tokens: value.pointer("/prompt_tokens_details/cached_tokens").and_then(|v| v.as_u64()),
         })
     }
 
     pub fn add(&mut self, other: Usage) {
         self.prompt_tokens += other.prompt_tokens;
         self.output_tokens += other.output_tokens;
+        if let Some(n) = other.cached_tokens {
+            *self.cached_tokens.get_or_insert(0) += n;
+        }
     }
 }
 
@@ -620,6 +650,18 @@ mod error_tests {
     fn unwraps_openrouters_error_envelope() {
         let body = r#"{"error":{"code":404,"message":"No endpoints found that support tool use.","metadata":{"error_type":"not_found"}}}"#;
         assert_eq!(provider_message(body), "No endpoints found that support tool use.");
+    }
+
+    /// "Provider returned error" alone tells nobody that the model behind it is down.
+    #[test]
+    fn says_what_the_provider_behind_openrouter_said() {
+        let body = |meta: &str| format!(r#"{{"error":{{"message":"Provider returned error","code":400,"metadata":{meta}}}}}"#);
+        let raw = r#"{"raw":"{\"error\":{\"message\":\"Model is offline\"}}","provider_name":"Nvidia"}"#;
+        assert_eq!(provider_message(&body(raw)), "Nvidia: Model is offline");
+        assert_eq!(provider_message(&body(r#"{"raw":"DEGRADED function"}"#)), "DEGRADED function");
+        assert_eq!(provider_message(&body(r#"{"raw":{"detail":"gone"},"provider_name":"Nvidia"}"#)), "Nvidia: gone");
+        assert_eq!(provider_message(&body(r#"{"provider_name":"Nvidia"}"#)), "Nvidia returned an error and gave no reason");
+        assert_eq!(provider_message(&body("{}")), "Provider returned error");
     }
 
     #[test]

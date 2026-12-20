@@ -888,7 +888,7 @@ impl Run {
             "thread/tokenUsage/updated" => {
                 if let Some(t) = params.pointer("/tokenUsage/total") {
                     let n = |k: &str| t.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
-                    self.usage = Some(Usage { prompt_tokens: n("inputTokens"), output_tokens: n("outputTokens") });
+                    self.usage = Some(Usage { prompt_tokens: n("inputTokens"), output_tokens: n("outputTokens"), cached_tokens: None });
                 }
             }
             "turn/started" => {

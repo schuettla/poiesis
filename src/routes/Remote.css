@@ -44,14 +44,34 @@
   max-height: 112px;
   overflow-y: auto;
 }
+/* Room for the second row under each phone (`VC-UI-8`). */
+.remote-phones.is-tall {
+  max-height: 240px;
+}
 .remote-phone {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 12px;
+  gap: 4px 12px;
   padding: 8px 0;
   border-top: 1px solid var(--hairline);
   font-family: var(--font-sans);
   font-size: var(--fs-ui);
+}
+.remote-allow {
+  display: flex;
+  flex-basis: 100%;
+  align-items: flex-start;
+  gap: 12px;
+  cursor: pointer;
+}
+.remote-allow-title,
+.remote-allow-hint {
+  display: block;
+}
+.remote-allow-hint {
+  color: var(--ink-muted);
+  font-size: var(--fs-footnote);
 }
 .remote-phone-name {
   flex: 1;

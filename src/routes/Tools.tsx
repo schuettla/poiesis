@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import {
   getSetting,
   inTauri,
@@ -16,10 +16,73 @@ import {
   type ExecPolicy,
 } from "../lib/api";
 import { useAppStore, useExpert } from "../lib/store";
+import { useKept } from "../lib/useKept";
 import DelegationCaps from "../components/Personas/DelegationCaps";
+import { Rows, Section } from "../components/RuntimeParts/RuntimeParts";
+import Toggle from "../components/Toggle/Toggle";
+import ToolSetting from "../components/Tools/ToolSetting";
+import {
+  BookmarkIcon,
+  CodeIcon,
+  DesktopIcon,
+  DocumentIcon,
+  FileIcon,
+  FilterIcon,
+  FolderIcon,
+  GlobeIcon,
+  ImageIcon,
+  LayersIcon,
+  LayoutIcon,
+  MessageIcon,
+  PlayIcon,
+  SearchIcon,
+  SectionIcon,
+  TeamIcon,
+  type IconProps,
+} from "../components/Icons/Icons";
 import { estimateText, spaceModelName, useEstimate } from "../components/Embedding/folderReading";
 import "./Surface.css";
-import "./Settings.css";
+import "./Tools.css";
+
+/** The cards, and the tools in each. A tool the backend adds later and nobody has
+ * placed yet lands in the last card, so it is never missing from this page. */
+const GROUPS: { title: string; ids: string[] }[] = [
+  { title: "Files and code", ids: ["filesystem", "indexing", "code_exec", "code_run"] },
+  { title: "Web and this computer", ids: ["web_search", "browser", "mail", "system"] },
+  { title: "Making things", ids: ["artifacts", "image_gen", "present"] },
+  { title: "Memory and skills", ids: ["recall", "memory", "skills"] },
+  { title: "Bigger jobs", ids: ["subagents", "decide"] },
+];
+const PLACED = new Set(GROUPS.flatMap((g) => g.ids));
+
+const GLYPHS: Record<string, (p: IconProps) => ReactElement> = {
+  filesystem: FolderIcon,
+  indexing: FileIcon,
+  code_exec: CodeIcon,
+  code_run: PlayIcon,
+  web_search: SearchIcon,
+  browser: GlobeIcon,
+  mail: (p) => <SectionIcon view="mail" {...p} />,
+  system: DesktopIcon,
+  artifacts: DocumentIcon,
+  image_gen: ImageIcon,
+  present: LayoutIcon,
+  recall: MessageIcon,
+  memory: BookmarkIcon,
+  skills: (p) => <SectionIcon view="skills" {...p} />,
+  subagents: TeamIcon,
+  decide: FilterIcon,
+};
+
+/** What a marked (`sensitive`) tool does that the others don't. */
+const MARKS: Record<string, string> = {
+  web_search: "Leaves your device",
+  browser: "Leaves your device",
+  mail: "Leaves your device",
+  code_exec: "Runs code",
+  code_run: "Runs code",
+  system: "Sees the screen, opens apps",
+};
 
 /** `RPC-1`: the one thing under Code execution that widens what a snippet can
  * reach. Off by default, and it lives beside the switch that made the sandbox
@@ -37,24 +100,18 @@ function ScriptToolsSwitch() {
   }, []);
 
   return (
-    <div className="toolset-subswitch">
-      <label>
-        <input
-          type="checkbox"
-          checked={on}
-          onChange={(e) => {
-            setOn(e.target.checked);
-            setSetting(SCRIPT_RPC_KEY, e.target.checked ? "true" : "false").catch(() => {});
-          }}
-        />
-        Let a script I write call my own tools
-      </label>
-      <p>
-        It still asks you for anything that needs asking, and every call it makes shows up in the
-        timeline under the step that ran it. Useful when a job is the same thing over many items: one
-        script instead of one turn each. It cannot start another script.
-      </p>
-    </div>
+    <ToolSetting
+      title="Let a script I write call my own tools"
+      hint="It still asks you for anything that needs asking, and every call it makes shows up in the timeline under the step that ran it. Useful when a job is the same thing over many items: one script instead of one turn each. It cannot start another script."
+    >
+      <Toggle
+        checked={on}
+        onChange={(next) => {
+          setOn(next);
+          setSetting(SCRIPT_RPC_KEY, next ? "true" : "false").catch(() => {});
+        }}
+      />
+    </ToolSetting>
   );
 }
 
@@ -92,40 +149,48 @@ function TaskPolicy() {
   };
 
   return (
-    <div className="toolset-subswitch" role="radiogroup" aria-label="How project tasks run">
-      {TASK_POLICIES.map((p) => (
-        <label key={p.id} title={p.blurb}>
-          <input type="radio" name="task-policy" checked={policy === p.id} onChange={() => choose(p.id)} />
-          {p.label}
-        </label>
-      ))}
-      <p>
-        {TASK_POLICIES.find((p) => p.id === policy)?.blurb} A task runs in the project folder with a
-        time limit, a memory cap and a cap on how many processes it starts, and Stop ends all of them.
-        Secret-looking environment variables are left out. It is not a full sandbox: a task can still
-        reach the network and write anywhere your account can. A read-only folder never runs one.
-      </p>
+    <>
+      <ToolSetting
+        group
+        title="How project tasks run"
+        hint={
+          <>
+            {TASK_POLICIES.find((p) => p.id === policy)?.blurb} A task runs in the project folder with a
+            time limit, a memory cap and a cap on how many processes it starts, and Stop ends all of them.
+            Secret-looking environment variables are left out. It is not a full sandbox: a task can still
+            reach the network and write anywhere your account can. A read-only folder never runs one.
+          </>
+        }
+      >
+        <span className="segmented" role="group" aria-label="How project tasks run">
+          {TASK_POLICIES.map((p) => (
+            <button
+              key={p.id}
+              className="segmented-item"
+              aria-pressed={policy === p.id}
+              title={p.blurb}
+              onClick={() => choose(p.id)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </span>
+      </ToolSetting>
       {expert && (
-        <>
-          <label>
-            <input
-              type="checkbox"
-              checked={commands}
-              onChange={(e) => {
-                setCommands(e.target.checked);
-                setSetting(RUN_COMMAND_KEY, e.target.checked ? "true" : "false").catch(() => {});
-              }}
-            />
-            Run any command
-          </label>
-          <p>
-            Lets me ask to run a command the project does not declare, in projects that opt in from their
-            header. Every one asks, shows the exact command, and never goes through a shell. Only allow
-            commands you would type yourself.
-          </p>
-        </>
+        <ToolSetting
+          title="Run any command"
+          hint="Lets me ask to run a command the project does not declare, in projects that opt in from their header. Every one asks, shows the exact command, and never goes through a shell. Only allow commands you would type yourself."
+        >
+          <Toggle
+            checked={commands}
+            onChange={(next) => {
+              setCommands(next);
+              setSetting(RUN_COMMAND_KEY, next ? "true" : "false").catch(() => {});
+            }}
+          />
+        </ToolSetting>
       )}
-    </div>
+    </>
   );
 }
 
@@ -157,11 +222,21 @@ function StepLimit() {
   };
 
   return (
-    <section className="setting-block">
-      <div className="delegation-caps step-limit">
-        <label className="delegation-cap">
-          <span>How many steps I take by default</span>
+    <Section title="Steps">
+      <Rows>
+        <ToolSetting
+          title="How many steps I take by default"
+          hint={
+            <>
+              A step is one round of tool calls. When the count runs out I stop and answer with what I
+              have, rather than failing. Work with a plan is not held to it: I go on while its steps
+              get done, and stop when 10 steps pass without one, or after 100. For one message, type{" "}
+              <code>/steps 30</code> to hold me to that number.
+            </>
+          }
+        >
           <input
+            className="field-input"
             type="number"
             min={1}
             max={50}
@@ -169,15 +244,9 @@ function StepLimit() {
             onChange={(e) => setValue(e.target.value)}
             onBlur={(e) => commit(e.target.value)}
           />
-        </label>
-        <p className="delegation-note">
-          A step is one round of tool calls. When the count runs out I stop and answer with what I
-          have, rather than failing. Work with a plan is not held to it: I go on while its steps
-          get done, and stop when 10 steps pass without one, or after 100. For one message, type{" "}
-          <code>/steps 30</code> to hold me to that number.
-        </p>
-      </div>
-    </section>
+        </ToolSetting>
+      </Rows>
+    </Section>
   );
 }
 
@@ -233,35 +302,38 @@ function ReadFolder({
           .join(" · ");
 
   return (
-    <li className="toolset-subitem">
-      <span className="toolset-subitem-path" title={root.path}>
+    <li className="tools-folder">
+      <span className="tools-folder-path" title={root.path}>
         {root.path}
       </span>
-      <span className="toolset-subitem-meta">{meta}</span>
+      <span className="tools-folder-meta">{meta}</span>
       {outdated && (
-        <button className="link-button" onClick={readAgain} disabled={asks && estimate === undefined}>
+        <button className="link-button inline" onClick={readAgain} disabled={asks && estimate === undefined}>
           Read again
         </button>
       )}
-      <button className="link-button" onClick={onForget}>
+      <button className="link-button inline" onClick={onForget}>
         Forget this folder
       </button>
       {asks && provider && estimate !== undefined && (
-        <span className="toolset-subitem-note">
+        <span className="tools-folder-note">
           {estimate ? `Reading it again is ${estimateText(estimate, provider)}.` : `Reading it again sends its text to ${provider}.`}
         </span>
       )}
-      {error && <span className="toolset-subitem-note error">{error}</span>}
+      {error && <span className="tools-folder-note error">{error}</span>}
     </li>
   );
 }
 
 export default function Tools() {
-  const [toolsets, setToolsets] = useState<ToolsetInfo[]>([]);
+  // Kept in the store, so the page opens on what it showed last and refreshes behind it.
+  const [toolsets, setToolsets] = useKept<ToolsetInfo[]>("tools.list", []);
   const [reliability, setReliability] = useState<ToolsetReliability[]>([]);
   const [indexRoots, setIndexRoots] = useState<IndexRootView[]>([]);
   const forgetFolderIndex = useAppStore((s) => s.forgetFolderIndex);
   const refreshEmbedStatus = useAppStore((s) => s.refreshEmbedStatus);
+  const setView = useAppStore((s) => s.setView);
+  const openModelsTab = useAppStore((s) => s.openModelsTab);
 
   useEffect(() => {
     if (!inTauri()) return;
@@ -269,16 +341,14 @@ export default function Tools() {
     getToolStats().then(setReliability).catch(() => {});
     listIndexRoots().then(setIndexRoots).catch(() => {});
     void refreshEmbedStatus();
-  }, [refreshEmbedStatus]);
+  }, [refreshEmbedStatus, setToolsets]);
 
   async function toggleToolset(id: string, enabled: boolean) {
-    // Optimistic; revert on failure.
-    setToolsets((list) => list.map((s) => (s.id === id ? { ...s, enabled } : s)));
-    try {
-      await setToolsetEnabled(id, enabled);
-    } catch {
-      setToolsets((list) => list.map((s) => (s.id === id ? { ...s, enabled: !enabled } : s)));
-    }
+    // Shown at once; then read back, which also undoes it when it failed and
+    // says what a tool that was just switched on still needs.
+    setToolsets(toolsets.map((s) => (s.id === id ? { ...s, enabled } : s)));
+    await setToolsetEnabled(id, enabled).catch(() => {});
+    await listToolsets().then(setToolsets).catch(() => {});
   }
 
   async function forgetIndexRoot(path: string) {
@@ -286,70 +356,104 @@ export default function Tools() {
     setIndexRoots((list) => list.filter((r) => r.path !== path));
   }
 
+  /** Where a tool that can't be used yet is set up (`LRN-5`). */
+  const setUp: Record<string, () => void> = {
+    mail: () => setView("mail"),
+    image_gen: () => openModelsTab("media"),
+    decide: () => setView("experiments"),
+  };
+
+  /** What belongs beside one tool's switch, and only while it is on. */
+  function settingsOf(s: ToolsetInfo) {
+    // `SUB-UI-7`: how many agents, how far each may go, and whether one of them
+    // may hand work out again.
+    if (s.id === "subagents" && s.enabled) return <DelegationCaps />;
+    // `RPC-1`: nothing to attach to unless the sandbox is on.
+    if (s.id === "code_exec" && s.enabled) return <ScriptToolsSwitch />;
+    if (s.id === "code_run" && s.enabled) return <TaskPolicy />;
+    return null;
+  }
+
+  function item(s: ToolsetInfo) {
+    const Glyph = GLYPHS[s.id] ?? LayersIcon;
+    const rel = reliability.find((r) => r.skill_id === s.id);
+    const settings = settingsOf(s);
+    return (
+      <div key={s.id} className={`tools-item ${s.enabled ? "on" : ""}`}>
+        <label className="tools-line">
+          <span className="tools-glyph" aria-hidden="true">
+            <Glyph size={16} />
+          </span>
+          <span className="tools-text">
+            <span className="tools-name">
+              {s.label}
+              {s.sensitive && (
+                <span className="tools-mark">{MARKS[s.id] ?? "Leaves your device or runs code"}</span>
+              )}
+            </span>
+            <span className="tools-desc">{s.description}</span>
+          </span>
+          <Toggle checked={s.enabled} label={s.label} onChange={(on) => void toggleToolset(s.id, on)} />
+        </label>
+        {s.needs && (
+          <div className="tools-under tools-missing">
+            <span className="toolset-needs">{s.needs}</span>{" "}
+            {setUp[s.id] && (
+              <button className="link-button inline" onClick={setUp[s.id]}>
+                Set up
+              </button>
+            )}
+          </div>
+        )}
+        {rel && (
+          <div className="tools-under tools-week">
+            {rel.ok_percent}% ok over {rel.calls} call{rel.calls === 1 ? "" : "s"} this week
+          </div>
+        )}
+        {settings && <div className="tools-settings">{settings}</div>}
+        {/* IDX-UI-4: the folders this tool has read, wherever they were attached
+            from, with the one undo that matters. They
+            stay listed while it is off, so they can still be forgotten. */}
+        {s.id === "indexing" && indexRoots.length > 0 && (
+          <ul className="tools-settings tools-folders">
+            {indexRoots.map((r) => (
+              <ReadFolder
+                key={r.path}
+                root={r}
+                onChanged={(next) => setIndexRoots((list) => list.map((x) => (x.path === next.path ? next : x)))}
+                onForget={() => forgetIndexRoot(r.path)}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="surface">
       <div className="surface-inner">
         <h1>Tools</h1>
         <p className="lede">
-          What Poiesis Agent can do beyond chatting, when tools are turned on in a chat. Each one is
-          opt-in; those that leave your device or run code are marked.
+          What I can do beyond chatting, when tools are turned on in a chat. The ones that reach
+          outside Poiesis are marked.
         </p>
 
-        {inTauri() && <StepLimit />}
-
         {inTauri() && (
-          <section className="setting-block">
-            {toolsets.map((s) => {
-              const rel = reliability.find((r) => r.skill_id === s.id);
+          <>
+            <StepLimit />
+            {GROUPS.map((g, i) => {
+              const tools = g.ids.flatMap((id) => toolsets.find((s) => s.id === id) ?? []);
+              if (i === GROUPS.length - 1) tools.push(...toolsets.filter((s) => !PLACED.has(s.id)));
               return (
-                <div key={s.id} className="toolset-item">
-                  <label className="toggle-line toolset-line">
-                    <input
-                      type="checkbox"
-                      checked={s.enabled}
-                      onChange={(e) => toggleToolset(s.id, e.target.checked)}
-                    />
-                    <span className="toolset-text">
-                      <span className="toolset-label">
-                        {s.label}
-                        {s.sensitive && <span className="toolset-flag">leaves device / runs code</span>}
-                      </span>
-                      <span className="toolset-desc">{s.description}</span>
-                      {s.needs && <span className="toolset-needs">{s.needs}</span>}
-                      {rel && (
-                        <span className="toolset-reliability">
-                          {rel.ok_percent}% ok over {rel.calls} call{rel.calls === 1 ? "" : "s"} this
-                          week
-                        </span>
-                      )}
-                    </span>
-                  </label>
-                  {/* IDX-UI-4: the indexed folders this tool has built, wherever
-                      they were attached from — with the one undo that matters. */}
-                  {/* `SUB-UI-7`: delegation's caps belong beside its switch —
-                      how many agents, how far each may go, and whether one of
-                      them may hand work out again. */}
-                  {s.id === "subagents" && s.enabled && <DelegationCaps />}
-                  {/* `RPC-1`: only under a sandbox that is actually switched on
-                      — the ability has nothing to attach to otherwise. */}
-                  {s.id === "code_exec" && s.enabled && <ScriptToolsSwitch />}
-                  {s.id === "code_run" && s.enabled && <TaskPolicy />}
-                  {s.id === "indexing" && indexRoots.length > 0 && (
-                    <ul className="toolset-subitems">
-                      {indexRoots.map((r) => (
-                        <ReadFolder
-                          key={r.path}
-                          root={r}
-                          onChanged={(next) => setIndexRoots((list) => list.map((x) => (x.path === next.path ? next : x)))}
-                          onForget={() => forgetIndexRoot(r.path)}
-                        />
-                      ))}
-                    </ul>
-                  )}
-                </div>
+                tools.length > 0 && (
+                  <Section key={g.title} title={g.title}>
+                    <Rows>{tools.map(item)}</Rows>
+                  </Section>
+                )
               );
             })}
-          </section>
+          </>
         )}
       </div>
     </div>

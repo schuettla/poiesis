@@ -194,6 +194,7 @@ function Card({ e }: { e: ExperimentInfo }) {
   const setExperiment = useAppStore((s) => s.setExperiment);
   const setView = useAppStore((s) => s.setView);
   const openModelsTab = useAppStore((s) => s.openModelsTab);
+  const openRuntime = useAppStore((s) => s.openRuntime);
   const setActivityFilter = useAppStore((s) => s.setActivityFilter);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -287,7 +288,9 @@ function Card({ e }: { e: ExperimentInfo }) {
                           // A decision model is chosen on its own tab in Models.
                           r.kind === "decision-model" || r.kind === "vision"
                             ? openModelsTab("decide")
-                            : setView(r.fix_view as View)
+                            : r.kind === "hearing"
+                              ? openRuntime("voice")
+                              : setView(r.fix_view as View)
                         }
                       >
                         Set up

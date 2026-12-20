@@ -3,7 +3,7 @@
 
 export const DEFAULT_VOICE_HOTKEY = "Ctrl+Shift+Space";
 
-// The key in use. App sets it at launch; the Voice tab changes it, so a new key
+// The key in use. App sets it at launch; the Voice page changes it, so a new key
 // works at once without a restart.
 let current = DEFAULT_VOICE_HOTKEY;
 export const getVoiceHotkey = (): string => current;

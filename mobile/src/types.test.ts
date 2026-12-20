@@ -22,7 +22,24 @@ describe("the events the desktop sends", () => {
       user_message_id: "u1",
       assistant_message_id: "a1",
     });
-    expect(readEvent(fixture("step_start"))).toEqual({ type: "step_start", verb: "searched" });
+    expect(readEvent(fixture("step_start"))).toEqual({ type: "step_start", id: "s1", verb: "searched", target: "the web" });
+    expect(readEvent(fixture("point"))).toEqual({
+      type: "point",
+      items: [{ label: "Bold", x: 0.5, y: 0.25, w: 0.1, h: 0.05 }],
+    });
+    expect(readEvent(fixture("desktop"))).toEqual({
+      type: "desktop",
+      app: "Notepad",
+      title: "Notes.txt",
+      picture: "shot.png",
+    });
+    expect(readEvent(fixture("question"))).toEqual({
+      type: "question",
+      id: "q1",
+      question: "Which heading?",
+      options: ["The first"],
+    });
+    expect(readEvent(fixture("question_gone"))).toEqual({ type: "question_gone", id: "q1" });
     expect(readEvent(fixture("turn_finalized"))).toEqual({ type: "turn_finalized", message_id: "a1" });
     expect(readEvent(fixture("permission_gone"))).toEqual({ type: "permission_gone", id: "req1" });
     expect(readEvent(fixture("artifact"))).toMatchObject({ type: "artifact", id: "art1", title: "Notes", kind: "markdown" });
@@ -45,7 +62,7 @@ describe("the events the desktop sends", () => {
   });
 
   it("ignores what the phone does not use and what is broken", () => {
-    expect(readEvent({ type: "step_done", id: "s" })).toBeNull();
+    expect(readEvent({ type: "usage", id: "s" })).toBeNull();
     expect(readEvent({ type: "token" })).toBeNull();
     expect(readEvent({ type: "permission", request: { id: "x" } })).toBeNull();
     expect(readEvent("token")).toBeNull();

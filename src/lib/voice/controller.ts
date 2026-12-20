@@ -6,18 +6,10 @@ import * as api from "../api";
 import { useAppStore } from "../store";
 import { VoiceAudio } from "./audio";
 import { setSpeechBridge } from "./bridge";
-import { VoiceSession, type VoiceApi } from "./session";
+import { liveApi } from "./liveApi";
+import { VoiceSession } from "./session";
 import { setVoiceUi, useVoiceStore } from "./voiceStore";
 import { busyIn } from "../runs";
-
-const realApi: VoiceApi = {
-  start: (onEvent) => api.voiceStart(onEvent),
-  stop: () => api.voiceStop(),
-  push: (counter, pcm) => api.voicePushAudio(counter, pcm),
-  assistant: (state, generation) => api.voiceAssistant(state, generation),
-  speak: (generation, text, done, opts) => api.voiceSpeak(generation, text, done, opts),
-  cancel: (generation) => api.voiceCancelSpeech(generation),
-};
 
 let session: VoiceSession | null = null;
 let watching = false;
@@ -26,7 +18,7 @@ let watching = false;
 export function voiceSession(): VoiceSession {
   if (!session) {
     session = new VoiceSession({
-      api: realApi,
+      api: liveApi,
       makeAudio: (events) => new VoiceAudio(events),
       host: {
         sendSpoken: (text) => useAppStore.getState().sendMessage(text, [], { spoken: true }),
@@ -51,6 +43,10 @@ function watchForLeaving(): void {
   useAppStore.subscribe((state, prev) => {
     if (state.activeConversationId !== prev.activeConversationId && session?.live) void leaveVoice();
   });
+  // The voice control bar has the one live session while it is open.
+  api.onAppEvent<{ open: boolean }>("poiesis-voice-control", (e) => {
+    if (e.open && session?.live) void leaveVoice();
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && session?.live) void leaveVoice();
   });
@@ -60,6 +56,15 @@ function watchForLeaving(): void {
 }
 
 export type OpenResult = "live" | "setup" | "error";
+
+/** What voice mode and dictation say while the voice control bar listens (`VC-UI-7`). */
+export const BAR_HAS_MIC = "Voice control is using the microphone.";
+
+/** Closes the voice control bar. It says so itself, a moment later than the person can click on. */
+export async function closeVoiceBar(): Promise<void> {
+  await api.voiceControlClose();
+  useAppStore.setState({ voiceBarOpen: false });
+}
 
 /** What still has to be downloaded before a voice conversation can work. Both
  * hearing and a voice are needed: one to understand, one to answer (VXP-7). */
@@ -96,6 +101,10 @@ export async function openVoice(): Promise<OpenResult> {
   // switch in the top bar is the way back to it.
   if (app.workspaceMode && app.workspaceShown) app.setWorkspaceShown(false);
   setVoiceUi({ shown: true, error: null, used: true });
+  if (app.voiceBarOpen) {
+    setVoiceUi({ error: BAR_HAS_MIC });
+    return "error";
+  }
   const s = voiceSession();
   if (s.live) return "live";
   if (!api.inTauri()) {

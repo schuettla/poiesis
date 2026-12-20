@@ -152,12 +152,12 @@
   },
   {
     "name": "context",
-    "title": "What I'm holding in mind",
+    "title": "Context",
     "aliases": [],
     "section": "conversation",
     "kind": "ui",
     "args": { "type": "none" },
-    "summary": "What I'm holding in mind right now",
+    "summary": "How full the model's window is, and what takes the room",
     "who": "user",
     "needs": ["conv"]
   },
@@ -182,6 +182,17 @@
     "summary": "Talk with me out loud, and hear me answer",
     "who": "user",
     "needs": ["conv"]
+  },
+  {
+    "name": "control",
+    "title": "Voice control",
+    "aliases": [],
+    "section": "conversation",
+    "kind": "ui",
+    "args": { "type": "none" },
+    "summary": "Control your apps by voice",
+    "who": "user",
+    "needs": ["voice-control"]
   },
   {
     "name": "focus",

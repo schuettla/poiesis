@@ -14,6 +14,9 @@ pub mod embeddings;
 pub mod endpoints;
 pub mod pricing;
 
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use serde::{Deserialize, Serialize};
 
 use crate::runtime::proxy::{stream_turn, CancelFlag, Delta, ProxyError, TurnOutcome};
@@ -334,6 +337,42 @@ pub async fn discover_models(
     }
 }
 
+/// How long a list of models is good for [`listed_models`].
+const LIST_KEPT: Duration = Duration::from_secs(600);
+/// The list each provider gave last, and when.
+type Lists = Mutex<Vec<(Provider, Instant, Vec<CloudModel>)>>;
+static LISTS: Lists = Mutex::new(Vec::new());
+
+/// As [`discover_models`], for a turn that only looks one model up: the list read in the last ten
+/// minutes will do when `wanted` is in it. OpenRouter's is a megabyte.
+pub async fn listed_models(
+    client: &reqwest::Client,
+    provider: Provider,
+    wanted: impl Fn(&CloudModel) -> bool,
+) -> Vec<CloudModel> {
+    listed(&LISTS, provider, wanted, || discover_models(client, provider)).await
+}
+
+async fn listed<F>(
+    lists: &Lists,
+    provider: Provider,
+    wanted: impl Fn(&CloudModel) -> bool,
+    read: impl FnOnce() -> F,
+) -> Vec<CloudModel>
+where
+    F: std::future::Future<Output = Result<Vec<CloudModel>, String>>,
+{
+    let kept = lists.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, ..)| *p == provider).cloned();
+    if let Some((_, _, models)) = kept.filter(|(_, at, models)| at.elapsed() < LIST_KEPT && models.iter().any(&wanted)) {
+        return models;
+    }
+    let Ok(models) = read().await else { return Vec::new() };
+    let mut lists = lists.lock().unwrap_or_else(|e| e.into_inner());
+    lists.retain(|(p, ..)| *p != provider);
+    lists.push((provider, Instant::now(), models.clone()));
+    models
+}
+
 #[derive(Deserialize)]
 struct AnthropicModelList {
     data: Vec<AnthropicModel>,
@@ -343,6 +382,9 @@ struct AnthropicModel {
     id: String,
     #[serde(default)]
     display_name: Option<String>,
+    /// The model's input window, where the list gives it.
+    #[serde(default)]
+    max_input_tokens: Option<u64>,
 }
 
 /// `PRV-7`: Anthropic's own list, so the Models page never shows a stale
@@ -391,7 +433,7 @@ fn anthropic_models(list: AnthropicModelList) -> Vec<CloudModel> {
             tools: true,
             prompt_per_mtok: None,
             output_per_mtok: None,
-            window: None,
+            window: m.max_input_tokens.and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0),
             score: None,
         }
         .priced())
@@ -845,6 +887,39 @@ mod tests {
         ProxyError::Api { status, message: message.to_string() }
     }
 
+    /// `VC-7`: a command by voice looks its model up, and must not wait for the whole list each time.
+    #[tokio::test]
+    async fn a_model_list_is_read_once_for_many_turns() {
+        let lists = Lists::default();
+        let reads = std::cell::Cell::new(0);
+        let model = |name: &str| CloudModel {
+            id: format!("openrouter:{name}"),
+            name: name.into(),
+            provider: "openrouter".into(),
+            model: name.into(),
+            vision: false,
+            tools: true,
+            prompt_per_mtok: None,
+            output_per_mtok: None,
+            window: None,
+            score: None,
+        };
+        let look = |name: &'static str, answer: Result<Vec<CloudModel>, String>| {
+            let read = || {
+                reads.set(reads.get() + 1);
+                std::future::ready(answer)
+            };
+            listed(&lists, Provider::OpenRouter, move |m| m.model == name, read)
+        };
+        assert!(look("a", Err("offline".into())).await.is_empty(), "nothing is kept of a failure");
+        assert_eq!(look("a", Ok(vec![model("a")])).await.len(), 1);
+        assert_eq!(look("a", Err("not asked".into())).await.len(), 1);
+        assert_eq!(reads.get(), 2);
+        // A model that came out since is looked for again.
+        assert_eq!(look("b", Ok(vec![model("a"), model("b")])).await.len(), 2);
+        assert_eq!(reads.get(), 3);
+    }
+
     const OPENROUTER: &str = "https://openrouter.ai/api";
     const OPENAI: &str = "https://api.openai.com";
 
@@ -983,7 +1058,7 @@ mod tests {
     fn reads_anthropics_model_list() {
         let list: AnthropicModelList = serde_json::from_str(
             r#"{"data":[
-                {"id":"claude-sonnet-4-5","display_name":"Claude Sonnet 4.5","type":"model"},
+                {"id":"claude-sonnet-4-5","display_name":"Claude Sonnet 4.5","type":"model","max_input_tokens":1000000},
                 {"id":"claude-3-5-haiku-20241022","display_name":"Claude Haiku 3.5","type":"model"}
             ],"has_more":false}"#,
         )
@@ -991,6 +1066,8 @@ mod tests {
         let models = anthropic_models(list);
         assert_eq!(models[0].id, "anthropic:claude-sonnet-4-5");
         assert_eq!(models[0].name, "Claude Sonnet 4.5");
+        assert_eq!(models[0].window, Some(1_000_000), "the list's own figure before the table's");
+        assert_eq!(models[1].window, Some(200_000), "the table's, where the list says nothing");
         assert!(models[0].vision);
         assert!(!models[1].vision);
     }

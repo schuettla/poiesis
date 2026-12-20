@@ -37,10 +37,10 @@ fn is_app_origin(uri: &str) -> bool {
     })
 }
 
-/// Allows the microphone for the main window's own pages. Failing to register is
+/// Allows the microphone for the app's own pages in the window `label`. Failing to register is
 /// harmless: WebView2 simply keeps asking.
-pub fn allow_for_app(app: &AppHandle) {
-    let Some(window) = app.get_webview_window("main") else { return };
+pub fn allow_for(app: &AppHandle, label: &str) {
+    let Some(window) = app.get_webview_window(label) else { return };
     let _ = window.with_webview(|webview| unsafe {
         let Ok(core) = webview.controller().CoreWebView2() else { return };
         let mut token = Default::default();

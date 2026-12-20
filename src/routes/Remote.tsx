@@ -5,6 +5,7 @@ import {
   remoteCancelCode,
   remoteNewCode,
   remoteRemoveSender,
+  remoteSetControl,
   remoteSetEnabled,
   remoteStatus,
   remoteTelegramCode,
@@ -27,6 +28,8 @@ import {
   telegramLine,
   telegramOf,
 } from "../lib/remote";
+import { experimentOn } from "../lib/experiments";
+import { useAppStore } from "../lib/store";
 import ConfirmDialog from "../components/Confirm/ConfirmDialog";
 import Toggle from "../components/Toggle/Toggle";
 import "./Surface.css";
@@ -46,6 +49,7 @@ export default function Remote() {
   const [pairing, setPairing] = useState(false);
   const [pairingTelegram, setPairingTelegram] = useState(false);
   const [removing, setRemoving] = useState<RemoteSender | null>(null);
+  const voiceControl = useAppStore((s) => experimentOn(s, "voice-control"));
 
   const refresh = useCallback(async () => {
     if (!inTauri()) return;
@@ -110,6 +114,15 @@ export default function Remote() {
     }
   }
 
+  async function allow(phone: RemoteSender, on: boolean) {
+    setError(null);
+    try {
+      setStatus(await remoteSetControl(phone.id, on));
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
   async function remove(sender: RemoteSender) {
     setRemoving(null);
     try {
@@ -150,7 +163,7 @@ export default function Remote() {
           {phones.length === 0 ? (
             <p className="remote-hint">No phone is paired.</p>
           ) : (
-            <ul className="remote-phones">
+            <ul className={voiceControl ? "remote-phones is-tall" : "remote-phones"}>
               {phones.map((p) => (
                 <li key={`${p.transport}:${p.id}`} className="remote-phone">
                   <span className="remote-phone-name">{p.label || "Phone"}</span>
@@ -158,6 +171,18 @@ export default function Remote() {
                   <button className="link-button inline" onClick={() => setRemoving(p)}>
                     Remove
                   </button>
+                  {voiceControl && (
+                    <label className="remote-allow">
+                      <Toggle checked={p.level === "control"} onChange={(on) => void allow(p, on)} />
+                      <span>
+                        <span className="remote-allow-title">May use the apps on this computer</span>
+                        <span className="remote-allow-hint">
+                          By voice, while this computer is unlocked. I still ask before I use each app, and before I send,
+                          pay or delete.
+                        </span>
+                      </span>
+                    </label>
+                  )}
                 </li>
               ))}
             </ul>
@@ -255,7 +280,7 @@ export default function Remote() {
 }
 
 /**
- * The pairing dialog: a QR code to scan, the code to type, and the five minutes it works. Fixed size,
+ * The pairing dialog: a QR code to scan, its text to copy, and the five minutes it works. Fixed size,
  * so it never jumps. When a phone pairs while it is open, it says so.
  */
 function PairDialog({ phones, onClose, onPaired }: { phones: number; onClose: () => void; onPaired: () => void }) {
@@ -321,7 +346,7 @@ function PairDialog({ phones, onClose, onPaired }: { phones: number; onClose: ()
       >
         <h2 className="confirm-title">Pair a phone</h2>
         <p className="confirm-body">
-          {paired ? "Your phone is paired." : "Open Poiesis on your phone and scan this code, or type it."}
+          {paired ? "Your phone is paired." : "Open Poiesis on your phone and scan this code."}
         </p>
         <div className="remote-qr" aria-hidden={!qr}>
           {paired ? (

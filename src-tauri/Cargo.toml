@@ -27,6 +27,8 @@ thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", features = ["json", "stream", "multipart", "cookies"] }
 futures-util = "0.3"
+# Live voice control (VC-19): the realtime socket. 0.32.1 is in the lock file through chromiumoxide.
+async-tungstenite = { version = "0.32", features = ["tokio-runtime", "tokio-native-tls"] }
 # `dyn MediaBackend` trait objects (Phase 13) need async fns in a trait, which
 # isn't dyn-object-safe on stable without this.
 async-trait = "0.1"
@@ -145,6 +147,11 @@ windows-sys = { version = "0.59", features = [
   "Win32_System_JobObjects",
   "Win32_System_Threading",
   "Win32_UI_WindowsAndMessaging",
+  # VC-5: Escape twice is read, not taken as a shortcut (voice_control).
+  "Win32_UI_Input_KeyboardAndMouse",
+  # VC-17: whether the computer is locked, and keeping it awake for a phone.
+  "Win32_System_RemoteDesktop",
+  "Win32_System_Power",
   "Win32_Security",
   # CLI-2: read the PATH the user has *now* (registry), not the one this process started with.
   "Win32_System_Registry",
@@ -167,6 +174,8 @@ tauri-plugin-notification = "2"
 tauri-plugin-autostart = "2"
 # REM-1: an app that stays alive must not start a second copy on the same database.
 tauri-plugin-single-instance = "2"
+# `VC-2`: the shortcut that opens voice control in any app.
+tauri-plugin-global-shortcut = "2.4.1"
 
 [features]
 default = ["voice"]

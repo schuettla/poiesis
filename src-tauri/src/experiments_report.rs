@@ -47,6 +47,7 @@ fn report_at(db: &Db, id: &str, now: i64) -> Report {
         "relax-prompts" => relaxed(db, since),
         "workspace" => workspace(db, since),
         "desktop" => desktop(db, since),
+        "voice-control" => voice_control(db, since),
         _ => Vec::new(),
     };
     Report { days: DAYS, lines, records: records(db, id) }
@@ -190,6 +191,40 @@ fn desktop(db: &Db, since: i64) -> Vec<String> {
     lines
 }
 
+/// `VC-UI-4`: how many commands the bar took, and how soon the first step came.
+fn voice_control(db: &Db, since: i64) -> Vec<String> {
+    let rows = db.activity_details_since("voice-control", since).unwrap_or_default();
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![plural(rows.len() as i64, "command", "commands")];
+    // `VC-22`: the live model's commands are counted apart, so both ways can be compared.
+    let (live, local): (Vec<&String>, Vec<&String>) = rows.iter().partition(|row| row.starts_with("live: "));
+    lines.extend(middle_start(&local).map(|s| format!("first step after {s:.1} s (half of them faster)")));
+    if !live.is_empty() {
+        let after = middle_start(&live).map(|s| format!(", first step after {s:.1} s")).unwrap_or_default();
+        lines.push(format!("{} of them heard by the live model{after}", live.len()));
+    }
+    lines
+}
+
+/// The seconds to the first act that half of these commands beat.
+fn middle_start(rows: &[&String]) -> Option<f64> {
+    let mut starts: Vec<u64> = rows.iter().filter_map(|row| started_after(row)).collect();
+    starts.sort_unstable();
+    starts.get(starts.len().saturating_sub(1) / 2).map(|ms| *ms as f64 / 1000.0)
+}
+
+/// The milliseconds to the first act of one line (`VC-7`). A simple command has one time, and
+/// a turn that used no app has none.
+fn started_after(row: &str) -> Option<u64> {
+    let ms = match row.strip_prefix("instant: ") {
+        Some(rest) => rest.rsplit(' ').next(),
+        None => row.split("first step ").nth(1).and_then(|rest| rest.split(',').next()),
+    };
+    ms?.trim().parse().ok()
+}
+
 /// What a reset would remove, over all time.
 fn records(db: &Db, id: &str) -> i64 {
     let decisions = db.count_decisions_of(&purposes_of(id)).unwrap_or(0);
@@ -199,6 +234,7 @@ fn records(db: &Db, id: &str) -> i64 {
             "mail-triage" => db.count_mail_seen().unwrap_or(0),
             "relax-prompts" => db.count_activity_since("decide", SKIPPED, 0).unwrap_or(0),
             "desktop" => db.count_activity_since("desktop", "", 0).unwrap_or(0),
+            "voice-control" => db.count_activity_since("voice-control", "", 0).unwrap_or(0),
             _ => 0,
         }
 }
@@ -240,6 +276,7 @@ pub fn reset(db: &Db, id: &str) -> Result<usize, String> {
             removed += db.delete_activity_starting("desktop", "").map_err(err)?;
             removed += db.delete_capability_grants_of_kind("desktop-app").map_err(err)?;
         }
+        "voice-control" => removed += db.delete_activity_starting("voice-control", "").map_err(err)?,
         _ => {}
     }
     Ok(removed)
@@ -535,6 +572,32 @@ mod tests {
         db.log_activity(None, "decide", "Held back 2 tools").unwrap();
         assert_eq!(reset(&db, "relax-prompts").unwrap(), 1);
         assert_eq!(db.count_activity_since("decide", "Held", 0).unwrap(), 1);
+    }
+
+    /// `VC-UI-4`
+    #[test]
+    fn the_voice_report_counts_commands_and_the_middle_first_step() {
+        let db = Db::open_in_memory().unwrap();
+        for detail in [
+            "instant: scroll 180",
+            "time: heard 620, first step 2900, done 7400",
+            "time: heard 500, first step 2100, done 3000",
+            "time: heard 400, done 900",
+        ] {
+            db.log_activity(None, "voice-control", detail).unwrap();
+        }
+        db.log_activity(None, "desktop", "did: clicked").unwrap();
+        let said = report(&db, "voice-control");
+        assert_eq!(said.lines, ["4 commands", "first step after 2.1 s (half of them faster)"]);
+        assert_eq!(said.records, 4);
+        db.log_activity(None, "voice-control", "live: time: heard 0, first step 900, done 2000").unwrap();
+        assert_eq!(
+            report(&db, "voice-control").lines,
+            ["5 commands", "first step after 2.1 s (half of them faster)", "1 of them heard by the live model, first step after 0.9 s"]
+        );
+        reset(&db, "voice-control").unwrap();
+        assert_eq!(report(&db, "voice-control").lines, Vec::<String>::new());
+        assert_eq!(records(&db, "desktop"), 1, "the desktop's own rows stay");
     }
 
     /// `CU-11`

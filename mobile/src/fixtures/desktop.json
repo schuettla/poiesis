@@ -1,0 +1,13 @@
+{
+  "state": {
+    "app": "Notepad",
+    "live": true,
+    "picture": "shot.png",
+    "reading": false,
+    "title": "Notes.txt",
+    "trail": [
+      "looked at Notepad"
+    ]
+  },
+  "type": "desktop"
+}

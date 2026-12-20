@@ -599,6 +599,11 @@ impl PermissionManager {
         self.chat_apps.lock().unwrap().get(conversation_id).is_some_and(|apps| apps.contains(app))
     }
 
+    /// `D14`: the apps this chat may use are asked about again.
+    pub fn clear_chat_apps(&self, conversation_id: &str) {
+        self.chat_apps.lock().unwrap().remove(conversation_id);
+    }
+
     /// Clear a conversation's chat-scoped grants (e.g. on delete).
     #[allow(dead_code)]
     pub fn clear_chat(&self, conversation_id: &str) {

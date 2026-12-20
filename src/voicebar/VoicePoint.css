@@ -1,0 +1,47 @@
+/* Only the rings are seen. The window lies over the whole monitor. */
+html {
+  background: transparent;
+}
+
+/* Ink with a paper edge around it, so it shows on light and on dark. */
+.voicepoint-ring {
+  position: fixed;
+  box-sizing: content-box;
+  /* The padding and the border stand outside the control. */
+  margin: -4px 0 0 -4px;
+  padding: 2px;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  box-shadow:
+    0 0 0 2px var(--paper),
+    inset 0 0 0 2px var(--paper);
+  animation: rise-in var(--dur) var(--ease-out);
+}
+
+.voicepoint-label {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-float);
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.voicepoint-ring.is-low .voicepoint-label {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+
+.voicepoint-number {
+  font-weight: 600;
+}

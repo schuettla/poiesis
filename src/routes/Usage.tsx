@@ -5,6 +5,8 @@ import { inTauri } from "../lib/api";
 import { decisionCostText, decisionCountText, decisionSummary, decisionTotals } from "../lib/decideUsage";
 import { paidByLabel, planLine } from "../lib/engines";
 import { useAppStore } from "../lib/store";
+import { Section } from "../components/RuntimeParts/RuntimeParts";
+import "./Surface.css";
 import "./Usage.css";
 
 /**
@@ -84,7 +86,7 @@ function Rows({
   labelOf: (row: api.UsageBucket) => string;
   empty: string;
 }) {
-  if (rows.length === 0) return <p className="usage-empty">{empty}</p>;
+  if (rows.length === 0) return <p className="rt-note">{empty}</p>;
   return (
     <div className="usage-rows">
       {rows.map((row) => (
@@ -165,6 +167,8 @@ export default function Usage() {
   const hasAnything = (total?.runs ?? 0) > 0;
   const agentApps = data?.agent_apps ?? [];
   const hasApps = agentApps.length > 0;
+  // `VC-22`: the live voice model is billed by the minute.
+  const live = data?.live?.sessions ? data.live : null;
 
   return (
     // The same shell every other tab in the hub uses (`.surface` /
@@ -176,14 +180,15 @@ export default function Usage() {
         <h1>Usage</h1>
         <p className="lede">
           What runs have cost, by day, by model and by chat. A run is one turn
-          of mine, tools and all — not one message.
+          of mine, tools and all, not one message.
         </p>
 
-        <div className="usage-ranges">
+        <div className="usage-ranges" role="group" aria-label="Time range">
           {RANGES.map((r) => (
             <button
               key={r.days}
-              className={`usage-range ${days === r.days ? "active" : ""}`}
+              className="usage-range"
+              aria-pressed={days === r.days}
               onClick={() => setDays(r.days)}
             >
               {r.label}
@@ -192,17 +197,17 @@ export default function Usage() {
         </div>
 
         {failed && (
-          <p className="usage-empty">I could not read the usage records.</p>
+          <p className="hw-note error usage-failed">I could not read the usage records.</p>
         )}
 
         {/* Three ledgers each saying "nothing yet" is not an empty state, it is
           three empty tables. When there is genuinely nothing, say what this
           page is for and why it might be blank. */}
-        {!failed && data && !hasAnything && !hasApps && (
-          <div className="usage-blank">
+        {!failed && data && !hasAnything && !hasApps && !live && (
+          <div className="placeholder-note">
             <p>
               Nothing to show for this range. Once you have used the agent, this
-              is where every run appears — grouped by day, by model and by chat,
+              is where every run appears, grouped by day, by model and by chat,
               with what it cost.
             </p>
             <p>
@@ -214,51 +219,46 @@ export default function Usage() {
         )}
 
         {total && hasAnything && (
-          <div className="usage-total">
-            <span className="usage-total-tokens">
-              {tokens(total.prompt_tokens + total.output_tokens)} tokens over{" "}
-              {total.runs} {total.runs === 1 ? "run" : "runs"}
-            </span>
-            {total.cost_usd !== null && (
+          <Section title="Total">
+            <div className="usage-total">
+              <span className="usage-total-tokens">
+                {tokens(total.prompt_tokens + total.output_tokens)} tokens over{" "}
+                {total.runs} {total.runs === 1 ? "run" : "runs"}
+              </span>
               <span className="usage-total-cost">
-                {money(total.cost_usd)}
-                {data?.some_prices_unknown
-                  ? " and more I have no price for"
-                  : ""}
+                {total.cost_usd === null
+                  ? "nothing I can put a price on"
+                  : `${money(total.cost_usd)}${data?.some_prices_unknown ? " and more I have no price for" : ""}`}
               </span>
-            )}
-            {total.cost_usd === null && total.runs > 0 && (
-              <span className="usage-total-cost free">
-                nothing I can put a price on
-              </span>
-            )}
-          </div>
+            </div>
+            <p className="rt-note">
+              Prices come from a small built-in table and can go out of date. Where I have no price for a model I show
+              its tokens and say so, rather than counting it as free.
+            </p>
+          </Section>
         )}
 
         {hasAnything && (
           <>
-            <section className="usage-section">
-              <h3>By day</h3>
+            <Section title="By day">
               <Rows
                 rows={data?.by_day ?? []}
                 labelOf={(r) => new Date(Number(r.key)).toLocaleDateString()}
                 empty="Nothing yet in this range."
               />
-            </section>
+            </Section>
 
-            <section className="usage-section">
-              <h3>By model</h3>
+            <Section title="By model">
               <Rows
                 rows={data?.by_model ?? []}
                 labelOf={(r) => r.key}
                 empty="Nothing yet in this range."
               />
-            </section>
+            </Section>
 
-            <section className="usage-section">
-              <h3>By chat</h3>
+            <Section title="By chat">
               {(data?.by_conversation ?? []).length === 0 ? (
-                <p className="usage-empty">Nothing yet in this range.</p>
+                <p className="rt-note">Nothing yet in this range.</p>
               ) : (
                 <div className="usage-rows">
                   {data!.by_conversation.map((row) => (
@@ -295,17 +295,15 @@ export default function Usage() {
                   ))}
                 </div>
               )}
-            </section>
+            </Section>
           </>
         )}
 
         {hasApps && (
-          <section className="usage-section" aria-label="Agent apps">
-            <h3>Agent apps</h3>
-            <p className="usage-empty">
-              Jobs I handed to apps on your computer. They are paid for by the app's own plan or key,
-              so they are not in the totals above.
-            </p>
+          <Section
+            title="Agent apps"
+            help="Jobs I handed to apps on your computer. They are paid for by the app's own plan or key, so they are not in the totals above."
+          >
             <div className="usage-rows">
               {agentApps.map((row) => {
                 const cost = appCost(row);
@@ -326,13 +324,31 @@ export default function Usage() {
                 );
               })}
             </div>
-          </section>
+          </Section>
+        )}
+
+        {live && (
+          <Section
+            title="Live voice"
+            help="The model that listens while the voice control bar is open. It is not in the totals above."
+          >
+            <div className="usage-rows">
+              <div className="usage-row">
+                <span className="usage-name">Gemini Live</span>
+                <span className="usage-runs">{duration(live.duration_ms)} connected</span>
+                <span className="usage-tokens">
+                  {live.sessions} {live.sessions === 1 ? "connection" : "connections"}
+                </span>
+                <span className="usage-cost">
+                  {live.cost_usd === null ? "OpenRouter named no cost" : `${money(live.cost_usd)} billed`}
+                </span>
+              </div>
+            </div>
+          </Section>
         )}
 
         {decisionSums.total > 0 && (
-          <section className="usage-section" aria-label="Decisions">
-            <h3>Decisions</h3>
-            <p className="usage-empty">{decisionSummary(decisionSums)}</p>
+          <Section title="Decisions" help={decisionSummary(decisionSums)}>
             <div className="usage-rows">
               {decisions.map((row) => (
                 <div className="usage-row" key={`${row.backend}:${row.model}`}>
@@ -343,19 +359,22 @@ export default function Usage() {
                 </div>
               ))}
             </div>
-          </section>
+          </Section>
         )}
 
         {appCallTotal > 0 && (
-          <section className="usage-section">
-            <h3>Connected apps</h3>
-            <p className="usage-empty">
-              {appCallTotal} {appCallTotal === 1 ? "call" : "calls"} in this range. Composio counts these against your
-              own plan.{" "}
-              <button className="link-button inline" onClick={() => void openUrl("https://platform.composio.dev")}>
-                See Composio's own count →
-              </button>
-            </p>
+          <Section
+            title="Connected apps"
+            help={
+              <>
+                {appCallTotal} {appCallTotal === 1 ? "call" : "calls"} in this range. Composio counts these against your
+                own plan.{" "}
+                <button className="link-button inline" onClick={() => void openUrl("https://platform.composio.dev")}>
+                  See Composio's own count →
+                </button>
+              </>
+            }
+          >
             <div className="usage-rows">
               {appCalls.map((r) => (
                 <div className="usage-row" key={r.app}>
@@ -366,14 +385,8 @@ export default function Usage() {
                 </div>
               ))}
             </div>
-          </section>
+          </Section>
         )}
-
-        <p className="usage-note">
-          Prices come from a small built-in table and can go out of date. Where
-          I have no price for a model I show its tokens and say so, rather than
-          counting it as free.
-        </p>
       </div>
     </div>
   );

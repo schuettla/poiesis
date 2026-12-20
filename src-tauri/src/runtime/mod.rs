@@ -20,6 +20,8 @@ pub mod rerankserver;
 #[cfg(feature = "voice")]
 pub mod voice;
 #[cfg(feature = "voice")]
+pub mod live;
+#[cfg(feature = "voice")]
 pub mod voice_catalog;
 #[cfg(feature = "voice")]
 pub mod voice_floor;

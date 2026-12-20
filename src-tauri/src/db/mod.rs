@@ -30,6 +30,7 @@ pub mod episodes;
 mod episodes_tools;
 /// `DBG-2`: the reads behind the session report.
 pub mod inspect;
+pub mod library;
 /// The Vault's rows (`VLT-6`, `VLT-13`).
 pub mod vault;
 
@@ -374,6 +375,22 @@ impl UsageBucket {
 /// is listed on its own and is never added to what the cloud models cost.
 pub const AGENT_APP: &str = "agent-app";
 
+/// Provenance of a connection to a live voice model (`VC-22`). It is billed by the minute, so it
+/// is listed on its own with what OpenRouter said it billed.
+pub const LIVE: &str = "live";
+
+/// What the live voice model used over a window.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+pub struct LiveBucket {
+    /// Connections opened.
+    pub sessions: u64,
+    pub duration_ms: u64,
+    pub prompt_tokens: u64,
+    pub output_tokens: u64,
+    /// `None` when OpenRouter named no cost.
+    pub cost_usd: Option<f64>,
+}
+
 /// One agent app's jobs over a window (`CLI-UI-7`).
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct AgentAppBucket {
@@ -407,6 +424,8 @@ pub struct UsageSummary {
     pub by_conversation: Vec<UsageBucket>,
     /// Jobs done by agent apps, busiest first. Not part of the totals above.
     pub agent_apps: Vec<AgentAppBucket>,
+    /// The live voice model (`VC-22`). Not part of the totals above either.
+    pub live: LiveBucket,
 }
 
 /// The start of the UTC day `ms` falls in, as epoch ms in a string so it both
@@ -2272,6 +2291,29 @@ impl Db {
         Ok(row.flatten())
     }
 
+    /// Put a run's own sizes into the record beside its answer, leaving the rest of it.
+    pub fn set_message_context_sizes(&self, id: &str, sizes: &crate::agent::context_sizes::ContextSizes) -> Result<(), DbError> {
+        let mut record: serde_json::Value = self
+            .message_context_json(id)?
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_else(|| serde_json::json!({ "persona_id": null }));
+        record["sizes"] = serde_json::to_value(sizes).unwrap_or_default();
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE messages SET context_json = ?2 WHERE id = ?1", params![id, record.to_string()])?;
+        Ok(())
+    }
+
+    /// Every answer of a chat that has a record beside it, oldest first, with that record.
+    pub fn context_records(&self, conversation_id: &str) -> Result<Vec<(String, String)>, DbError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, context_json FROM messages
+              WHERE conversation_id = ?1 AND context_json IS NOT NULL ORDER BY created_at ASC, rowid ASC",
+        )?;
+        let rows = stmt.query_map([conversation_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// `VTN-6`: a spoken reply was cut off. The row keeps what was heard, says
     /// so, and holds the whole reply beside its timeline. Returns whether a message was updated.
     pub fn set_message_heard(&self, id: &str, heard: &str) -> Result<bool, DbError> {
@@ -2943,6 +2985,38 @@ impl Db {
         Ok(())
     }
 
+    /// `VC-22`: one connection to the live voice model, with what it billed.
+    pub fn record_live_usage(
+        &self,
+        run_id: &str,
+        conversation_id: &str,
+        model: &str,
+        duration_ms: u64,
+        cost_usd: Option<f64>,
+        prompt_tokens: u64,
+        output_tokens: u64,
+    ) -> Result<(), DbError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO run_usage(run_id, conversation_id, model_name, provenance,
+                                   prompt_tokens, output_tokens, turns, created_at,
+                                   notional_usd, duration_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9)",
+            params![
+                run_id,
+                conversation_id,
+                model,
+                LIVE,
+                prompt_tokens as i64,
+                output_tokens as i64,
+                now_ms(),
+                cost_usd,
+                duration_ms as i64
+            ],
+        )?;
+        Ok(())
+    }
+
     /// `TEAM-12`: what the runs written under one conversation reported, for pricing a team's
     /// past tasks. `(run id, model, provenance, prompt tokens, output tokens, written at)`.
     pub fn run_usage_of(&self, conversation_id: &str) -> Result<Vec<(String, String, String, u64, u64, i64)>, DbError> {
@@ -2993,6 +3067,7 @@ impl Db {
         let mut agent_apps: std::collections::HashMap<String, AgentAppBucket> = std::collections::HashMap::new();
 
         use std::collections::HashMap;
+        let mut live = LiveBucket::default();
         let mut by_day: HashMap<String, UsageBucket> = HashMap::new();
         let mut by_model: HashMap<String, UsageBucket> = HashMap::new();
         let mut by_conversation: HashMap<String, UsageBucket> = HashMap::new();
@@ -3045,6 +3120,16 @@ impl Db {
                 }
                 if app.paid_by != paid_by {
                     app.paid_by = Some("mixed".into());
+                }
+                continue;
+            }
+            if provenance == LIVE {
+                live.sessions += 1;
+                live.prompt_tokens += prompt;
+                live.output_tokens += output;
+                live.duration_ms += duration.unwrap_or(0).max(0) as u64;
+                if let Some(n) = notional {
+                    live.cost_usd = Some(live.cost_usd.unwrap_or(0.0) + n);
                 }
                 continue;
             }
@@ -3103,6 +3188,7 @@ impl Db {
             by_model: sorted(by_model, false),
             by_conversation: sorted(by_conversation, false),
             agent_apps,
+            live,
         })
     }
 
@@ -4204,6 +4290,14 @@ impl Db {
             |r| r.get(0),
         )?;
         Ok(n.max(0) as u32)
+    }
+
+    /// The details of one kind of activity from `since` on (`VC-UI-4`).
+    pub fn activity_details_since(&self, kind: &str, since: i64) -> Result<Vec<String>, DbError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT detail FROM activity_log WHERE kind = ?1 AND created_at >= ?2")?;
+        let rows = stmt.query_map(params![kind, since], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     pub fn log_activity(
@@ -5383,12 +5477,15 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Every artifact, newest first, with `content` cut to a preview: a picker or a card never
+    /// needs the whole document. Opening one reads it in full from its chat.
     pub fn list_all_artifacts(&self) -> Result<Vec<Artifact>, DbError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT id, conversation_id, title, kind, content, created_at, saved_path, meta_json, parent_id, message_id
+        let mut stmt = conn.prepare(&format!(
+            "SELECT id, conversation_id, title, kind, {}, created_at, saved_path, meta_json, parent_id, message_id
              FROM artifacts ORDER BY created_at DESC",
-        )?;
+            library::PREVIEW_CONTENT
+        ))?;
         let rows = stmt
             .query_map([], Self::map_artifact)?
             .collect::<Result<Vec<_>, _>>()?;
@@ -6783,6 +6880,19 @@ mod tests {
 
         // A window that starts after the rows sees none of them.
         assert_eq!(db.usage_summary(now_ms() + 1000).unwrap().total.runs, 0);
+    }
+
+    /// `VC-22`
+    #[test]
+    fn the_live_voice_model_is_listed_on_its_own() {
+        let db = Db::open_in_memory().unwrap();
+        db.record_live_usage("v1", "c1", "google/gemini-live-duplex-1", 60_000, Some(0.09), 100, 20).unwrap();
+        db.record_live_usage("v2", "", "google/gemini-live-duplex-1", 30_000, None, 50, 0).unwrap();
+        let usage = db.usage_summary(0).unwrap();
+        let live = LiveBucket { sessions: 2, duration_ms: 90_000, prompt_tokens: 150, output_tokens: 20, cost_usd: Some(0.09) };
+        assert_eq!(usage.live, live);
+        assert_eq!(usage.total.runs, 0, "it is not a run");
+        assert!(usage.by_model.is_empty());
     }
 
     /// `CLI-UI-7`: jobs done by agent apps are listed on their own, with who paid

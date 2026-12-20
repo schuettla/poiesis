@@ -365,6 +365,10 @@ pub struct ContextRefs {
     /// `CRD-1`: lessons that fired at a tool call during this answer (`HAB-1`).
     #[serde(default)]
     pub fired: Vec<String>,
+    /// The answer's last request by part, for the context dialog. `None` on history written
+    /// before it was measured and on answers from an agent app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sizes: Option<crate::agent::context_sizes::ContextSizes>,
 }
 
 impl ContextRefs {
@@ -575,6 +579,64 @@ fn historical_manifest(db: &Db, mem: &MemoryStore, conversation_id: &str, refs: 
             always_on: true,
         },
     ]
+}
+
+/// One answer's last request by part.
+#[derive(Debug, Serialize)]
+pub struct AnswerContext {
+    pub message_id: String,
+    #[serde(flatten)]
+    pub sizes: crate::agent::context_sizes::ContextSizes,
+}
+
+/// The sizes of every answer of a chat that has them, oldest first.
+pub fn answer_contexts(db: &Db, conversation_id: &str) -> Result<Vec<AnswerContext>, crate::db::DbError> {
+    Ok(db
+        .context_records(conversation_id)?
+        .into_iter()
+        .filter_map(|(message_id, json)| {
+            let sizes = serde_json::from_str::<ContextRefs>(&json).ok()?.sizes?;
+            Some(AnswerContext { message_id, sizes })
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn context_sizes_cmd(db: State<'_, Db>, conversation_id: String) -> Cmd<Vec<AnswerContext>> {
+    answer_contexts(&db, &conversation_id).map_err(err)
+}
+
+/// What the next message of a chat would carry: the context dialog, for any chat.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn context_preview_cmd(
+    db: State<'_, Db>,
+    memory: State<'_, MemoryStore>,
+    mgr: State<'_, RuntimeManager>,
+    embed_mgr: State<'_, EmbedManager>,
+    rerank_mgr: State<'_, crate::runtime::RerankManager>,
+    perms: State<'_, crate::permissions::PermissionManager>,
+    browser_pool: State<'_, crate::agent::browser::BrowserPool>,
+    fleet: State<'_, crate::agent::fleet::Fleet>,
+    grants: State<'_, crate::commands::files::DialogGrants>,
+    conversation_id: String,
+    model: crate::agent::turn::TurnModel,
+    target: crate::commands::agent::ChatTarget,
+    tools_enabled: bool,
+    planned: Option<crate::agent::turn::Planned>,
+) -> Cmd<crate::agent::turn::ContextPreview> {
+    let env = crate::commands::agent::TurnEnv {
+        mgr: &mgr,
+        embed_mgr: &embed_mgr,
+        rerank_mgr: &rerank_mgr,
+        db: &db,
+        perms: &perms,
+        memory: &memory,
+        browser_pool: &browser_pool,
+        fleet: &fleet,
+        grants: &grants,
+    };
+    Ok(crate::agent::turn::preview(&env, &conversation_id, &model, &target, tools_enabled, planned).await)
 }
 
 #[tauri::command]

@@ -20,6 +20,7 @@ pub mod app_calls;
 pub mod connector_gate;
 pub mod credit;
 pub mod context;
+pub mod context_sizes;
 pub mod decide;
 pub mod desktop;
 mod context_golden;
@@ -299,6 +300,8 @@ pub enum AgentEvent {
     Browser { state: browser::BrowserPanelState },
     /// `CU-UI-4`: the Desktop panel, replaced whole like the Browser's.
     Desktop { state: desktop::DesktopPanelState },
+    /// `VC-12`: rings for a phone to draw on its picture of the window.
+    Point { items: Vec<desktop::Spotted> },
     /// `CU-12`: the person let me use the desktop in this chat from a question in the run.
     DesktopOn { on: bool },
     /// A message actually left the machine at the `auto` rung (`MAIL-3`) —

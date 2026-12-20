@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, Request, Response};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::db::Db;
 use crate::runtime::download::DownloadProgress;
@@ -151,6 +151,16 @@ fn status_for(paths: &VoicePaths, loaded: bool) -> VoiceStatus {
     VoiceStatus { hearing, hearings, voices, loaded }
 }
 
+/// Whether I can hear: the hearing and the speech detection are both on disk (`VC-UI-4`).
+pub(crate) fn hearing_installed(mgr: &RuntimeManager) -> bool {
+    status_for(&paths(mgr), false).hearing.is_some()
+}
+
+/// Whether I can speak: a voice is on disk (`VC-14`).
+pub(crate) fn voice_installed(mgr: &RuntimeManager) -> bool {
+    !status_for(&paths(mgr), false).voices.is_empty()
+}
+
 #[tauri::command]
 pub fn voice_status_cmd(mgr: State<'_, RuntimeManager>, voice: State<'_, VoiceManager>) -> VoiceStatus {
     status_for(&paths(&mgr), voice.loaded())
@@ -277,13 +287,38 @@ const MAX_PUSH_SECS: usize = 2;
 
 /// Opens a live voice session for the conversation. Closes any earlier one.
 /// Fails with one plain sentence when hearing is not installed (VXP-7).
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn voice_start_cmd(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    db: State<'_, Db>,
+    mgr: State<'_, RuntimeManager>,
+    sessions: State<'_, VoiceSessions>,
+    ui_language: String,
+    live_words: Option<bool>,
+    on_event: Channel<VoiceEvent>,
+) -> Cmd<()> {
+    // There is one live session, and the voice control bar has it while it is open.
+    let bar_is_open = app.state::<crate::voice_control::VoiceControl>().is_open();
+    if bar_is_open && window.label() != crate::voice_control::bar::LABEL {
+        return Err(err("Voice control is open. Close its bar first."));
+    }
+    // `D16`: the person at the computer goes first. A phone that has voice control loses it.
+    if window.label() != crate::voice_control::bar::LABEL {
+        crate::voice_control::phone::drop_session(&app, None, Some(crate::voice_control::phone::ENDED_HERE));
+    }
+    voice_start(app, db, mgr, sessions, ui_language, live_words.unwrap_or(false), on_event).await
+}
+
+/// `voice_start_cmd` without a window, for the phone link too.
+pub async fn voice_start(
     app: AppHandle,
     db: State<'_, Db>,
     mgr: State<'_, RuntimeManager>,
     sessions: State<'_, VoiceSessions>,
     ui_language: String,
+    live_words: bool,
     on_event: Channel<VoiceEvent>,
 ) -> Cmd<()> {
     let settings = load_settings(&db, &ui_language).await?;
@@ -298,9 +333,14 @@ pub async fn voice_start_cmd(
         language: settings.language,
         cut_in: settings.cut_in,
         threads: settings.threads,
+        live_words,
     };
-    let session = VoiceSession::start(app, on_event, config, paths).map_err(err)?;
-    sessions.replace(Some(session));
+    let session = VoiceSession::start(app.clone(), on_event, config, paths).map_err(err)?;
+    sessions.replace(Some(session.clone()));
+    // Only voice control asks for live words, so only it can listen with the live model (`VC-19`).
+    if live_words {
+        crate::voice_control::live_tools::attach(&app, &session);
+    }
     Ok(())
 }
 

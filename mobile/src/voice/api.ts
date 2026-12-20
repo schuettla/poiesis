@@ -22,7 +22,7 @@ export function pushBody(counter: number, pcm: Uint8Array): Uint8Array {
 }
 
 /** `onEnded` is told when the stream ends by itself (the link dropped, the desktop closed the session). */
-export function makeVoiceApi(onEnded: (why: string | null) => void): VoiceApi {
+export function makeVoiceApi(onEnded: (why: string | null) => void, control = false): VoiceApi {
   return {
     start: (onEvent) =>
       new Promise<void>((resolve, reject) => {
@@ -34,7 +34,8 @@ export function makeVoiceApi(onEnded: (why: string | null) => void): VoiceApi {
             resolve();
           } else onEvent(e as VoiceEvent);
         };
-        invoke<void>("remote_voice_open_cmd", { args: { ui_language: navigator.language }, onEvent: channel }).then(
+        const args = { ui_language: navigator.language, ...(control ? { control: true } : {}) };
+        invoke<void>("remote_voice_open_cmd", { args, onEvent: channel }).then(
           () => (ready ? onEnded(null) : reject("Voice stopped before it began.")),
           (e) => (ready ? onEnded(link.words(e)) : reject(link.words(e))),
         );

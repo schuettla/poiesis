@@ -6,12 +6,10 @@ import { ModelList } from "../ModelPicker/ModelPicker";
 import { ChevronIcon } from "../Icons/Icons";
 import { EFFORTS, Meter, useEffort } from "./EffortPicker";
 import { useContextUsage } from "./ContextMeter";
+import { compactTokens as compact } from "../../lib/contextSizes";
 import "../ModelPicker/ModelPicker.css";
 import "./EffortPicker.css";
 import "./ModelControl.css";
-
-const compact = (n: number) =>
-  n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n);
 
 /** A small ring filled to how much of the window is used — drawn in CSS, since
  * it is a reading, not an icon. */
@@ -64,6 +62,24 @@ export default function ModelControl({
   });
   const byAuto = !!chipped && !effortChip && !!autoEffort;
   const usage = useContextUsage(draft);
+  const loadSizes = useAppStore((s) => s.loadContextSizes);
+  const openContextUsage = useAppStore((s) => s.openContextUsage);
+  useEffect(() => {
+    if (convId) void loadSizes(convId);
+  }, [convId, loadSizes]);
+  // The window, and what goes with every message, depend on the model, on whether it is
+  // loaded, and on what it was set to.
+  const previewContext = useAppStore((s) => s.previewContext);
+  const refreshBudget = useAppStore((s) => s.refreshContextBudget);
+  const toolsOn = useAppStore((s) => s.toolsEnabled);
+  const runsWith = useAppStore((s) => {
+    const m = s.models.find((x) => x.id === s.selectedModelId);
+    return [s.selectedModelId, s.loadedModelId, m?.window, m?.ctxSize, m?.tier].join("|");
+  });
+  useEffect(() => {
+    void refreshBudget();
+    if (convId) void previewContext(convId);
+  }, [convId, runsWith, toolsOn, previewContext, refreshBudget]);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -160,19 +176,29 @@ export default function ModelControl({
           )}
 
           {usage && (
-            <div className="mc-section mc-context" title={usage.label}>
-              <div className="mc-section-head">
-                <span>Context</span>
-                <span className="mc-section-hint">
-                  ~{compact(usage.used)} / {compact(usage.budget)} tokens
-                </span>
-              </div>
-              <div className="mc-bar">
-                <div
-                  className={`mc-bar-fill ${usage.fill >= 0.85 ? "high" : ""}`}
-                  style={{ width: `${Math.max(1, Math.round(usage.fill * 100))}%` }}
-                />
-              </div>
+            <div className="mc-section mc-context-section">
+              <button
+                className="mc-context"
+                title={`${usage.label}\nShow what takes the room`}
+                onClick={() => {
+                  setOpen(false);
+                  if (convId) openContextUsage(convId);
+                }}
+              >
+                <div className="mc-section-head">
+                  <span>Context</span>
+                  <span className="mc-section-hint">
+                    ~{compact(usage.used)} / {compact(usage.budget)} tokens
+                    <ChevronIcon dir="right" size={10} strokeWidth={1.8} />
+                  </span>
+                </div>
+                <div className="mc-bar">
+                  <div
+                    className={`mc-bar-fill ${usage.fill >= 0.85 ? "high" : ""}`}
+                    style={{ width: `${Math.max(1, Math.round(usage.fill * 100))}%` }}
+                  />
+                </div>
+              </button>
             </div>
           )}
         </div>

@@ -104,19 +104,15 @@ pub(crate) async fn resolve_turn(
     };
 
     // `OBS-3`: how much this model can hold, when that is knowable — the loaded
-    // engine says so directly, a cloud model only if it is in the small price
-    // table. Unknown leaves the meter without a percentage rather than with a
+    // engine says so directly, a remote model through its catalog, the person who
+    // added the server, or else the small price table. The table comes last: it
+    // matches on the start of a name, so it has an older model's window for a
+    // newer one. Unknown leaves the meter without a percentage rather than with a
     // made-up one.
     let context_window = if is_remote {
-        target
-            .model
-            .as_deref()
-            .and_then(crate::cloud::pricing::facts_for)
-            .map(|f| f.context_window)
-            // Not in the price table: what the provider's catalog said, or what the
-            // person told us when they added their own server. The meter and a
-            // fresh start (`WRK-5`) both need to know how much a head holds.
-            .or_else(|| declared_window(db, target))
+        declared_window(db, target).or_else(|| {
+            target.model.as_deref().and_then(crate::cloud::pricing::facts_for).map(|f| f.context_window)
+        })
     } else {
         mgr.engine_ctx_size().await.map(|n| n as usize)
     };
@@ -622,12 +618,18 @@ pub async fn steer_run_cmd(
 /// into an ordinary message rather than losing the words.
 #[tauri::command]
 pub fn answer_question_cmd(
+    app: tauri::AppHandle,
     fleet: State<'_, Fleet>,
+    control: State<'_, crate::voice_control::VoiceControl>,
     run_id: String,
     question_id: String,
     answer: crate::agent::fleet::Answer,
 ) -> Result<bool, PoiesisError> {
-    Ok(fleet.get(&run_id).is_some_and(|run| run.answer(&question_id, answer)))
+    let delivered = fleet.get(&run_id).is_some_and(|run| run.answer(&question_id, answer));
+    if delivered {
+        control.answered_at_desktop(&app, &question_id);
+    }
+    Ok(delivered)
 }
 
 /// `USE-UI-1`: the user clicked the "tools held back" chip. Those groups are on the
@@ -738,13 +740,16 @@ pub(crate) fn build_cloud_endpoint(target: &ChatTarget) -> Result<ChatEndpoint, 
 /// Telegram chat also has is closed there (`REM-4`).
 #[tauri::command]
 pub fn resolve_permission_cmd(
+    app: tauri::AppHandle,
     perms: State<'_, PermissionManager>,
     gateway: State<'_, crate::remote::Gateway>,
+    control: State<'_, crate::voice_control::VoiceControl>,
     id: String,
     decision: Decision,
 ) {
     perms.resolve(&id, decision);
     gateway.answered_at_desktop(&id);
+    control.answered_at_desktop(&app, &id);
 }
 
 /// `ART-5`: hand the console output of an artifact's live preview to the agent

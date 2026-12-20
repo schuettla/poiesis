@@ -276,7 +276,63 @@ export const searchMessages = (query: string) =>
 export const listArtifacts = (conversationId: string) =>
   invoke<Artifact[]>("list_artifacts_cmd", { conversationId });
 
+/** Every artifact, newest first, `content` cut to a preview (a picture or clip keeps its path). */
 export const listAllArtifacts = () => invoke<Artifact[]>("list_all_artifacts_cmd");
+
+// ---- the Library's two lists, one page at a time ----
+
+export interface Page<T> {
+  items: T[];
+  /** How many match in all. */
+  total: number;
+}
+
+export interface ArtifactQuery {
+  search: string;
+  /** `image`, `video`, `docs`, or one kind such as `markdown`. */
+  kind?: string;
+  since?: number;
+  /** A project's id, or `none`. */
+  project?: string;
+  sort: string;
+  offset: number;
+  limit: number;
+}
+
+export interface SessionQuery {
+  search: string;
+  /** `chats`, `helpers` or `all`. */
+  scope: string;
+  since?: number;
+  project?: string;
+  leader?: string;
+  /** `artifacts` or `files`. */
+  has?: string;
+  sort: string;
+  offset: number;
+  limit: number;
+}
+
+export interface SessionRow {
+  id: string;
+  title: string;
+  created_at: number;
+  updated_at: number;
+  project_id: string | null;
+  parent_conversation_id: string | null;
+  parent_title: string | null;
+  leader: string;
+  messages: number;
+  artifacts: number;
+  files_changed: number;
+  snippet: string | null;
+}
+
+export const libraryArtifacts = (query: ArtifactQuery) =>
+  invoke<Page<Artifact>>("library_artifacts_cmd", { query });
+
+export const librarySessions = (query: SessionQuery) =>
+  invoke<Page<SessionRow>>("library_sessions_cmd", { query });
 
 /** What the Rail's hover card says about a session; counts only, read when asked. */
 export interface SessionCard {
@@ -440,6 +496,8 @@ export const remoteNewCode = () => invoke<RemotePairingCode>("remote_new_code_cm
 export const remoteCancelCode = () => invoke<void>("remote_cancel_code_cmd");
 export const remoteRemoveSender = (transport: string, id: string) =>
   invoke<boolean>("remote_remove_sender_cmd", { transport, id });
+/** `VC-13`: may this phone use the apps on this computer? Only this window says so. */
+export const remoteSetControl = (id: string, on: boolean) => invoke<RemoteStatus>("remote_set_control_cmd", { id, on });
 /** The Telegram bot, as the Remote tab shows it (REM-UI-10). */
 export interface RemoteTelegramStatus {
   /** `...last4` of the token. Never the token itself. */
@@ -1660,6 +1718,8 @@ export interface PricedUsage {
   by_conversation: UsageBucket[];
   /** Jobs done by agent apps (Claude Code, Codex...), listed apart from the totals. */
   agent_apps?: AgentAppUsage[];
+  /** `VC-22`: the live voice model, listed apart from the totals. */
+  live?: { sessions: number; duration_ms: number; cost_usd: number | null };
   /** At least one model has no price, so the total is a floor, not a figure. */
   some_prices_unknown: boolean;
 }
@@ -1930,6 +1990,46 @@ export interface ContextManifest {
  * answer?"). */
 export const contextManifest = (conversationId: string, messageId?: string) =>
   invoke<ContextManifest>("context_manifest_cmd", { conversationId, messageId });
+
+/** One answer's last request by part, in tokens (`context_sizes.rs`). The parts are
+ * estimates; `prompt_tokens` and the rest are what the provider counted, when it did. */
+export interface AnswerContext {
+  message_id: string;
+  instructions: number;
+  memory: number;
+  skills: number;
+  tools: number;
+  apps: number;
+  summary: number;
+  messages: number;
+  files: number;
+  results: number;
+  window: number;
+  prompt_tokens: number | null;
+  output_tokens: number | null;
+  cache_read: number | null;
+  cache_prompt: number | null;
+}
+
+/** What the next message of a chat would carry, by part and thing by thing. */
+export interface ContextPreview extends Omit<AnswerContext, "message_id"> {
+  items: { part: string; label: string; tokens: number }[];
+  /** Tokens of older messages that do not fit, and so are summarized or left out. */
+  left_out: number;
+}
+
+/** `planned` is what a local model that is not loaded yet will run with. */
+export const contextPreview = (
+  conversationId: string,
+  target: ChatTarget,
+  model: TurnModel,
+  toolsEnabled: boolean,
+  planned: { window: number; tier: ModelTier } | null
+) => invoke<ContextPreview>("context_preview_cmd", { conversationId, target, model, toolsEnabled, planned });
+
+/** Every measured answer of a chat, oldest first. */
+export const contextSizes = (conversationId: string) =>
+  invoke<AnswerContext[]>("context_sizes_cmd", { conversationId });
 
 export const listMemoryFacts = () => invoke<Fact[]>("list_memory_facts_cmd");
 
@@ -3077,7 +3177,8 @@ export interface ExperimentRequirement {
     | "desktop-system"
     | "desktop-driver"
     | "mac-accessibility"
-    | "mac-screen";
+    | "mac-screen"
+    | "hearing";
   label: string;
   met: boolean;
   /** The settings view that fixes it, when there is one. */
@@ -5172,7 +5273,13 @@ export async function voiceTranscribe(pcm: Uint8Array): Promise<string> {
 /** What a live voice session tells the screen. Mirrors `VoiceEvent` in Rust. */
 export type VoiceEvent =
   | { type: "floor"; state: "listening" | "user_speaking" | "thinking" | "speaking" }
-  | { type: "partial"; text: string }
+  | { type: "partial"; text: string; stop?: boolean }
+  /** Whether the live model listens (`VC-UI-14`). */
+  | { type: "live"; on: boolean }
+  /** The live model's voice. */
+  | { type: "live_audio"; seq: number; sample_rate: number; pcm: string }
+  /** What the live model answers while a run has the chat, so far. */
+  | { type: "live_text"; text: string }
   | { type: "transcript"; text: string; language: string | null }
   | { type: "duck" }
   | { type: "unduck" }
@@ -5195,10 +5302,15 @@ export type VoiceEvent =
 
 /** Opens a live session. Rejects with one plain sentence when hearing is not
  * installed. Starting one closes any earlier one. */
-export function voiceStart(onEvent: (e: VoiceEvent) => void, uiLanguage = navigator.language): Promise<void> {
+export function voiceStart(
+  onEvent: (e: VoiceEvent) => void,
+  uiLanguage = navigator.language,
+  /** `VC-4`: the words also come while the person speaks. */
+  liveWords = false
+): Promise<void> {
   const ch = new Channel<VoiceEvent>();
   ch.onmessage = onEvent;
-  return invoke<void>("voice_start_cmd", { uiLanguage, onEvent: ch });
+  return invoke<void>("voice_start_cmd", { uiLanguage, liveWords, onEvent: ch });
 }
 export const voiceStop = () => invoke<void>("voice_stop_cmd");
 
@@ -5226,3 +5338,67 @@ export const voiceSpeak = (
 
 /** Stops speaking reply `generation` and anything older. */
 export const voiceCancelSpeech = (generation: number) => invoke<void>("voice_cancel_speech_cmd", { generation });
+
+// ---- voice control: the bar on top of other apps (`VC-2`, `VC-3`) ----
+
+/** One event of a turn the window did not start: a phone's, or the voice control bar's. */
+export interface RemoteTurnEvent {
+  conversation_id: string;
+  event: AgentEvent;
+  /** The turn was said to the voice control bar. */
+  control?: boolean;
+  /** A reply of the live model, which has said its own words (`VC-19`). */
+  live?: boolean;
+}
+
+export interface VoiceControlState {
+  open: boolean;
+  mode: "light" | "dark";
+  /** Answers are also said out loud. */
+  speak: boolean;
+  /** Why nothing can start, or null. */
+  problem: { kind: "no-model" | "tier" | "other"; text: string } | null;
+  /** The shortcut that opens and closes the bar, and why it does not work. */
+  shortcut: string;
+  shortcut_error: string | null;
+  /** Set while the bar shows what a phone does (`VC-UI-12`). */
+  from?: VoiceControlFrom | null;
+  /** There is an OpenRouter key, so the live model can be picked. */
+  live_key?: boolean;
+}
+
+/** `VC-18`: whether the key may use the live model. Gives the sentence about its price. */
+export const voiceControlLiveCheck = () => invoke<string>("voice_control_live_check_cmd");
+
+export interface VoiceControlFrom {
+  /** The phone's name. */
+  label: string;
+  chat: string | null;
+  /** What was said to it last. */
+  said: string;
+}
+
+export const voiceControlState = () => invoke<VoiceControlState>("voice_control_state_cmd");
+export const voiceControlOpen = () => invoke<void>("voice_control_open_cmd");
+/** Rejects with a plain line when the shortcut can't be had. */
+export const voiceControlShortcut = (spec: string) => invoke<void>("voice_control_shortcut_cmd", { spec });
+/** Rejects with `{kind, text}` when nothing can start. */
+export type VoiceControlSaid = "started" | "steered" | "stopped" | "answered" | "needs-click";
+export const voiceControlSay = (text: string) => invoke<VoiceControlSaid>("voice_control_say_cmd", { text });
+/** A button of a permission card in the bar. */
+export const voiceControlAnswer = (id: string, decision: Decision) =>
+  invoke<void>("voice_control_answer_cmd", { id, decision });
+export const voiceControlStop = () => invoke<void>("voice_control_stop_cmd");
+export const voiceControlClose = () => invoke<void>("voice_control_close_cmd");
+/** Bring the main window forward, on the bar's chat (`chat`) or another view. */
+export const voiceControlShow = (view: string) => invoke<void>("voice_control_show_cmd", { view });
+/** The bar follows the main window between light and dark. */
+export const voiceControlMode = (mode: "light" | "dark") => invoke<void>("voice_control_mode_cmd", { mode });
+
+/** `VC-12`: the rings to draw, in screen pixels from the top left of the monitor they are on. */
+export interface VoicePoints {
+  scale: number;
+  mode: "light" | "dark";
+  items: { label: string; x: number; y: number; w: number; h: number }[];
+}
+export const voiceControlPoints = () => invoke<VoicePoints | null>("voice_control_point_cmd");

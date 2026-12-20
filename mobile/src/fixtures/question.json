@@ -1,0 +1,12 @@
+{
+  "id": "q1",
+  "multi": false,
+  "options": [
+    {
+      "label": "The first"
+    }
+  ],
+  "question": "Which heading?",
+  "run_id": "r1",
+  "type": "question"
+}

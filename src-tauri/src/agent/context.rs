@@ -208,6 +208,10 @@ pub struct PromptInputs {
     pub today_line: Option<String>,
     /// `VTN-2`: the user is talking by voice and will hear the reply spoken.
     pub spoken: bool,
+    /// `VC-3`: the user talks to the voice control bar, on top of another app.
+    pub control: bool,
+    /// `VC-15`: with `control`, they talk to their phone.
+    pub control_phone: bool,
     /// `CRD-1`: what reached this turn, as the record stored beside the answer.
     /// Not part of the prompt: a caller that keeps the answer keeps this with it.
     pub context_refs: crate::commands::memory::ContextRefs,
@@ -280,11 +284,20 @@ pub fn compose_system_prompt(inputs: &PromptInputs) -> String {
     // Near the end: it changes once a day, so what comes before it stays cached.
     push(inputs.today_line.clone().unwrap_or_default());
     // `VTN-2`: last, so nothing above can talk the model back into markdown.
-    if inputs.spoken {
+    if inputs.control {
+        push(if inputs.control_phone { CONTROL_PHONE_GUIDANCE } else { CONTROL_GUIDANCE }.to_string());
+    } else if inputs.spoken {
         push(SPOKEN_GUIDANCE.to_string());
     }
     out
 }
+
+/// `VC-3`: what a turn from the voice control bar is. `fixtures/voice/control-prompt.golden.txt`
+/// holds it still.
+pub const CONTROL_GUIDANCE: &str = "The user is talking to you while they work in another app, and sees your answer as one or two lines of text on top of it. Do what they ask in that app with your desktop tools. Do not explain what you will do. If they ask how to do something or where it is, show it with point_out and do not do it for them. When it is done, say so in one short sentence. No markdown, lists, tables or code. What they say may be cut off or misheard: take the reading that fits the app. If the words are clearly not meant for you, do nothing and answer only: (not for me)";
+
+/// `VC-15`: the same for words said to a phone. It is in the same golden file.
+pub const CONTROL_PHONE_GUIDANCE: &str = "The user is talking to you from their phone and sees a picture of the window you work in, with your answer as one or two lines under it. They may not be at the computer. Do what they ask in the apps on the computer with your desktop tools. Do not explain what you will do. If they ask how to do something or where it is, show it with point_out and do not do it for them. When it is done, say so in one short sentence. No markdown, lists, tables or code. What they say may be cut off or misheard: take the reading that fits the app. If the words are clearly not meant for you, do nothing and answer only: (not for me)";
 
 /// `VTN-2`: what a spoken reply is. `fixtures/voice/spoken-prompt.golden.txt`
 /// holds it still.
@@ -568,6 +581,29 @@ pub async fn gather(
     embed_mgr: &crate::runtime::EmbedManager,
     opts: GatherOpts<'_>,
 ) -> PromptInputs {
+    gather_as(db, memory, mgr, embed_mgr, opts, true).await
+}
+
+/// `gather` for looking at a prompt without sending it: no recall, so nothing is
+/// embedded, marked as used or brought up, and the notes are the whole index.
+pub async fn gather_preview(
+    db: &crate::db::Db,
+    memory: &crate::memory::MemoryStore,
+    mgr: &crate::runtime::RuntimeManager,
+    embed_mgr: &crate::runtime::EmbedManager,
+    opts: GatherOpts<'_>,
+) -> PromptInputs {
+    gather_as(db, memory, mgr, embed_mgr, opts, false).await
+}
+
+async fn gather_as(
+    db: &crate::db::Db,
+    memory: &crate::memory::MemoryStore,
+    mgr: &crate::runtime::RuntimeManager,
+    embed_mgr: &crate::runtime::EmbedManager,
+    opts: GatherOpts<'_>,
+    recall: bool,
+) -> PromptInputs {
     let mut inputs = from_db(db, &opts);
     inputs.today_line = Some(today_line());
 
@@ -581,7 +617,14 @@ pub async fn gather(
     inputs.about_you = memory.profile().map(|p| p.body);
     inputs.soul = Some(memory.soul());
     inputs.fact_count = memory.list().len();
-    if inputs.memory_enabled {
+    if inputs.memory_enabled && !recall {
+        let project = db.conversation_project(opts.conversation_id).ok().flatten().map(|p| p.id);
+        let cues = crate::memory::Cues {
+            persona: crate::agent::leader::memory_persona(db, opts.conversation_id),
+            ..Default::default()
+        };
+        inputs.memory_index = Some(memory.recall_with_cues(db, None, project.as_deref(), &cues).index);
+    } else if inputs.memory_enabled {
         let recalled =
             // `PRJ-8`: recall is scoped to the project this turn is in, so a
             // fact learned in another project is not eligible here.

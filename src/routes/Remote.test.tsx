@@ -18,6 +18,7 @@ const remoteSetEnabled = vi.fn();
 const remoteNewCode = vi.fn();
 const remoteRemoveSender = vi.fn();
 const remoteCancelCode = vi.fn();
+const remoteSetControl = vi.fn();
 const appEvents: Array<() => void> = [];
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
@@ -37,8 +38,10 @@ vi.mock("../lib/api", async (importOriginal) => ({
   remoteNewCode: (...a: unknown[]) => remoteNewCode(...a),
   remoteRemoveSender: (...a: unknown[]) => remoteRemoveSender(...a),
   remoteCancelCode: (...a: unknown[]) => remoteCancelCode(...a),
+  remoteSetControl: (...a: unknown[]) => remoteSetControl(...a),
 }));
 
+import { useAppStore } from "../lib/store";
 import Remote from "./Remote";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -104,6 +107,24 @@ async function open(s: RemoteStatus) {
 }
 
 describe("the Remote tab", () => {
+  it("allows a phone to use the apps here, only while voice control is on", async () => {
+    const paired = status({ enabled: true, senders: [phone()] });
+    await open(paired);
+    expect(container.textContent).not.toContain("May use the apps on this computer");
+
+    act(() => useAppStore.setState({ experiments: [{ id: "voice-control", on: true } as never] }));
+    const boxes = () => container.querySelectorAll<HTMLInputElement>("input[role=switch]");
+    expect(container.textContent).toContain("May use the apps on this computer");
+    expect(boxes()[1].checked).toBe(false);
+
+    remoteSetControl.mockResolvedValue(status({ enabled: true, senders: [phone({ level: "control" })] }));
+    act(() => boxes()[1].click());
+    await settle();
+    expect(remoteSetControl).toHaveBeenCalledWith("k1", true);
+    expect(boxes()[1].checked).toBe(true);
+    act(() => useAppStore.setState({ experiments: null }));
+  });
+
   it("says nothing outside can reach me while the switch is off, and keeps pairing shut", async () => {
     await open(status());
     expect(container.textContent).toContain("Off. Nothing outside can reach me.");

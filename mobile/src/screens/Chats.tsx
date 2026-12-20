@@ -1,6 +1,6 @@
 import { useState } from "react";
 import ApprovalCard from "../components/ApprovalCard";
-import { ComposeIcon, MoreIcon } from "../components/Icons";
+import { ComposeIcon, MoreIcon, WaveformIcon } from "../components/Icons";
 import Art from "../components/Art";
 import TopBar from "../components/TopBar";
 import { useStore } from "../store";
@@ -47,7 +47,8 @@ function ChatList({ label, rows, onOpen }: { label: string; rows: ChatRow[]; onO
 
 /** Home: what waits for an answer, then the chats, the ones started from a phone first. */
 export default function Chats() {
-  const { chats, waiting, approvals, live, link, desktop, openChat, newChat, unpair, resolveWaiting, answer } = useStore();
+  const { chats, waiting, approvals, live, link, desktop, control, openChat, newChat, unpair, resolveWaiting, answer } =
+    useStore();
   const [sheet, setSheet] = useState<"closed" | "desktop" | "forget">("closed");
   const working = Object.values(live).some((l) => l.running);
   // A question with no chat to open is answered here.
@@ -104,10 +105,22 @@ export default function Chats() {
           </>
         )}
       </div>
-      <button className="fab" onClick={newChat}>
-        <ComposeIcon size={20} />
-        New chat
-      </button>
+      <div className="fabs">
+        {control && (
+          <button
+            className="fab fab-quiet"
+            disabled={link !== "connected"}
+            onClick={() => useStore.setState({ screen: "control" })}
+          >
+            <WaveformIcon size={20} />
+            Voice control
+          </button>
+        )}
+        <button className="fab" onClick={newChat}>
+          <ComposeIcon size={20} />
+          New chat
+        </button>
+      </div>
       {sheet !== "closed" && (
         <div className="sheet-backdrop" onClick={() => setSheet("closed")}>
           <div className="sheet sheet-fixed" role="dialog" aria-label="Your desktop" onClick={(e) => e.stopPropagation()}>

@@ -60,8 +60,10 @@ android {
         }
         getByName("release") {
             signingConfigs.findByName("release")?.let { signingConfig = it }
+            // Off on purpose: it took out constructors the QR scanner finds by name, and scanning crashed.
+            // Most of the app is the Rust library, which it does not make smaller.
             optimization {
-               enable = true
+               enable = false
             }
             proguardFiles(
                 *fileTree(".") {

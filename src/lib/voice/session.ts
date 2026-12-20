@@ -46,10 +46,20 @@ export interface SessionHost {
   busy(): boolean;
 }
 
+/** The voice control bar (`VC-4`): each sentence goes out at once, and talking never stops the work. */
+export interface ControlPort {
+  said(text: string): Promise<void>;
+  speechStarted(): void;
+  /** The words so far are a stop, so it does not wait for the pause. */
+  stop(): void;
+}
+
 export interface SessionDeps {
   api: VoiceApi;
   makeAudio(events: VoiceAudioEvents): AudioPort;
-  host: SessionHost;
+  /** The chat that takes the turns. Not set in control mode. */
+  host?: SessionHost;
+  control?: ControlPort;
   turns?: SpokenTurns;
   now?: () => number;
   /** For tests: how long to wait for the last reply to wind down. */
@@ -98,6 +108,8 @@ export class VoiceSession implements SpeechBridge {
   /** Replies whose speech already failed once: say so once, not per token. */
   private readonly spokeBadly = new Set<number>();
   private pushFailures = 0;
+  /** The live model's voice plays under its own ids, below zero, so they meet no reply's. */
+  private liveSound = -1;
 
   constructor(private readonly deps: SessionDeps) {
     this.turns = deps.turns ?? new SpokenTurns();
@@ -119,7 +131,7 @@ export class VoiceSession implements SpeechBridge {
   }
 
   private async open(): Promise<void> {
-    setVoiceUi({ floor: "starting", error: null, problem: null, hint: null, user: "", reply: "", muted: false });
+    setVoiceUi({ floor: "starting", error: null, problem: null, hint: null, user: "", reply: "", muted: false, live: null, liveText: "" });
     try {
       await this.deps.api.start((e) => this.onEvent(e));
       const audio = this.deps.makeAudio({
@@ -162,6 +174,20 @@ export class VoiceSession implements SpeechBridge {
   /** Stop button or Escape: Poiesis stops talking at once, and its run stops. */
   stopSpeaking(): void {
     this.cutOff(this.turns.current, true);
+  }
+
+  /** The live model stops talking at once. */
+  private hush(): void {
+    this.audio?.cancel(this.liveSound);
+    this.liveSound -= 1;
+  }
+
+  /** `VC-UI-3`: say a finished answer out loud. */
+  speakAnswer(text: string): void {
+    if (!this.running) return;
+    const generation = this.turns.begin();
+    this.token(generation, text);
+    void this.end(generation);
   }
 
   // ---- speech bridge: what the chat store calls ----
@@ -251,7 +277,7 @@ export class VoiceSession implements SpeechBridge {
     this.audio?.cancel(generation);
     void this.deps.api.cancel(generation).catch(() => undefined);
     void this.deps.api.assistant("finished", generation).catch(() => undefined);
-    if (stopRun) this.deps.host.stopRun();
+    if (stopRun) this.deps.host?.stopRun();
     this.settle(generation);
   }
 
@@ -297,10 +323,15 @@ export class VoiceSession implements SpeechBridge {
   private onEvent(e: VoiceEvent): void {
     switch (e.type) {
       case "floor":
-        if (useVoiceStore.getState().floor !== e.state) setVoiceUi({ floor: e.state, floorSince: this.now() });
+        if (useVoiceStore.getState().floor !== e.state) {
+          if (e.state === "user_speaking") this.deps.control?.speechStarted();
+          const words = e.state === "user_speaking" ? { liveText: "" } : {};
+          setVoiceUi({ floor: e.state, floorSince: this.now(), ...words });
+        }
         break;
       case "partial":
         setVoiceUi({ user: e.text });
+        if (e.stop) this.deps.control?.stop();
         break;
       case "transcript":
         this.userLanguage = e.language;
@@ -314,9 +345,21 @@ export class VoiceSession implements SpeechBridge {
         this.audio?.setDuck(1, 0.12);
         break;
       case "yield":
-        // Speaking over Poiesis for long enough: it stops, and so does its run.
+        // Speaking over Poiesis for long enough: it stops, and so does its run. In control mode
+        // only its voice stops, and the words go into the work.
         this.audio?.setDuck(1, 0);
-        this.cutOff(this.turns.current, true);
+        this.hush();
+        this.cutOff(this.turns.current, !this.deps.control);
+        break;
+      case "live":
+        setVoiceUi({ live: e.on });
+        if (!e.on) this.hush();
+        break;
+      case "live_text":
+        setVoiceUi({ liveText: e.text });
+        break;
+      case "live_audio":
+        this.audio?.enqueue(this.liveSound, e.seq, decodePcm16(e.pcm), e.sample_rate);
         break;
       case "audio": {
         const g = e.generation;
@@ -348,21 +391,27 @@ export class VoiceSession implements SpeechBridge {
   private async beginTurn(text: string): Promise<void> {
     const generation = this.turns.begin();
     setVoiceUi({ problem: null });
-    const deadline = this.now() + (this.deps.busyWaitMs ?? BUSY_WAIT_MS);
-    // A reply the user just cut in on needs a moment to wind down.
-    while (this.deps.host.busy() && this.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    if (this.deps.host.busy()) {
-      // The store would drop the message without a word; the user must not
-      // believe they were heard.
-      this.trouble("Poiesis is still busy with the last answer, so I did not catch that. Say it again in a moment.");
-    } else {
-      try {
-        await this.deps.host.sendSpoken(text);
-      } catch (e) {
-        // The chat shows its own error as the reply; the voice surface has no chat.
-        this.trouble(`That did not work: ${plainReason(e)}`);
+    const { control, host } = this.deps;
+    if (control) {
+      // Not waited for: the person has the floor again at once and can go on talking.
+      void control.said(text).catch((e) => this.trouble(`That did not work: ${plainReason(e)}`));
+    } else if (host) {
+      const deadline = this.now() + (this.deps.busyWaitMs ?? BUSY_WAIT_MS);
+      // A reply the user just cut in on needs a moment to wind down.
+      while (host.busy() && this.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      if (host.busy()) {
+        // The store would drop the message without a word; the user must not
+        // believe they were heard.
+        this.trouble("Poiesis is still busy with the last answer, so I did not catch that. Say it again in a moment.");
+      } else {
+        try {
+          await host.sendSpoken(text);
+        } catch (e) {
+          // The chat shows its own error as the reply; the voice surface has no chat.
+          this.trouble(`That did not work: ${plainReason(e)}`);
+        }
       }
     }
     // If the turn never reached speech (an error, no model), give the floor back.

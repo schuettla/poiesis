@@ -5,7 +5,7 @@ import { useStore } from "../store";
 import { makeVoiceApi, voiceSetupLine } from "./api";
 import { VoiceAudio } from "./audio";
 import { setSpeechBridge } from "./bridge";
-import { VoiceSession } from "./session";
+import { VoiceSession, type ControlPort } from "./session";
 import { setVoiceUi } from "./voiceStore";
 
 let session: VoiceSession | null = null;
@@ -67,6 +67,37 @@ export async function openVoice(): Promise<OpenResult> {
     setVoiceUi({ error: typeof e === "string" && e ? e : "Voice could not be started." });
     return "error";
   }
+}
+
+let controlling: VoiceSession | null = null;
+
+/** The mic of the voice control screen: a session of its own, beside the chat's. */
+export function controlSession(): VoiceSession | null {
+  return controlling;
+}
+
+/** Opens the mic for voice control. `lost` is told when its stream ends by itself. */
+export async function openControlMic(port: ControlPort, lost: () => void): Promise<void> {
+  if (controlling?.live) return;
+  await leaveVoice();
+  const s: VoiceSession = new VoiceSession({
+    api: makeVoiceApi(() => {
+      // Ended by the link or the computer, not by us.
+      if (controlling !== s || !s.live) return;
+      void closeControlMic();
+      lost();
+    }, true),
+    makeAudio: (events) => new VoiceAudio(events),
+    control: port,
+  });
+  controlling = s;
+  await s.start();
+}
+
+export async function closeControlMic(): Promise<void> {
+  const s = controlling;
+  controlling = null;
+  await s?.stop();
 }
 
 /** Closes the microphone and the screen. */

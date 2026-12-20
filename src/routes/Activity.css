@@ -1,44 +1,64 @@
-/* `CTL-UI-1`: decisions in the Activity list. The row layout is the shared
-   `.activity-row` from Settings.css; these are the parts only decisions have. */
-.activity-filters {
+/* Settings > Activity. A card per day (`RuntimeParts`), one hairline row per entry:
+   its kind, what happened, when. `CTL-UI-1`: a decision is a row that opens. */
+.activity-head {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 10px;
+  gap: 8px 12px;
+  margin-bottom: 16px;
 }
-.activity-chip {
-  padding: 2px 10px;
+.activity-count {
+  margin-left: auto;
   font-family: var(--font-sans);
   font-size: var(--fs-footnote);
+  font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
-  background: none;
-  border: 1px solid var(--paper-edge-2);
-  border-radius: var(--radius-lg);
-  cursor: pointer;
 }
-.activity-chip.on {
-  color: var(--ink);
-  border-color: var(--ink-muted);
+.activity-row {
+  align-items: baseline;
+  padding: 10px 6px;
+  line-height: 1.5;
+}
+.activity-kind {
+  flex: none;
+  width: 76px;
+  font-size: var(--fs-footnote);
+  color: var(--ink-muted);
+}
+.activity-kind::first-letter {
+  text-transform: uppercase;
+}
+.activity-detail {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.activity-time {
+  flex: none;
+  font-size: var(--fs-footnote);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
 }
 .activity-decision {
   border-bottom: 1px solid var(--paper-edge);
 }
 .activity-decision-line {
-  width: 100%;
-  text-align: left;
   background: none;
   border: none;
-  border-bottom: none;
   cursor: pointer;
 }
-.activity-decision-line .activity-detail {
-  font-family: var(--font-sans);
+.activity-decision-line:hover {
+  background: var(--fill-hover);
 }
-.activity-kind.kind-decide {
-  white-space: nowrap;
+.activity-caret {
+  display: inline-flex;
+  margin-left: 6px;
+  vertical-align: -1px;
+  color: var(--ink-faint);
 }
+/* Under its line's words: past the kind and the gap. */
 .activity-decision-body {
-  padding: 0 0 10px 76px;
+  padding: 2px 6px 14px 94px;
 }
 .decision-detail + .decision-detail {
   margin-top: 12px;

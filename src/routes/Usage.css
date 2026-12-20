@@ -1,44 +1,102 @@
-/* Usage tab (`OBS-2`/`HRN-UI-6`) — three plain ledgers, one per grouping.
-   No charts: the question this panel answers is "what did that cost", and a
-   sorted list answers it faster than a shape does. */
-
-/* Padding, width and the heading all come from `.surface` / `.surface-inner`,
-   the shell every tab in the settings hub shares. Nothing here may re-declare
-   them: this panel used to render bare with its own padding and its own
-   heading level, which is exactly why it looked like a different application
-   from the tab next to it. */
+/* Settings > Usage (`OBS-2`/`HRN-UI-6`): plain ledgers, one card per grouping
+   (`RuntimeParts`). No charts: the question this panel answers is "what did that
+   cost", and a sorted list answers it faster than a shape does. */
 
 /* Drawn by the shared segmented control (global.css). */
 .usage-ranges {
-  margin-bottom: 4px;
+  margin: 4px 0 20px;
+}
+.usage-failed {
+  margin-bottom: 16px;
+}
+.usage-panel .placeholder-note p {
+  max-width: 56ch;
+  margin: 0 auto;
+}
+.usage-panel .placeholder-note p + p {
+  margin-top: 8px;
 }
 
 .usage-total {
   display: flex;
   align-items: baseline;
-  gap: 12px;
-  margin: 14px 0 4px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-family: var(--font-sans);
   font-size: var(--fs-ui-lg);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
-.usage-total-cost {
-  color: var(--ink-muted);
-  font-size: var(--fs-ui);
+
+/* One grid for a whole ledger, so its columns line up from row to row. */
+.usage-rows {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) auto auto auto;
+  border-top: 1px solid var(--paper-edge);
 }
-.usage-total-cost.free {
+.usage-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  column-gap: 20px;
+  padding: 10px 6px;
+  border: none;
+  border-bottom: 1px solid var(--paper-edge);
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  line-height: 1.5;
+  text-align: left;
+  color: var(--ink);
+}
+/* The card's own edge closes the last row. */
+.usage-row:last-child {
+  border-bottom: none;
+}
+button.usage-row {
+  background: none;
+  cursor: pointer;
+}
+button.usage-row:disabled {
+  cursor: default;
+}
+button.usage-row:not(:disabled):hover {
+  background: var(--fill-hover);
+}
+/* `UCM-10`: the chat `/usage` was asked about. Said with a fill, not a colour. */
+button.usage-row.focused {
+  background: var(--fill-selected);
+}
+
+.usage-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-runs,
+.usage-tokens,
+.usage-cost {
+  font-size: var(--fs-footnote);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--ink-muted);
+}
+.usage-cost {
+  color: var(--ink);
+}
+.usage-cost.free {
   color: var(--local);
 }
-
-.usage-section {
-  margin-top: 20px;
+/* A ledger that only counts (connected apps) has its count at the end. */
+.usage-runs:last-child {
+  grid-column: 2 / -1;
 }
-.usage-section h3 {
-  margin: 0 0 6px;
-  font-size: var(--fs-ui);
-  font-weight: 600;
+/* An agent app's list-price figure: reported by the app, charged to no one. */
+.usage-notional {
   color: var(--ink-muted);
 }
-
 /* `XA-10`: what an agent app last said about the plan, under its row. */
 .usage-plan {
   grid-column: 1 / -1;
@@ -47,104 +105,4 @@
 }
 .usage-plan.warn {
   color: var(--cloud);
-}
-
-/* An agent app's list-price figure: reported by the app, charged to no one. */
-.usage-notional {
-  color: var(--ink-faint, var(--ink-muted));
-  opacity: 0.8;
-}
-
-.usage-rows {
-  display: flex;
-  flex-direction: column;
-}
-.usage-row {
-  display: grid;
-  grid-template-columns: 1fr auto auto auto;
-  align-items: baseline;
-  gap: 14px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--paper-edge);
-  font-size: var(--fs-ui);
-  text-align: left;
-}
-button.usage-row {
-  border-left: none;
-  border-right: none;
-  border-top: none;
-  background: none;
-  width: 100%;
-  font: inherit;
-  font-size: var(--fs-ui);
-  cursor: pointer;
-  color: inherit;
-}
-button.usage-row:disabled {
-  cursor: default;
-}
-button.usage-row:not(:disabled):hover .usage-name {
-  text-decoration: underline;
-}
-
-.usage-name {
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.usage-runs,
-.usage-tokens {
-  color: var(--ink-faint);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.usage-cost {
-  color: var(--ink-muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  min-width: 12ch;
-  text-align: right;
-}
-.usage-cost.free {
-  color: var(--local);
-}
-
-.usage-empty {
-  margin: 4px 0;
-  font-size: var(--fs-ui);
-  color: var(--ink-faint);
-}
-
-/* Shown instead of three empty ledgers when there is nothing at all. A page
-   with no data still has to answer "what would ever appear here". */
-.usage-blank {
-  margin: 18px 0 0;
-  padding: 16px 18px;
-  border: 1px solid var(--paper-edge-2);
-  border-radius: var(--radius-lg);
-  font-size: var(--fs-ui);
-  line-height: 1.6;
-  color: var(--ink-muted);
-}
-.usage-blank p {
-  margin: 0 0 8px;
-}
-.usage-blank p:last-child {
-  margin-bottom: 0;
-  color: var(--ink-faint);
-}
-
-.usage-note {
-  margin-top: 24px;
-  max-width: 62ch;
-  font-size: var(--fs-ui);
-  line-height: 1.6;
-  color: var(--ink-faint);
-}
-
-/* `UCM-10`: the chat `/usage` was asked about. Said with an edge, not a colour. */
-.usage-row.focused {
-  box-shadow: inset 2px 0 0 var(--ink);
-  background: var(--fill-hover);
 }

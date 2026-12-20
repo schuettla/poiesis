@@ -129,11 +129,8 @@
 }
 .start-made .artifact-card-body {
   padding: 8px 10px;
-  gap: 4px;
 }
 /* A small card says the title and the day; the rest is in the Library. */
-.start-made .artifact-kind,
-.start-made .artifact-provider,
-.start-made .artifact-source {
+.start-made .artifact-card-meta {
   display: none;
 }

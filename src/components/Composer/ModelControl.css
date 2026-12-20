@@ -168,3 +168,27 @@
 .mc-bar-fill.high {
   background: var(--danger);
 }
+
+/* The context row opens the dialog: a rounded menu row below the section's divider. */
+.mc-context-section {
+  padding: 4px 0 0;
+}
+.mc-context {
+  display: block;
+  width: 100%;
+  padding: 6px 4px 4px;
+  background: none;
+  border: none;
+  border-radius: var(--radius);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.mc-context:hover,
+.mc-context:focus-visible {
+  background: var(--fill-hover);
+}
+.mc-context .mc-section-hint svg {
+  margin-left: 4px;
+  vertical-align: -1px;
+}

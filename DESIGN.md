@@ -252,8 +252,11 @@ The one way to pick one of a few (`.segmented`, and the legacy names `.model-tab
 
 ### Library cards
 - **Kind colours:** `--kind-docs` (teal), `--kind-image` (plum), `--kind-video` (ochre) say what a thing is, nothing else. They appear on the Library only, as an exception to the One Voice Rule: a dot on each filter chip (a wash once chosen) and the ground of a card's preview.
-- **Preview:** a paper sheet inset on the tinted ground, rounded at the top and running off the bottom edge. The title and meta below stay on plain `--paper`.
-- **Head:** the page title on the left, the filter on the right of the same line.
+- **Preview:** a document is a paper sheet inset on the tinted ground, rounded at the top and running off the bottom edge; a picture or a clip fills the ground edge to edge, and a clip plays while the pointer is on it. Headings inside a thumbnail stay at `--fs-ui` or below; a web page is scaled to a quarter.
+- **Card text:** title and time on one line, then kind (icon and plain word), engine and chat. No badge. The time gives its place to the `⋯` under the pointer, as in the rail.
+- **Head and toolbar (both tabs):** one line with the title, the count beside it and the tabs at the far right; then one sticky row on `--canvas` closed by a hairline: search, the segmented filter, the quiet filters. A quiet filter is a `Select` without its box, in `--ink-muted`; once it narrows the list it takes `--ink` and `--fill-selected`. Clear filters stands beside the count.
+- **Chats:** one line a chat, under the rail's date headings, with the rail's faces, state marks and `⋯` menu (`ChatMenu`). A search adds the matching words as a second line.
+- **Keys:** Ctrl+F to search, arrows to walk the cards or rows, Enter to open, F2 to rename a chat. Lists load a page at a time while scrolling, and keep their place when you come back.
 
 ### Chips
 - **Style:** `--fill-quiet` background, `--ink-muted` text, 1px `--hairline` border, `--radius` (attachments) or `--radius-sm` (user-message attachments). Artifact chips are small paper tiles instead: `--paper` face, `--shadow-xs`, lifting 1px on hover.

@@ -20,8 +20,10 @@ import {
   type Row,
 } from "../lib/decisions";
 import { useAppStore } from "../lib/store";
+import { clockTime, fullTime, groupByBucket, turnTime } from "../lib/time";
+import { ChevronIcon } from "../components/Icons/Icons";
+import { Rows, Section } from "../components/RuntimeParts/RuntimeParts";
 import "./Surface.css";
-import "./Settings.css";
 import "./Activity.css";
 
 const PAGE = 200;
@@ -59,6 +61,7 @@ export default function Activity() {
   useEffect(load, [load]);
 
   const rows = useMemo(() => filterRows(rowsOf(activity, decisions), filter), [activity, decisions, filter]);
+  const days = useMemo(() => groupByBucket(rows.map((row) => ({ row, updatedAt: row.at }))), [rows]);
   const chips = useMemo(() => {
     const out: { id: Filter; label: string }[] = [{ id: "all", label: "Everything" }, { id: "activity", label: "Actions" }];
     if (decisions.length > 0) out.push({ id: "decisions", label: "Decisions" });
@@ -73,47 +76,62 @@ export default function Activity() {
       <div className="surface-inner">
         <h1>Activity</h1>
         <p className="lede">
-          Everything Poiesis Agent did on your computer, most recent first — files it read or
-          wrote, sites it reached, tools it ran, and the quick decisions it made.
+          Everything I did on your computer, most recent first: files I read or wrote, sites I reached, tools I ran, and
+          the quick decisions I made.
         </p>
 
         <div className="activity-head">
+          {chips.length > 2 && (
+            <div className="segmented activity-filters" role="group" aria-label="Show">
+              {chips.map((c) => (
+                <button
+                  key={c.id}
+                  className="segmented-item activity-chip"
+                  aria-pressed={filter === c.id}
+                  onClick={() => setFilter(c.id)}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          )}
           <span className="activity-count">
             {rows.length === 0 ? "" : `${rows.length} ${rows.length === 1 ? "entry" : "entries"}`}
           </span>
           <button className="btn-secondary" onClick={load} disabled={loading}>
-            {loading ? "Refreshing…" : "Refresh"}
+            Refresh
           </button>
         </div>
 
-        {chips.length > 2 && (
-          <div className="activity-filters" role="group" aria-label="Show">
-            {chips.map((c) => (
-              <button
-                key={c.id}
-                className={`activity-chip ${filter === c.id ? "on" : ""}`}
-                aria-pressed={filter === c.id}
-                onClick={() => setFilter(c.id)}
-              >
-                {c.label}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {rows.length === 0 && (
-          <p className="empty-hint">
-            {inTauri() ? "No activity yet." : "Browser preview — no activity is recorded."}
+        {rows.length === 0 && !loading && (
+          <p className="placeholder-note">
+            {inTauri() ? "No activity yet." : "Activity is recorded in the desktop app."}
           </p>
         )}
 
-        <ul className="activity-list">
-          {rows.map((r) => (
-            <ActivityRow key={r.key} row={r} />
-          ))}
-        </ul>
+        {days.map((d) => (
+          <Section key={d.label} title={d.label}>
+            <Rows>
+              {d.items.map(({ row }) => (
+                <ActivityRow key={row.key} row={row} />
+              ))}
+            </Rows>
+          </Section>
+        ))}
       </div>
     </div>
+  );
+}
+
+/** When it was: the clock time, with the day in front once the card's title
+ * ("Previous 7 days") no longer names one. */
+function When({ at }: { at: number }) {
+  const day = turnTime(at);
+  const recent = groupByBucket([{ updatedAt: at }])[0].label;
+  return (
+    <span className="activity-time" title={fullTime(at)}>
+      {recent === "Today" || recent === "Yesterday" ? clockTime(at) : `${day}, ${clockTime(at)}`}
+    </span>
   );
 }
 
@@ -122,21 +140,30 @@ function ActivityRow({ row }: { row: Row }) {
   if (row.kind === "activity") {
     const a = row.entry;
     return (
-      <li className="activity-row">
-        <span className={`activity-kind kind-${a.kind}`}>{a.kind}</span>
+      <div className="rt-row activity-row">
+        <span className="activity-kind">{a.kind}</span>
         <span className="activity-detail">{a.detail}</span>
-        <span className="activity-time">{new Date(a.created_at).toLocaleString()}</span>
-      </li>
+        <When at={a.created_at} />
+      </div>
     );
   }
   const text = row.kind === "group" ? groupLine(row) : decisionLine(row.entry);
   const entries = row.kind === "group" ? row.entries : [row.entry];
   return (
-    <li className="activity-decision">
-      <button className="activity-row activity-decision-line" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <span className="activity-kind kind-decide">{open ? "▾" : "▸"} decision</span>
-        <span className="activity-detail">{text}</span>
-        <span className="activity-time">{new Date(row.at).toLocaleString()}</span>
+    <div className="activity-decision">
+      <button
+        className="rt-row activity-row activity-decision-line"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span className="activity-kind">decision</span>
+        <span className="activity-detail">
+          {text}
+          <span className="activity-caret" aria-hidden="true">
+            <ChevronIcon dir={open ? "down" : "right"} size={12} />
+          </span>
+        </span>
+        <When at={row.at} />
       </button>
       {open && (
         <div className="activity-decision-body">
@@ -145,7 +172,7 @@ function ActivityRow({ row }: { row: Row }) {
           ))}
         </div>
       )}
-    </li>
+    </div>
   );
 }
 

@@ -1,0 +1,168 @@
+/* Only the card is seen. The rest of the window lets the app behind it show through. */
+html {
+  background: transparent;
+}
+
+/* Always the same size: its lines keep their height when they are empty. */
+.voicebar {
+  width: 560px;
+  height: 112px;
+  margin: 12px;
+  padding: 13px 14px 13px 16px;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  gap: 0 14px;
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-float);
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  line-height: 18px;
+  color: var(--ink);
+  animation: rise-in var(--dur) var(--ease-out);
+}
+
+/* The card is dragged by everything that is not a button. */
+.voicebar-ring,
+.voicebar p {
+  pointer-events: none;
+}
+.voicebar-ring {
+  align-self: center;
+}
+.voicebar-text {
+  align-self: center;
+  min-width: 0;
+  pointer-events: none;
+}
+.voicebar-text button {
+  pointer-events: auto;
+}
+.voicebar p {
+  margin: 0;
+}
+
+/* What I hear, on one line. When it is too long its start goes, so the newest words stay. */
+.voicebar-heard {
+  display: flex;
+  justify-content: flex-end;
+  height: 20px;
+  overflow: hidden;
+  font-size: var(--fs-ui-lg);
+  line-height: 20px;
+  white-space: nowrap;
+}
+.voicebar-heard > span {
+  flex: none;
+  margin-right: auto;
+}
+.voicebar-heard.is-quiet {
+  color: var(--ink-muted);
+}
+
+/* What I do, on two lines. */
+.voicebar .voicebar-doing {
+  height: 36px;
+  margin-top: 6px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.voicebar-doing.is-working,
+.voicebar-doing.is-quiet {
+  color: var(--ink-muted);
+}
+.voicebar-doing.is-error {
+  color: var(--danger);
+}
+
+/* A question takes the place of both. */
+.voicebar .voicebar-question {
+  max-height: 36px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-weight: 500;
+}
+.voicebar-actions {
+  display: flex;
+  gap: var(--sp-2);
+  margin-top: 10px;
+}
+/* A long app name or option ends in "…", so the row stays one row. */
+.voicebar-actions button {
+  min-width: 0;
+}
+.voicebar-actions button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Why a spoken yes did nothing, beside the buttons. */
+.voicebar .voicebar-note {
+  /* It takes the room the buttons leave. */
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: center;
+  max-height: 32px;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: var(--fs-caption);
+  line-height: 16px;
+}
+
+/* As wide as its widest content, so the text beside it never jumps. */
+.voicebar-side {
+  min-width: 66px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  pointer-events: none;
+}
+.voicebar-side button {
+  pointer-events: auto;
+}
+.voicebar-icons {
+  display: flex;
+  gap: 2px;
+}
+.voicebar-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--ink-muted);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.voicebar-icon:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--fill-hover);
+}
+.voicebar-icon[hidden] {
+  display: none;
+}
+.voicebar-icon:disabled {
+  color: var(--ink-faint);
+  cursor: default;
+}
+/* The red dot of the top bar: the microphone is on. */
+.voicebar-live {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+}

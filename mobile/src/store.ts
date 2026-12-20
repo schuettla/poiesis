@@ -13,6 +13,7 @@ import {
   type PhoneArtifact,
   type PhoneEvent,
   type PhoneMessage,
+  type Question,
   type Waiting,
 } from "./types";
 
@@ -37,7 +38,7 @@ export interface Photo {
   dataUri: string;
 }
 
-type Screen = "chats" | "chat";
+type Screen = "chats" | "chat" | "control";
 
 interface Store {
   ready: boolean;
@@ -51,6 +52,10 @@ interface Store {
   artifacts: Record<string, PhoneArtifact[]>;
   live: Record<string, Live>;
   approvals: Approval[];
+  /** Questions of the model that voice control shows as cards. */
+  questions: Question[];
+  /** May this phone use the apps on the computer: `on`, `ask`, or `null` while that is switched off there. */
+  control: "on" | "ask" | null;
   waiting: Waiting[];
   /** A line for the person when something went wrong outside a chat. */
   error: string | null;
@@ -83,6 +88,8 @@ export const useStore = create<Store>()((set, get) => ({
   artifacts: {},
   live: {},
   approvals: [],
+  questions: [],
+  control: null,
   waiting: [],
   error: null,
 
@@ -119,13 +126,18 @@ export const useStore = create<Store>()((set, get) => ({
     } catch {
       /* the pairing is dropped here either way */
     }
-    set(() => ({ paired: false, desktop: null, chats: [], active: null, messages: {}, artifacts: {}, live: {}, approvals: [], waiting: [], screen: "chats" }));
+    set(() => ({ paired: false, desktop: null, chats: [], active: null, messages: {}, artifacts: {}, live: {}, approvals: [], questions: [], control: null, waiting: [], screen: "chats" }));
   },
 
   refresh: async () => {
     try {
-      const [chats, waiting] = await Promise.all([link.call<ChatRow[]>("conversations"), link.call<Waiting[]>("waiting")]);
-      set(() => ({ chats: orderChats(chats), waiting, error: null, link: "connected" }));
+      const [chats, waiting, status] = await Promise.all([
+        link.call<ChatRow[]>("conversations"),
+        link.call<Waiting[]>("waiting"),
+        // An older desktop, or voice control switched off there, has no `control`.
+        link.call<{ control?: "on" | "ask" } | null>("status").catch(() => null),
+      ]);
+      set(() => ({ chats: orderChats(chats), waiting, control: status?.control ?? null, error: null, link: "connected" }));
     } catch (e) {
       set(() => ({ error: link.words(e) }));
     }
@@ -317,6 +329,12 @@ export function onTurnEvent(chat: string, event: PhoneEvent) {
     case "permission_gone":
       dropApproval(event.id);
       return;
+    case "question":
+      addQuestion({ id: event.id, question: event.question, options: event.options, conversationId: chat });
+      return;
+    case "question_gone":
+      dropQuestion(event.id);
+      return;
     default:
       return;
   }
@@ -324,6 +342,14 @@ export function onTurnEvent(chat: string, event: PhoneEvent) {
 
 function addApproval(card: Approval) {
   useStore.setState((s) => (s.approvals.some((a) => a.id === card.id) ? {} : { approvals: [...s.approvals, card] }));
+}
+
+function addQuestion(card: Question) {
+  useStore.setState((s) => (s.questions.some((q) => q.id === card.id) ? {} : { questions: [...s.questions, card] }));
+}
+
+export function dropQuestion(id: string) {
+  useStore.setState((s) => ({ questions: s.questions.filter((q) => q.id !== id) }));
 }
 
 function dropApproval(id: string) {
@@ -346,6 +372,7 @@ export function onFeed(raw: unknown) {
     // The turn this phone started is already followed on its own stream; only the questions are shared.
     if (event.type === "permission") addApproval({ ...event.request, conversationId: p.conversation_id });
     else if (event.type === "permission_gone") dropApproval(event.id);
+    else if (event.type === "question_gone") dropQuestion(event.id);
     else if (event.type === "turn_finalized") {
       const s = useStore.getState();
       if (!s.live[p.conversation_id]?.running && s.messages[p.conversation_id]) void loadChat(p.conversation_id).catch(() => undefined);

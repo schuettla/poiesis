@@ -4,6 +4,7 @@ use tauri::State;
 
 use crate::cloud::{drive_turn, ChatEndpoint};
 use crate::commands::agent::{build_remote_endpoint, ChatTarget};
+use crate::db::library::{ArtifactQuery, Page, SessionQuery, SessionRow};
 use crate::db::{Artifact, Block, Conversation, Db, Message, MessageHit, NewAttachment, NewMessage};
 use crate::runtime::proxy::{CancelFlag, TurnOutcome};
 use crate::runtime::RuntimeManager;
@@ -191,6 +192,19 @@ mod tests {
         assert_eq!(fts_prefix_query("   "), None);
         assert_eq!(fts_prefix_query("\"\""), None);
     }
+}
+
+/// One page of the Library's artifacts. Async, as is the next, so a long search never
+/// stalls the window.
+#[tauri::command]
+pub async fn library_artifacts_cmd(db: State<'_, Db>, query: ArtifactQuery) -> Cmd<Page<Artifact>> {
+    db.library_artifacts(&query).map_err(err)
+}
+
+/// One page of the Library's chats.
+#[tauri::command]
+pub async fn library_sessions_cmd(db: State<'_, Db>, query: SessionQuery) -> Cmd<Page<SessionRow>> {
+    db.library_sessions(&query, fts_prefix_query(&query.search).as_deref()).map_err(err)
 }
 
 #[tauri::command]

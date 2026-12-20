@@ -531,8 +531,8 @@ until a purpose has measured evidence it can only make things *stricter* or
 answers out loud, you can cut in, and it stops. Recognition and synthesis run
 on your machine through one in-process speech engine (Parakeet or Moonshine for
 hearing, Kokoro and Piper voices for speaking, Silero for knowing when you've
-stopped) — no cloud model is needed. Install the voice parts from **Settings →
-Runtime → Voice**. A spoken turn is an ordinary agent turn, marked as spoken.
+stopped) — no cloud model is needed. Download the hearing in **Settings →
+Runtime → Hearing**; pick voices and everything else in **Settings → Voice**. A spoken turn is an ordinary agent turn, marked as spoken.
 
 ### The `/` menu
 A `/` button beside the `+` opens a menu of about 45 commands. `+` adds things
@@ -1254,7 +1254,7 @@ Some behaviour can only be checked by hand against real models — see **Status*
   If you quit from the tray, nothing can reach it; "Start when I sign in" under
   Interface brings it back after a restart.
 - **Voice on the phone says it isn't ready.** The desktop does the hearing and
-  speaking: install the voice parts in Settings → Runtime → Voice on the desktop.
+  speaking: install the voice parts on the desktop: the hearing in Settings → Runtime → Hearing, a voice in Settings → Voice.
 - **The Telegram bot doesn't answer.** Check that the line under Telegram in
   Settings → Remote says "Connected as @yourbot", that the switch is on, and that
   your account is listed as paired; anyone else gets silence on purpose. A chat

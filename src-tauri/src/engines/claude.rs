@@ -426,6 +426,7 @@ fn finish(result: Value, mut out: ExternalOutcome) -> Result<ExternalOutcome, Dr
         out.usage = Some(Usage {
             prompt_tokens: n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens"),
             output_tokens: n("output_tokens"),
+            cached_tokens: None,
         });
     }
     out.denials = result

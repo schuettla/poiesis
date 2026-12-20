@@ -29,7 +29,7 @@ function basename(path: string | null): string {
 }
 
 export default function Runtime() {
-  // `RTM-8`: Chat · Images · Voice · Embedding · Your servers. `runtimeTab` is the deep
+  // `RTM-8`: Chat · Images · Hearing · Embedding · Your servers. `runtimeTab` is the deep
   // link (the picker and Models' "Your server" groups open `servers`).
   const runtimeTab = useAppStore((s) => s.runtimeTab);
   const [tab, setTab] = useState<RuntimeTab>(runtimeTab ?? "chat");
@@ -146,7 +146,7 @@ export default function Runtime() {
             [
               ["chat", "Chat"],
               ["images", "Images"],
-              ["voice", "Voice"],
+              ["voice", "Hearing"],
               ["embedding", "Embedding"],
               ["servers", "Your servers"],
             ] as [RuntimeTab, string][]

@@ -24,6 +24,10 @@ export interface VoiceUiState {
   /** The sentence Poiesis is saying. */
   reply: string;
   muted: boolean;
+  /** The live model listens (`true`), or could not go on (`false`). `null` without it. */
+  live: boolean | null;
+  /** What the live model answers while I work, until the person speaks again. */
+  liveText: string;
   /** One plain line, e.g. no voice for this language (VXP-7). */
   hint: string | null;
   /** The voice could not start (no mic, no model). Blocks the surface and
@@ -50,6 +54,8 @@ export const initialVoiceUi: VoiceUiState = {
   user: "",
   reply: "",
   muted: false,
+  live: null,
+  liveText: "",
   hint: null,
   error: null,
   problem: null,

@@ -167,6 +167,7 @@ pub async fn run_external(req: Request<'_>) -> RunOutcome {
             stop_reason: StopReason::Aborted,
             steps: 0,
             usage: None,
+            context: None,
         };
     };
     let _ = req.db.set_subagent_status(&req.run.id, "running");
@@ -354,7 +355,7 @@ pub async fn run_external(req: Request<'_>) -> RunOutcome {
         cost_usd: None,
         plan: None,
     });
-    RunOutcome { text, stop_reason: reason, steps, usage }
+    RunOutcome { text, stop_reason: reason, steps, usage, context: None }
 }
 
 /// What the lead is told when a job ended on the person's plan limit.
@@ -620,7 +621,7 @@ fn fail(req: &Request<'_>, name: &str, why: &str, started: std::time::Instant, s
         cost_usd: None,
         plan: None,
     });
-    RunOutcome { text, stop_reason: StopReason::Error, steps: 0, usage: None }
+    RunOutcome { text, stop_reason: StopReason::Error, steps: 0, usage: None, context: None }
 }
 
 #[cfg(test)]

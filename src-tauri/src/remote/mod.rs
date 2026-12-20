@@ -26,7 +26,6 @@ use tokio::sync::{broadcast, mpsc::UnboundedSender, watch};
 use crate::agent::fleet::Steer;
 use crate::agent::turn::{TurnAttachment, TurnInput};
 use crate::agent::AgentEvent;
-use crate::commands::agent::TurnEnv;
 use crate::db::{now_ms, Db};
 use pairing::{Codes, PairError, Sender};
 
@@ -249,6 +248,9 @@ impl Gateway {
 
     /// Stop every turn this gateway started.
     fn stop_all(&self) {
+        // Voice control from a phone ends with it (`VC-13`).
+        let here = Some(crate::voice_control::phone::ENDED_HERE);
+        crate::voice_control::phone::drop_session(&self.app, None, here);
         let fleet = self.app.state::<crate::agent::fleet::Fleet>();
         for run in fleet.roots() {
             if fleet.chat_started_remotely(&run.conversation_id) {
@@ -267,6 +269,12 @@ impl Gateway {
         let runs = fleet.roots_of(&conv);
         for run in &runs {
             fleet.cancel_tree(&run.id);
+        }
+        // A simple command of voice control has no run, and a stopped one takes its questions.
+        let control = self.app.state::<crate::voice_control::VoiceControl>();
+        if control.is_phone_chat(&conv) {
+            control.stop(&self.app);
+            return true;
         }
         !runs.is_empty()
     }
@@ -340,24 +348,7 @@ impl Gateway {
             saved: None,
         };
         let channel = self.tee(conversation_id, &sender, events);
-        let embed = self.app.state::<crate::runtime::EmbedManager>();
-        let rerank = self.app.state::<crate::runtime::RerankManager>();
-        let perms = self.app.state::<crate::permissions::PermissionManager>();
-        let memory = self.app.state::<crate::memory::MemoryStore>();
-        let pool = self.app.state::<crate::agent::browser::BrowserPool>();
-        let grants = self.app.state::<crate::commands::files::DialogGrants>();
-        let env = TurnEnv {
-            mgr: &mgr,
-            embed_mgr: &embed,
-            rerank_mgr: &rerank,
-            db: &db,
-            perms: &perms,
-            memory: &memory,
-            browser_pool: &pool,
-            fleet: &fleet,
-            grants: &grants,
-        };
-        crate::agent::turn::run_turn_held(&env, input, channel, Some(turn)).await;
+        crate::agent::turn::run_from_rust(&self.app, input, channel, turn).await;
         Intake::Ran
     }
 
@@ -366,7 +357,7 @@ impl Gateway {
     ///
     /// A `permission` event is a question for the sender (`REM-4`): it is noted as theirs, and a ten
     /// minute clock starts. When the clock wins, the run is told no and the chat is told why.
-    fn tee(&self, conversation_id: String, sender: &Sender, events: UnboundedSender<serde_json::Value>) -> Channel<AgentEvent> {
+    pub(crate) fn tee(&self, conversation_id: String, sender: &Sender, events: UnboundedSender<serde_json::Value>) -> Channel<AgentEvent> {
         let app = self.app.clone();
         let pending = self.pending.clone();
         let sender = sender.clone();
@@ -383,6 +374,11 @@ impl Gateway {
                             pending.insert(request_id, owner, events.clone());
                             watch_clock(app.clone(), pending.clone(), request_id.to_string(), sender.clone(), events.clone());
                         }
+                    }
+                    // Voice control from a phone keeps the open questions, for a spoken no.
+                    let control = app.state::<crate::voice_control::VoiceControl>();
+                    if control.is_phone_chat(&conversation_id) {
+                        control.heard(&conversation_id, &event);
                     }
                     let _ = app.emit(TURN_EVENT, json!({ "conversation_id": conversation_id, "event": event }));
                     let _ = events.send(event);
@@ -406,7 +402,14 @@ impl Gateway {
         if !perms.is_pending(request_id) {
             return Err("That question is not open any more.".into());
         }
-        perms.resolve(request_id, approvals::decision_for(allow));
+        // `D14`: in voice control a yes for an app lasts until it is closed.
+        let control = self.app.state::<crate::voice_control::VoiceControl>();
+        let decision = if allow && control.app_question(&owner.conversation_id, request_id) {
+            crate::permissions::Decision::Chat
+        } else {
+            approvals::decision_for(allow)
+        };
+        perms.resolve(request_id, decision);
         if let Some(sender) = pairing::find(&db, transport, id) {
             audit(&db, &owner.conversation_id, &sender, if allow { "allowed" } else { "declined" }, request_id);
         }

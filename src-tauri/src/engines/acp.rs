@@ -882,9 +882,9 @@ impl Run {
         self.stop_reason = result.get("stopReason").and_then(|s| s.as_str()).map(String::from);
         if let Some(u) = result.get("usage") {
             let n = |k: &str| u.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
-            let add = Usage { prompt_tokens: n("inputTokens") + n("cachedReadTokens"), output_tokens: n("outputTokens") };
+            let add = Usage { prompt_tokens: n("inputTokens") + n("cachedReadTokens"), output_tokens: n("outputTokens"), cached_tokens: None };
             self.usage = Some(match self.usage {
-                Some(old) => Usage { prompt_tokens: old.prompt_tokens + add.prompt_tokens, output_tokens: old.output_tokens + add.output_tokens },
+                Some(old) => Usage { prompt_tokens: old.prompt_tokens + add.prompt_tokens, output_tokens: old.output_tokens + add.output_tokens, cached_tokens: None },
                 None => add,
             });
         }

@@ -13,8 +13,15 @@ export default function Pair() {
   const [local, setLocal] = useState<string | null>(null);
 
   async function run(payload: string) {
-    setBusy(true);
+    // The keyboard would cover what is said below.
+    (document.activeElement as HTMLElement | null)?.blur();
     setLocal(null);
+    // The short code alone does not say where the computer is.
+    if (!payload.trim().startsWith("{")) {
+      setLocal("That is not the pairing text. Scan the code, or copy the text with 'Copy the pairing text' on your computer.");
+      return;
+    }
+    setBusy(true);
     await pairWith(payload, name);
     setBusy(false);
   }

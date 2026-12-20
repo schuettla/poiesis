@@ -29,7 +29,7 @@ import type {
   HarnessProposalView,
   SideAnswer,
 } from "./types";
-import { NEW_PROJECT_NAME } from "./types";
+import { ALL_VIEWS, NEW_PROJECT_NAME } from "./types";
 import type { DocQuote } from "./mdQuote";
 import type { DetailLevel } from "./detail";
 import { mockConversations, mockModels } from "./mockData";
@@ -47,6 +47,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { proposedDraft, type TaskDraft } from "./when";
 import { markReadsAsInstructions } from "./untrusted";
 import { KEEP_RECENT, KEEP_RECENT_WORKSPACE } from "./context";
+import { setupTokens } from "./contextSizes";
 import { workspaceAvailable } from "./experiments";
 import type { VerifyEntry } from "./verify";
 import { emptyThought, type TurnThought } from "./thought";
@@ -286,6 +287,8 @@ export interface AppState {
    * this instead — otherwise it judges an empty list that simply hasn't
    * loaded yet. */
   modelsLoaded: boolean;
+  /** The voice control bar is open, so it has the microphone (`VC-UI-7`). */
+  voiceBarOpen: boolean;
 
   // theme
   mode: Mode;
@@ -755,6 +758,19 @@ export interface AppState {
   contextPanelTarget: { conversationId: string; messageId?: string } | undefined;
   openContextPanel: (target: { conversationId: string; messageId?: string }) => void;
   closeContextPanel: () => void;
+  /** The chat whose context dialog is open. */
+  contextUsageId: string | undefined;
+  openContextUsage: (conversationId: string) => void;
+  closeContextUsage: () => void;
+  /** The measured requests of each chat that was asked about, for the dialog and the ring. */
+  contextSizes: Record<string, api.AnswerContext[]>;
+  loadContextSizes: (conversationId: string) => Promise<void>;
+  /** What the next message of a chat would carry with the picked model. `null` when it
+   * could not be built. */
+  previewContext: (conversationId: string) => Promise<api.ContextPreview | null>;
+  /** Tokens that go with every message of a chat, from its last preview: the ring's share
+   * of instructions, memory, skills and tools. */
+  contextSetup: Record<string, number>;
 
   // accessibility + privacy (§5.5, §6.3)
   readingScale: number;
@@ -1881,7 +1897,8 @@ export function mediaModelFor(artifact: api.Artifact): { name: string; provenanc
 // Context-window constants (CTX-4). Declared above the store because the store's
 // initial `contextBudget` reads DEFAULT_LOCAL_CTX at creation time — a `const`
 // referenced before its declaration is a temporal-dead-zone crash at import.
-/** Published context windows for hosted models, by provider. */
+/** For a hosted model whose own window is not known, by provider. The same figures as
+ * `context_budget` in Rust. */
 const CLOUD_CTX: Record<string, number> = {
   anthropic: 200_000,
   openai: 128_000,
@@ -1905,10 +1922,12 @@ async function reloadWithItsEyes(get: () => AppState, set: (s: Partial<AppState>
 export const useAppStore = create<AppState>((set, get) => ({
   bootstrapped: false,
   modelsLoaded: false,
+  voiceBarOpen: false,
 
   mode: "light",
   setMode: (mode) => {
     applyMode(mode);
+    if (api.inTauri()) void api.voiceControlMode(mode).catch(() => {});
     set({ mode });
   },
 
@@ -3228,6 +3247,43 @@ export const useAppStore = create<AppState>((set, get) => ({
   contextPanelTarget: undefined,
   openContextPanel: (target) => set({ contextPanelTarget: target }),
   closeContextPanel: () => set({ contextPanelTarget: undefined }),
+  contextUsageId: undefined,
+  openContextUsage: (contextUsageId) => set({ contextUsageId }),
+  closeContextUsage: () => set({ contextUsageId: undefined }),
+  contextSizes: {},
+  contextSetup: {},
+  previewContext: async (conversationId) => {
+    const { models, selectedModelId, toolsEnabled, loadedModelId } = get();
+    const model = models.find((m) => m.id === selectedModelId) ?? models[0];
+    if (!model) return null;
+    const waiting = model.provenance === "local" && loadedModelId !== model.id;
+    const planned = waiting && model.window && model.tier ? { window: model.window, tier: model.tier } : null;
+    try {
+      const preview = await api.contextPreview(
+        conversationId,
+        targetFor(model),
+        turnModelFor(model),
+        toolsEnabled,
+        planned
+      );
+      if (!preview) return null;
+      // Another model was picked while this one was counted: its own count is on the way.
+      if (get().selectedModelId === selectedModelId) {
+        set((s) => ({ contextSetup: { ...s.contextSetup, [conversationId]: setupTokens(preview) } }));
+      }
+      return preview;
+    } catch {
+      return null;
+    }
+  },
+  loadContextSizes: async (conversationId) => {
+    try {
+      const sizes = await api.contextSizes(conversationId);
+      if (Array.isArray(sizes)) set((s) => ({ contextSizes: { ...s.contextSizes, [conversationId]: sizes } }));
+    } catch {
+      // No sizes: the ring keeps its own estimate and the dialog shows what shaped the answer.
+    }
+  },
 
   pendingPermissions: [],
 
@@ -3995,7 +4051,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   refreshContextBudget: async () => {
     const state = get();
     const model = state.models.find((m) => m.id === state.selectedModelId) ?? state.models[0];
-    set({ contextBudget: await resolveBudget(model) });
+    set({ contextBudget: await resolveBudget(model, state.loadedModelId) });
   },
 
   bootstrap: async () => {
@@ -4154,6 +4210,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     // actually arrived rather than one that is merely still empty.
     Promise.all([get().refreshCloud(), get().refreshMediaModels(), get().refreshEndpoints()]).finally(() => {
       get().settleSelection();
+      // The chosen model's window is only known now that its list is here.
+      void get().refreshContextBudget();
       set({ modelsLoaded: true });
       // After `refreshCloud`, which says which keys there are.
       void get().preloadModelTabs();
@@ -4996,7 +5054,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     flushAllSurfaceStates();
     // The meter reads the engine's window as it is now, not as it was when the
     // model was picked.
-    void resolveBudget(model).then((contextBudget) => set({ contextBudget }));
+    void resolveBudget(model, get().loadedModelId).then((contextBudget) => set({ contextBudget }));
 
     await streamAssistantTurn(set, get, {
       convId,
@@ -7048,12 +7106,14 @@ function turnModelFor(model: Model): api.TurnModel {
 
 // ---- context homeostasis (CTX-4) ----
 
-async function resolveBudget(model: Model | undefined): Promise<number> {
-  if (model?.provenance === "cloud") return CLOUD_CTX[model.provider ?? ""] ?? 32_000;
+async function resolveBudget(model: Model | undefined, loadedModelId: string | null): Promise<number> {
+  if (model?.provenance === "cloud") return model.window ?? CLOUD_CTX[model.provider ?? ""] ?? 32_000;
   // The endpoint's own context window (set by the user when they added it) —
   // `/v1/models` doesn't reliably report one, and `getContextBudget()` below
   // reports the *integrated* engine's window, which is a different server.
   if (model?.provenance === "endpoint") return model.ctxSize ?? 8192;
+  // Not loaded yet: the engine has nothing to say, or speaks of another model.
+  if (model?.provenance === "local" && model.window && loadedModelId !== model.id) return model.window;
   if (!api.inTauri()) return DEFAULT_LOCAL_CTX;
   try {
     return (await api.getContextBudget()) ?? DEFAULT_LOCAL_CTX;
@@ -7586,6 +7646,7 @@ async function streamAssistantTurn(
             // late (`untrusted_flag`) marks the saved timeline, as Rust does.
             steps.splice(0, steps.length, ...(api.parseSteps(e.steps_json) ?? []));
             patchAssistant(set, convId, assistantId, { steps: [...steps] });
+            void get().loadContextSizes(convId);
             break;
           case "compacted":
             // `HRW-2`: older turns were summarized so this one fits.
@@ -8530,26 +8591,35 @@ export function listenForRemote(set: StoreSet, get: () => AppState) {
     set(() => ({ remoteReachable: e.enabled && e.connected }));
   });
   api.remoteStatus().then((r) => set(() => ({ remoteReachable: r.enabled && r.connected }))).catch(() => {});
-  api.onAppEvent<{ conversation_id: string; event: api.AgentEvent }>("poiesis-remote-turn", ({ conversation_id, event }) => {
+  api.onAppEvent<api.RemoteTurnEvent>("poiesis-remote-turn", ({ conversation_id, event }) => {
     // The phone answered a question, or its time ran out: the card here is not wanted any more.
     if (event.type === "permission_gone") {
       set((s) => dropPermission(s, event.id));
       return;
     }
+    // `VC-6`: the model's question was answered in the voice control bar.
+    if (event.type === "question_gone") {
+      set((s) => dropQuestion(s, event.id));
+      return;
+    }
     const feed = remoteFeeds.get(conversation_id);
     if (feed) feed(event);
-    else if (event.type === "turn_saved") {
-      void showRemoteTurn(set, get, conversation_id, event);
-      void mergeRemoteChats(set);
-    }
+    else if (event.type === "turn_saved") void showRemoteTurn(set, get, conversation_id, event);
+  });
+  // `VC-UI-7`: the top bar shows the mic while the voice control bar is open.
+  api.onAppEvent<{ open: boolean }>("poiesis-voice-control", (e) => set(() => ({ voiceBarOpen: e.open })));
+  // `VC-UI-2`: a button in the voice control bar leads to a view here.
+  api.onAppEvent<string>("poiesis-open-view", (view) => {
+    if ((ALL_VIEWS as readonly string[]).includes(view)) get().setView(view as View);
   });
 }
 
-/** A phone turn began: the rail gets the chat it made and the title its first message gave (the list is otherwise
- * read only at start). Only phone chats are touched, so a rename typed here is never undone. */
-async function mergeRemoteChats(set: StoreSet) {
+/** A turn from outside began: the rail gets the chat it made and the title its first message gave (the list is
+ * otherwise read only at start). Only phone chats and the chat the turn is in are touched, so a rename typed here
+ * is never undone. */
+async function mergeRemoteChats(set: StoreSet, convId: string) {
   try {
-    const rows = (await api.listConversations()).filter((r) => r.remote_sender);
+    const rows = (await api.listConversations()).filter((r) => r.remote_sender || r.id === convId);
     set((s) => {
       const known = new Set(s.conversations.map((c) => c.id));
       const added = rows.filter((r) => !known.has(r.id)).map(toConversation);
@@ -8566,7 +8636,7 @@ async function mergeRemoteChats(set: StoreSet) {
 
 /** Show a turn a phone started, live, in the chat if that chat is open here. The rows are
  * already saved, so they are read in; the events then go through the same fold as a turn typed
- * here. A chat that is not loaded, or a desktop turn already running, shows nothing: opening the
+ * here. A desktop turn already running, or no model to draw it with, shows nothing: opening the
  * chat later shows the saved turn. */
 async function showRemoteTurn(
   set: StoreSet,
@@ -8574,13 +8644,15 @@ async function showRemoteTurn(
   convId: string,
   saved: Extract<api.AgentEvent, { type: "turn_saved" }>
 ) {
-  const s = get();
-  const model = s.models.find((m) => m.id === s.selectedModelId) ?? s.models[0];
-  if (!s.conversations.some((c) => c.id === convId) || !model || busyIn(s, convId)) return;
+  // Open before anything is waited for: the turn does not wait for this window.
   const queue: api.AgentEvent[] = [saved];
   let feed: ((e: api.AgentEvent) => void) | null = null;
   remoteFeeds.set(convId, (e) => (feed ? feed(e) : queue.push(e)));
   try {
+    await mergeRemoteChats(set, convId);
+    const s = get();
+    const model = s.models.find((m) => m.id === s.selectedModelId) ?? s.models[0];
+    if (!s.conversations.some((c) => c.id === convId) || !model || busyIn(s, convId)) return;
     const rows = await api.listMessages(convId);
     // `run_started` says where it really runs.
     markBusy(set, convId, "other");

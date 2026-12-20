@@ -38,6 +38,12 @@ export const MicOffIcon = (p: Props) => (
   </Glyph>
 );
 
+export const WaveformIcon = (p: Props) => (
+  <Glyph {...p}>
+    <path d="M3 8.5v3M6.5 5.5v9M10 3v14M13.5 6.5v7M17 8.5v3" strokeLinecap="round" />
+  </Glyph>
+);
+
 export const SendIcon = (p: Props) => (
   <Glyph {...p} strokeWidth={1.8}>
     <path d="M10 16V4.5M5 9.5l5-5 5 5" strokeLinecap="round" strokeLinejoin="round" />

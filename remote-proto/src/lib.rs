@@ -217,10 +217,14 @@ pub const CALLS: &[&str] = &[
     "voice_assistant",
     "voice_speak",
     "voice_cancel_speech",
+    // Voice control (VC-14): the apps on the desktop, by voice. The phone has to be allowed.
+    "control_open",
+    "control_view",
+    "control_close",
 ];
 
 /// Answered with event frames until `done`.
-pub const STREAMS: &[&str] = &["send", "subscribe", "voice_start"];
+pub const STREAMS: &[&str] = &["send", "subscribe", "voice_start", "control_say"];
 
 pub fn is_allowed(cmd: &str) -> bool {
     CALLS.contains(&cmd) || STREAMS.contains(&cmd)

@@ -99,6 +99,11 @@ pub async fn default_turn_model(db: &Db, mgr: &RuntimeManager) -> Result<Resolve
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| NO_DEFAULT.to_string())?;
+    turn_model(db, mgr, &id).await
+}
+
+/// The model with this id, ready for `run_turn`. The same rules and errors as the default one.
+pub async fn turn_model(db: &Db, mgr: &RuntimeManager, id: &str) -> Result<ResolvedModel, String> {
     let mut catalog = Catalog::default();
     if id.starts_with("endpoint:") {
         let rows = db.list_local_endpoints().map_err(|e| e.to_string())?;
@@ -110,18 +115,20 @@ pub async fn default_turn_model(db: &Db, mgr: &RuntimeManager) -> Result<Resolve
     } else if let Some(rest) = id.strip_prefix("cloud:") {
         let provider = rest.split(':').next().and_then(Provider::from_id);
         if let Some(provider) = provider.filter(|p| cloud::has_key(*p)) {
-            catalog.cloud = cloud::discover_models(&mgr.client, provider).await.unwrap_or_default();
+            catalog.cloud = cloud::listed_models(&mgr.client, provider, |m| tier::cloud_model_id(&m.provider, &m.model) == id).await;
+            // The turn is budgeted by the window the list gives.
+            cloud::remember_tier_facts(&catalog.cloud);
         }
     } else {
         catalog.local = db.list_models().map_err(|e| e.to_string())?;
     }
-    let resolved = resolve(&id, &catalog).ok_or_else(|| {
+    let resolved = resolve(id, &catalog).ok_or_else(|| {
         let label = db
             .get_setting("models.labels")
             .ok()
             .flatten()
             .and_then(|raw| serde_json::from_str::<std::collections::HashMap<String, String>>(&raw).ok())
-            .and_then(|m| m.get(&id).cloned())
+            .and_then(|m| m.get(id).cloned())
             .unwrap_or_else(|| "Your default model".into());
         format!("{label} is not available right now. Check Models on the desktop.")
     })?;

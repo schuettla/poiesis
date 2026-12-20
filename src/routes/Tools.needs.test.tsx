@@ -68,3 +68,11 @@ describe("a tool that is on but cannot be offered yet", () => {
     expect(container.querySelector(".toolset-needs")).toBeNull();
   });
 });
+
+describe("the cards", () => {
+  it("shows a tool nobody has placed yet, so it is never missing", async () => {
+    await show([set({}), set({ id: "brand_new", label: "Brand new" })]);
+    const names = [...container.querySelectorAll(".tools-name")].map((n) => n.textContent);
+    expect(names).toEqual(["Mail", "Brand new"]);
+  });
+});

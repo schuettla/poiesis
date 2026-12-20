@@ -48,7 +48,7 @@ export type ArgSource =
   | "agents"
   | "outside"
   | "styles";
-export type Need = "conv" | "run" | "norun" | "folder" | "changes" | "interrupted" | "turn" | "engines" | "desktop";
+export type Need = "conv" | "run" | "norun" | "folder" | "changes" | "interrupted" | "turn" | "engines" | "desktop" | "voice-control";
 
 export interface CommandArgs {
   type: "none" | "text" | "choice" | "number";
@@ -201,6 +201,10 @@ function unmet(need: Need, s: AppState): { reason: string; hide: boolean } | nul
       return experimentOn(s, "desktop")
         ? null
         : { reason: "Turn on Use apps on your desktop in Settings, Experiments.", hide: true };
+    case "voice-control":
+      return experimentOn(s, "voice-control")
+        ? null
+        : { reason: "Turn on Voice control in Settings, Experiments.", hide: true };
   }
 }
 
@@ -931,7 +935,7 @@ export const HANDLERS: Record<string, Handler> = {
   context: (_args, s) => {
     const id = activeId(s);
     if (!id) return fail("Start a conversation first.");
-    s.openContextPanel({ conversationId: id });
+    s.openContextUsage(id);
     return done();
   },
   why: (_args, s) => {
@@ -946,6 +950,16 @@ export const HANDLERS: Record<string, Handler> = {
     // (VXP-3). In a workspace chat `openVoice` steps out to the chat view first.
     // The voice surface says itself what is missing or went wrong.
     void openVoice();
+    return done();
+  },
+  control: async () => {
+    // `VC-UI-6`: the bar is a window of its own, with a chat of its own.
+    if (!api.inTauri()) return fail("Voice control works in the desktop app.");
+    try {
+      await api.voiceControlOpen();
+    } catch (e) {
+      return fail(String(e));
+    }
     return done();
   },
 

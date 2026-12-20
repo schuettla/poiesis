@@ -1,0 +1,176 @@
+/* Settings > Tools. The Runtime page's section cards (`RuntimeParts`), one for
+   each kind of tool: a glyph, the name over what it does, and the switch at the
+   right end. What belongs to a tool sits under its words, on the same left edge. */
+.tools-item {
+  padding: 12px 6px;
+  border-bottom: 1px solid var(--paper-edge);
+  font-family: var(--font-sans);
+}
+/* The card's own padding closes the last one. */
+.tools-item:last-child {
+  padding-bottom: 2px;
+}
+.tools-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  cursor: pointer;
+}
+.tools-glyph {
+  flex: none;
+  display: inline-flex;
+  margin-top: 2px;
+  color: var(--ink-faint);
+}
+.tools-item.on .tools-glyph {
+  color: var(--ink);
+}
+.tools-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.tools-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: var(--fs-ui);
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--ink);
+}
+.tools-mark {
+  padding: 1px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--fill-quiet);
+  font-size: var(--fs-caption);
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--ink-muted);
+}
+.tools-desc {
+  max-width: var(--measure);
+  font-size: var(--fs-footnote);
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+/* Under a tool's words: as wide as they are, so it starts where they start. */
+.tools-under {
+  margin-left: 28px;
+  margin-right: 48px;
+}
+/* LRN-5: a tool that is switched on but cannot be offered yet. Plain ink, not an
+   alarm: nothing is broken, something just has not been set up. */
+.tools-missing {
+  margin-top: 6px;
+  font-size: var(--fs-footnote);
+  line-height: 1.5;
+  color: var(--ink);
+}
+/* LOOP-UI-1: how this tool did lately. Absent when there is no data. */
+.tools-week {
+  margin-top: 4px;
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-faint);
+}
+
+/* ---- what belongs to one tool ---- */
+.tools-settings {
+  margin: 10px 0 0 28px;
+  border-top: 1px solid var(--paper-edge);
+}
+.tools-settings > :last-child {
+  padding-bottom: 0;
+}
+.tools-setting {
+  padding: 8px 0;
+  font-family: var(--font-sans);
+}
+.tools-setting + .tools-setting {
+  border-top: 1px solid var(--paper-edge);
+}
+.tools-setting-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: var(--control);
+  font-size: var(--fs-ui);
+  color: var(--ink);
+}
+label.tools-setting-line {
+  cursor: pointer;
+}
+/* Several buttons go below their words when the window is narrow. */
+div.tools-setting-line {
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+div.tools-setting-line > .tools-setting-title {
+  flex-basis: 150px;
+}
+.tools-setting-title {
+  flex: 1;
+  min-width: 0;
+}
+.tools-setting-line .field-input {
+  width: 84px;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.tools-setting-hint {
+  margin: 2px 0 0;
+  max-width: var(--measure);
+  font-size: var(--fs-footnote);
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+/* A setting that is a row of the card itself, not of a tool. */
+.rt-rows > .tools-setting {
+  padding: 8px 6px 4px;
+}
+
+/* IDX-UI-4: the folders that were read, under Folder reading. */
+.tools-folders {
+  list-style: none;
+  padding: 0;
+}
+.tools-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  min-height: 40px;
+  padding: 6px 0;
+  font-size: var(--fs-footnote);
+}
+.tools-folder + .tools-folder {
+  border-top: 1px solid var(--paper-edge);
+}
+.tools-folder-path {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  color: var(--ink);
+}
+.tools-folder-meta {
+  flex: none;
+  color: var(--ink-muted);
+}
+/* A cost or a failure takes its own line under the folder it is about. */
+.tools-folder-note {
+  flex-basis: 100%;
+  color: var(--ink-muted);
+}
+.tools-folder-note.error {
+  color: var(--danger);
+}

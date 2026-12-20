@@ -19,6 +19,7 @@ import WorkingDir from "./WorkingDir";
 import Mail from "./Mail";
 import Remote from "./Remote";
 import Vault from "./Vault";
+import Voice from "./Voice";
 import Tools from "./Tools";
 import Usage from "./Usage";
 import Experiments from "./Experiments";
@@ -148,6 +149,7 @@ export default function SettingsHub() {
         {view === "mail" && <Mail />}
         {view === "remote" && <Remote />}
         {view === "vault" && <Vault />}
+        {view === "voice" && <Voice />}
         {view === "tools" && <Tools />}
         {view === "models" && <Models />}
         {view === "providers" && <Providers />}

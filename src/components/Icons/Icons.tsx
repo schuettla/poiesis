@@ -513,6 +513,8 @@ export function SectionIcon({ view, ...props }: IconProps & { view: string }) {
           <path d="M8 2.8V5M12 2.8V5M8 15v2.2M12 15v2.2M2.8 8H5M2.8 12H5M15 8h2.2M15 12h2.2" strokeLinecap="round" />
         </Glyph>
       );
+    case "voice":
+      return <WaveformIcon {...props} />;
     case "tools":
       return (
         <Glyph {...props}>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAppStore } from "../../lib/store";
-import { inTauri, searchMessages, type MessageHit } from "../../lib/api";
+import { inTauri, searchMessages, voiceControlOpen, type MessageHit } from "../../lib/api";
+import { experimentOn } from "../../lib/experiments";
 import { HUB_SECTIONS } from "../../lib/types";
 import { shortTime } from "../../lib/time";
 import { ranked } from "../../lib/fuzzy";
@@ -92,7 +93,7 @@ function Palette({ onClose }: { onClose: () => void }) {
   const newConversation = useAppStore((s) => s.newConversation);
   const newProject = useAppStore((s) => s.newProject);
   const setView = useAppStore((s) => s.setView);
-  const openRuntime = useAppStore((s) => s.openRuntime);
+  const voiceControl = useAppStore((s) => experimentOn(s, "voice-control"));
 
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<MessageHit[]>([]);
@@ -171,9 +172,13 @@ function Palette({ onClose }: { onClose: () => void }) {
       { key: "cmd:projects", icon: <FolderIcon />, label: "Projects", meta: "Overview", run: () => setView("projects") },
       // `VOC-UI-8`
       { key: "cmd:talk", icon: <WaveformIcon />, label: "Talk to Poiesis", meta: "Voice", run: () => { setView("chat"); void openVoice(); } },
-      { key: "cmd:voice-settings", icon: <WaveformIcon />, label: "Voice settings", meta: "Voice", run: () => openRuntime("voice") },
+      { key: "cmd:voice-settings", icon: <WaveformIcon />, label: "Voice settings", meta: "Voice", run: () => setView("voice") },
       { key: "cmd:stop-talking", icon: <WaveformIcon />, label: "Stop talking", meta: "Voice", run: () => voiceSession().stopSpeaking() },
     ];
+    // `VC-UI-6`
+    if (voiceControl) {
+      commands.push({ key: "cmd:voice-control", icon: <WaveformIcon />, label: "Voice control", meta: "Voice", run: () => void voiceControlOpen().catch(() => {}) });
+    }
 
     if (words.length === 0) {
       return [
@@ -241,6 +246,7 @@ function Palette({ onClose }: { onClose: () => void }) {
     newConversation,
     newProject,
     setView,
+    voiceControl,
   ]);
 
   const flat = groups.flatMap((g) => g.items);

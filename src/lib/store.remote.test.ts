@@ -115,6 +115,18 @@ describe("a turn a phone started", () => {
     await settle();
   });
 
+  it("an answer in the bar closes the card in the window", async () => {
+    bus.rows = [row("u1", "user", "make it bold"), row("a1", "assistant", "")];
+    turn({ type: "turn_saved", user_message_id: "u1", assistant_message_id: "a1" });
+    await settle();
+    turn({ type: "question", run_id: "r1", id: "q1", question: "Which one?", options: [], multi: false });
+    expect(get().pendingQuestion?.id).toBe("q1");
+    turn({ type: "question_gone", id: "q1" });
+    expect(get().pendingQuestion).toBeNull();
+    turn({ type: "turn_finalized", message_id: "a1", steps_json: null });
+    await settle();
+  });
+
   it("brings a new phone chat and the title from its first message into the rail, and leaves desktop chats alone", async () => {
     const chat = (id: string, title: string, sender: string | null) => ({ id, title, updated_at: 5, remote_sender: sender });
     set({ conversations: [{ id: "c1", title: "Phone", updatedAt: 0, messages: [] }, { id: "d1", title: "Mine", updatedAt: 0, messages: [] }] });
@@ -127,7 +139,21 @@ describe("a turn a phone started", () => {
     await settle();
   });
 
-  it("is not drawn for a chat that is not loaded, or while a typed turn runs", async () => {
+  it("a turn in a chat the window does not know is shown live", async () => {
+    bus.chats = [{ id: "c1", title: "make it bold", updated_at: 5, remote_sender: null }];
+    bus.rows = [row("u1", "user", "make it bold"), row("a1", "assistant", "")];
+    set({ conversations: [] });
+    turn({ type: "turn_saved", user_message_id: "u1", assistant_message_id: "a1" });
+    turn({ type: "token", text: "Done." });
+    await settle();
+    expect(get().conversations.map((c) => c.title)).toEqual(["make it bold"]);
+    expect(get().conversations[0].messages[1].text).toBe("Done.");
+    turn({ type: "turn_finalized", message_id: "a1", steps_json: null });
+    await settle();
+    expect(get().busyChats).toEqual({});
+  });
+
+  it("is not drawn for a chat that does not exist, or while a typed turn runs", async () => {
     set({ conversations: [] });
     turn({ type: "turn_saved", user_message_id: "u1", assistant_message_id: "a1" });
     await settle();

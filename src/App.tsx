@@ -18,6 +18,7 @@ import ProjectView from "./routes/ProjectView";
 import ProjectsOverview from "./routes/ProjectsOverview";
 import PermissionPanel from "./components/SidePanel/PermissionPanel";
 import ContextPanel from "./components/Context/ContextPanel";
+import ContextUsageDialog from "./components/Context/ContextUsageDialog";
 import MediaConsentDialog from "./components/Confirm/MediaConsentDialog";
 import PresetDialog from "./components/Self/PresetDialog";
 import ImageLightbox from "./components/Conversation/ImageLightbox";
@@ -71,7 +72,7 @@ export default function App() {
   }, [toggleDock]);
 
   // `VOC-UI-9`: the voice hotkey opens a voice conversation, or ends the one
-  // that is open. The key is a setting (changed in the Voice tab).
+  // that is open. The key is a setting (changed on the Voice page).
   useEffect(() => {
     if (!inTauri()) return;
     voiceSettings()
@@ -185,6 +186,7 @@ export default function App() {
       {showDock && <Workbench />}
       <PermissionPanel />
       <ContextPanel />
+      <ContextUsageDialog />
       <MediaConsentDialog />
       <PresetDialog />
       <ImageLightbox />

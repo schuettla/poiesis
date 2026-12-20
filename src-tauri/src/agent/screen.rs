@@ -31,7 +31,7 @@ pub fn tool_specs() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "open_app",
-                "description": "Launch an application by name (e.g. \"Notepad\"), optionally with a document to open.",
+                "description": "Launch an application by name (e.g. \"Notepad\"), optionally with a document to open. Use the name the person says, in their language too: the names in the Windows Start menu work.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -179,9 +179,9 @@ pub fn opened_for_the_person(pid: u32) -> bool {
 
 /// Launches by name via `Command::new` (PATH lookup, no shell interpreter) —
 /// exactly the "application name and optional document, never arbitrary
-/// arguments" shape the tool advertises. Not full `ShellExecute`-style
-/// App-Paths resolution: an app not on `PATH` fails with a clear error
-/// rather than silently trying something cleverer.
+/// arguments" shape the tool advertises. On Windows a name that is no program is
+/// looked up in the Start menu ([`open_from_start_menu`]), by exactly that name:
+/// the person said yes to it.
 async fn open_app(ctx: &ToolContext<'_>, args: &serde_json::Value) -> Result<String, String> {
     let app_name = args
         .get("name")
@@ -236,25 +236,83 @@ async fn open_app(ctx: &ToolContext<'_>, args: &serde_json::Value) -> Result<Str
         }
     }
 
+    // A chat that works on the desktop goes on in the app it opened.
+    let follow = super::desktop::switched_on(ctx.db, ctx.conversation_id);
+    let before = if follow { super::desktop::windows_now().await } else { None };
+    start(app_name, document).await?;
+    if follow {
+        super::desktop::follow_opened(ctx.sink, ctx.conversation_id, app_name, before).await;
+    }
+    Ok(format!("Opened {app_name}."))
+}
+
+async fn start(app_name: &str, document: Option<&str>) -> Result<(), String> {
     let command = open_command(std::env::consts::OS, app_name, document);
     let failed = |e: std::io::Error| format!("couldn't open {app_name}: {e}");
     // `CU-17`: macOS starts the app itself, so it is not Poiesis's child and needs no note here.
     if cfg!(target_os = "macos") {
         let status = tokio::process::Command::new(&command[0]).args(&command[1..]).status().await.map_err(failed)?;
         return if status.success() {
-            Ok(format!("Opened {app_name}."))
+            Ok(())
         } else {
             Err(format!("couldn't find an app called {app_name}"))
         };
     }
-    std::process::Command::new(&command[0])
-        .args(&command[1..])
-        .spawn()
-        .map(|child| {
+    match std::process::Command::new(&command[0]).args(&command[1..]).spawn() {
+        Ok(child) => {
             remember_opened(child.id());
-            format!("Opened {app_name}.")
-        })
-        .map_err(failed)
+            Ok(())
+        }
+        // The Start menu takes no document.
+        #[cfg(windows)]
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && document.is_none() => open_from_start_menu(app_name).await,
+        Err(e) => Err(failed(e)),
+    }
+}
+
+/// Open an app by the name Windows shows for it ("Paint", "Editor"), which is often not the name of
+/// its program. Windows starts it, so it is not Poiesis's child and needs no note.
+#[cfg(windows)]
+async fn open_from_start_menu(app_name: &str) -> Result<(), String> {
+    // Nothing of the model's goes into this line; the name is compared here.
+    const LIST: &str = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ForEach-Object { $_.Name + [char]9 + $_.AppID }";
+    let failed = |e: std::io::Error| format!("couldn't open {app_name}: {e}");
+    let read = tokio::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", LIST])
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(std::time::Duration::from_secs(15), read)
+        .await
+        .map_err(|_| format!("couldn't open {app_name}: the Start menu did not answer"))?
+        .map_err(failed)?;
+    let id = in_start_menu(&String::from_utf8_lossy(&out.stdout), app_name)?;
+    std::process::Command::new("explorer.exe").arg(format!("shell:AppsFolder\\{id}")).spawn().map(drop).map_err(failed)
+}
+
+/// The id of the app with this name, in lines of name, tab, id. Only the whole name counts. The
+/// error names apps that share a word with it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn in_start_menu(list: &str, name: &str) -> Result<String, String> {
+    let wanted = name.to_lowercase();
+    let apps: Vec<(&str, &str)> = list
+        .lines()
+        .filter_map(|line| line.trim_start_matches('\u{feff}').trim_end().split_once('\t'))
+        // A link to a website is no app.
+        .filter(|(_, id)| !id.is_empty() && !id.contains("://"))
+        .collect();
+    if let Some((_, id)) = apps.iter().find(|(n, _)| n.trim().to_lowercase() == wanted) {
+        return Ok(id.to_string());
+    }
+    let words: Vec<&str> = wanted.split_whitespace().filter(|w| w.chars().count() > 2).collect();
+    let near: Vec<&str> = apps
+        .iter()
+        .filter(|(n, _)| n.to_lowercase().split_whitespace().any(|w| words.contains(&w)))
+        .map(|(n, _)| *n)
+        .take(5)
+        .collect();
+    let close = if near.is_empty() { String::new() } else { format!(" Close names: {}.", near.join(", ")) };
+    Err(format!("couldn't open {name}: no program and no app in the Start menu has that name.{close}"))
 }
 
 /// The program and arguments that start an app. A Mac app is not a command: `open -a` finds it.
@@ -316,6 +374,44 @@ mod tests {
         let text = answer(&ctx, path);
         let view = ctx.view.lock().unwrap().take();
         (text, view)
+    }
+
+    /// "Open Paint" failed: the program is called mspaint, and Notepad is "Editor" in German.
+    #[test]
+    fn an_app_is_found_by_its_start_menu_name() {
+        let list = "\u{feff}Editor\tMicrosoft.WindowsNotepad_8wekyb3d8bbwe!App\r\n\
+                    Registrierungs-Editor\t{F38B}\\regedit.exe\r\n\
+                    Paint\tMicrosoft.Paint_8wekyb3d8bbwe!App\r\n\
+                    Codemasters Website\thttp://www.codemasters.com\r\n\
+                    Übersicht\tX.Y!App\r\n";
+        assert_eq!(in_start_menu(list, "editor").unwrap(), "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App");
+        assert_eq!(in_start_menu(list, "Paint").unwrap(), "Microsoft.Paint_8wekyb3d8bbwe!App");
+        assert_eq!(in_start_menu(list, "übersicht").unwrap(), "X.Y!App");
+        // The person said yes to one name, so a similar one is told and not opened.
+        assert!(in_start_menu(list, "MS Paint").unwrap_err().ends_with("Close names: Paint."));
+        assert!(in_start_menu(list, "Codemasters Website").is_err(), "a website is no app");
+        assert!(in_start_menu(list, "Blender").unwrap_err().ends_with("has that name."));
+        assert!(in_start_menu("", "Paint").is_err());
+    }
+
+    /// Run by hand: opens Paint by its Start menu name, finds its window and closes it.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "opens Paint on the real desktop"]
+    async fn paint_opens_by_its_name_and_is_followed() {
+        use crate::agent::desktop;
+        let before = desktop::windows_now().await;
+        assert!(before.as_ref().is_some_and(|b| !b.is_empty()));
+        start("Paint", None).await.unwrap();
+        let sink = crate::agent::run::AgentEventSink::new(tauri::ipc::Channel::new(|_| Ok(())));
+        desktop::follow_opened(&sink, "c-paint", "Paint", before).await;
+        let id = desktop::panel_of("c-paint").unwrap().window.expect("the new window is found");
+        let pid = desktop::Procs::window_pid(&mut sysinfo::System::new(), id).unwrap();
+        let mut procs = sysinfo::System::new();
+        desktop::Procs::refresh(&mut procs);
+        let exe = desktop::Procs::exe(&mut procs, pid).unwrap();
+        assert!(exe.to_string_lossy().to_lowercase().ends_with("mspaint.exe"), "{exe:?}");
+        std::process::Command::new("taskkill").args(["/PID", &pid.to_string()]).status().unwrap();
     }
 
     #[test]

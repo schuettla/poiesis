@@ -50,7 +50,27 @@ export interface Approval {
   diff?: string;
   argv?: string[];
   project?: string;
+  /** For voice control: what kind of question, and what a step's button does. */
+  kind?: string;
+  tool?: string;
+  /** The window a desktop question is about, with the control to outline, in picture pixels. */
+  window?: { width: number; height: number; mark: Box | null };
   /** The chat the question belongs to, when the phone knows it. */
+  conversationId: string | null;
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** A question of the model, with its options. */
+export interface Question {
+  id: string;
+  question: string;
+  options: string[];
   conversationId: string | null;
 }
 
@@ -60,6 +80,15 @@ export interface Waiting {
   [key: string]: unknown;
 }
 
+/** A ring on the picture of a window, in parts of it (0 to 1). */
+export interface Ring {
+  label: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 /** The events of a turn the phone reads. Everything else is ignored (plan, II.2). */
 export type PhoneEvent =
   | { type: "chat"; conversation_id: string }
@@ -67,7 +96,13 @@ export type PhoneEvent =
   | { type: "remote_notice"; text: string }
   | { type: "turn_saved"; user_message_id: string | null; assistant_message_id: string }
   | { type: "turn_finalized"; message_id: string }
-  | { type: "step_start"; verb: string }
+  | { type: "step_start"; id: string; verb: string; target: string }
+  | { type: "step_done"; id: string }
+  | { type: "desktop"; app: string; title: string; picture: string | null }
+  | { type: "point"; items: Ring[] }
+  | { type: "question"; id: string; question: string; options: string[] }
+  | { type: "question_gone"; id: string }
+  | { type: "stopped" }
   | { type: "token"; text: string }
   | { type: "error"; message: string }
   | { type: "permission"; request: Omit<Approval, "conversationId"> }
@@ -77,6 +112,16 @@ export type PhoneEvent =
   | { type: "sub"; run_id: string };
 
 const str = (v: unknown): v is string => typeof v === "string";
+
+const num = (v: unknown): v is number => typeof v === "number";
+
+function windowOf(raw: unknown): Approval["window"] {
+  const w = raw as { width?: unknown; height?: unknown; mark?: Record<string, unknown> | null } | null | undefined;
+  if (!w || !num(w.width) || !num(w.height)) return undefined;
+  const m = w.mark;
+  const mark = m && num(m.x) && num(m.y) && num(m.w) && num(m.h) ? { x: m.x, y: m.y, w: m.w, h: m.h } : null;
+  return { width: w.width, height: w.height, mark };
+}
 
 /** Read one event from the desktop, or `null` for a type the phone does not use or a broken one. */
 export function readEvent(raw: unknown): PhoneEvent | null {
@@ -100,7 +145,36 @@ export function readEvent(raw: unknown): PhoneEvent | null {
     case "turn_finalized":
       return str(e.message_id) ? { type: "turn_finalized", message_id: e.message_id } : null;
     case "step_start":
-      return str(e.verb) ? { type: "step_start", verb: e.verb } : null;
+      return str(e.verb)
+        ? { type: "step_start", id: str(e.id) ? e.id : "", verb: e.verb, target: str(e.target) ? e.target : "" }
+        : null;
+    case "step_done":
+    case "step_error":
+      return str(e.id) ? { type: "step_done", id: e.id } : null;
+    case "desktop": {
+      const s = e.state as Record<string, unknown> | undefined;
+      if (!s || !str(s.app)) return null;
+      return { type: "desktop", app: s.app, title: str(s.title) ? s.title : "", picture: str(s.picture) ? s.picture : null };
+    }
+    case "point": {
+      if (!Array.isArray(e.items)) return null;
+      const items = (e.items as Record<string, unknown>[]).flatMap((r) =>
+        r && num(r.x) && num(r.y) && num(r.w) && num(r.h)
+          ? [{ label: str(r.label) ? r.label : "", x: r.x, y: r.y, w: r.w, h: r.h }]
+          : [],
+      );
+      return { type: "point", items };
+    }
+    case "question": {
+      if (!str(e.id) || !str(e.question) || !Array.isArray(e.options)) return null;
+      const options = e.options.map((o) => (o as { label?: unknown }).label).filter(str);
+      return { type: "question", id: e.id, question: e.question, options };
+    }
+    case "question_gone":
+      return str(e.id) ? { type: "question_gone", id: e.id } : null;
+    case "stopped":
+    case "cancelled":
+      return { type: "stopped" };
     case "token":
       return str(e.text) ? { type: "token", text: e.text } : null;
     case "error":
@@ -117,6 +191,9 @@ export function readEvent(raw: unknown): PhoneEvent | null {
           diff: str(r.diff) ? r.diff : undefined,
           argv: Array.isArray(r.argv) ? r.argv.filter(str) : undefined,
           project: str(r.project) ? r.project : undefined,
+          ...(str(r.capability) ? { kind: r.capability } : {}),
+          ...(str(r.tool) ? { tool: r.tool } : {}),
+          ...(windowOf(r.window) ? { window: windowOf(r.window) } : {}),
         },
       };
     }

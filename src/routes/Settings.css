@@ -264,28 +264,9 @@
   gap: 10px;
   font-weight: 600;
 }
-.toolset-flag {
-  font-family: var(--font-sans);
-  font-size: var(--fs-caption);
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--cloud);
-  border: 1px solid color-mix(in srgb, var(--cloud) 40%, transparent);
-  border-radius: var(--radius);
-  padding: 1px 8px;
-}
 .toolset-desc {
   font-size: var(--fs-footnote);
   color: var(--ink-muted);
-  line-height: 1.5;
-}
-/* LRN-5: a tool that is switched on but cannot be offered yet. Plain ink, not an
-   alarm: nothing is broken, something just has not been set up. */
-.toolset-needs {
-  margin-top: 3px;
-  font-size: var(--fs-footnote);
-  color: var(--ink);
   line-height: 1.5;
 }
 /* LOOP-UI-1: how this skill's tools actually performed lately. Quieter than the
@@ -296,44 +277,6 @@
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-caption);
   color: var(--ink-faint);
-}
-
-/* IDX-UI-4: indexed folders nested under the Folder reading skill */
-.toolset-subitems {
-  list-style: none;
-  margin: 0 0 10px;
-  padding: 0 0 0 34px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.toolset-subitem {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
-  font-size: var(--fs-footnote);
-}
-.toolset-subitem-path {
-  font-family: var(--font-mono);
-  color: var(--ink-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-  min-width: 0;
-}
-.toolset-subitem-meta {
-  color: var(--ink-faint);
-  flex-shrink: 0;
-}
-/* A cost or a failure takes its own line under the folder it is about. */
-.toolset-subitem-note {
-  flex-basis: 100%;
-  color: var(--ink-muted);
-}
-.toolset-subitem-note.error {
-  color: var(--danger);
 }
 
 /* license attribution */
@@ -405,53 +348,6 @@
   color: var(--danger);
   cursor: pointer;
   flex-shrink: 0;
-}
-
-/* activity log — the Activity section (routes/Activity.tsx) reuses this sheet */
-.activity-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-.activity-count {
-  font-family: var(--font-sans);
-  font-size: var(--fs-footnote);
-  color: var(--ink-faint);
-}
-.activity-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.activity-row {
-  display: grid;
-  grid-template-columns: 64px 1fr auto;
-  gap: 12px;
-  align-items: baseline;
-  padding: 7px 0;
-  border-bottom: 1px solid var(--paper-edge);
-}
-.activity-kind {
-  font-family: var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-caption);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--ink-muted);
-}
-.activity-detail {
-  font-family: var(--font-mono);
-  font-size: var(--fs-footnote);
-  color: var(--ink);
-  word-break: break-all;
-}
-.activity-time {
-  font-family: var(--font-sans);
-  font-size: var(--fs-caption);
-  color: var(--ink-faint);
-  white-space: nowrap;
 }
 
 .version-note {
@@ -666,77 +562,6 @@
   font-style: italic;
   font-size: 13px;
   color: var(--ink-faint);
-}
-
-/* `SUB-UI-7`: delegation's caps, under its own toggle. Indented to the same
-   34px as the indexed-folder list, so it reads as belonging to the switch
-   above rather than as a new section. */
-.delegation-caps {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 2px 0 10px 34px;
-}
-/* The same rows, but standing on their own rather than indented under a
-   checkbox — there is nothing to the left to line up with. */
-.delegation-caps.step-limit {
-  padding: 0;
-}
-.delegation-cap {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: var(--fs-ui);
-  color: var(--ink-muted);
-  max-width: 420px;
-}
-.delegation-cap input {
-  width: 72px;
-  font: inherit;
-  font-size: var(--fs-ui);
-  padding: 3px 6px;
-  border: 1px solid var(--paper-edge-2);
-  border-radius: var(--radius);
-  background: var(--paper);
-  color: var(--ink);
-}
-.delegation-nested {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--fs-ui);
-  color: var(--ink-muted);
-  cursor: pointer;
-}
-/* `RPC-1`: one sub-switch under Code execution, indented to the same 34px as
-   delegation's caps so it reads as belonging to the toggle above. */
-.toolset-subswitch {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 2px 0 10px 34px;
-}
-.toolset-subswitch label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--fs-ui);
-  color: var(--ink-muted);
-  cursor: pointer;
-}
-.toolset-subswitch p {
-  font-size: var(--fs-timeline);
-  color: var(--ink-faint);
-  margin: 2px 0 0;
-  max-width: 52ch;
-}
-
-.delegation-note {
-  font-size: var(--fs-timeline);
-  color: var(--ink-faint);
-  margin: 2px 0 0;
-  max-width: 52ch;
 }
 
 /* Self-update (UPD-UI-1). The progress bar reuses `.imggen-progress`. */

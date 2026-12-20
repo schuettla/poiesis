@@ -43,6 +43,7 @@ pub mod ways;
 pub mod ways_self;
 #[cfg(feature = "voice")]
 pub mod voice;
+pub mod voice_control;
 pub mod waiting;
 
 /// Returns the running application version. Smoke-test of the IPC bridge and a

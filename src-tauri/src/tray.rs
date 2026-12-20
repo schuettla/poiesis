@@ -4,6 +4,8 @@
 //! click opens the window. The behaviour is on by default and can be switched off with the setting
 //! `app.keep_running` = `off`. Quit in the tray always ends the process.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, Window, WindowEvent};
@@ -48,12 +50,24 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         &[&open, &remote, &PredefinedMenuItem::separator(app)?, &quit],
     )?;
     app.manage(RemoteItem(remote));
+    // Put in under "Open Poiesis" while its experiment is on (`sync_voice`).
+    let voice = MenuItem::with_id(app, "voice", "Voice control", true, None::<&str>)?;
+    app.manage(VoiceItem { menu: menu.clone(), item: voice, shown: AtomicBool::new(false) });
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("Poiesis")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main(app),
+            "voice" => {
+                // This is the main thread, where a window must not be built.
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = crate::voice_control::open(&app) {
+                        eprintln!("voice control: {e}");
+                    }
+                });
+            }
             "remote" => {
                 if let Some(gw) = app.try_state::<Gateway>() {
                     // A failed switch leaves the tick flipped by the click; put it back to the truth.
@@ -85,6 +99,22 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
 /// The tray's "Remote control" tick.
 struct RemoteItem(CheckMenuItem<tauri::Wry>);
 
+/// The tray's "Voice control" line, in the menu only while the experiment is on (`VC-UI-6`).
+struct VoiceItem {
+    menu: Menu<tauri::Wry>,
+    item: MenuItem<tauri::Wry>,
+    shown: AtomicBool,
+}
+
+/// Put the line in or take it out.
+pub fn sync_voice(app: &AppHandle, on: bool) {
+    if let Some(voice) = app.try_state::<VoiceItem>() {
+        if voice.shown.swap(on, Ordering::SeqCst) != on {
+            let _ = if on { voice.menu.insert(&voice.item, 1) } else { voice.menu.remove(&voice.item) };
+        }
+    }
+}
+
 /// Set the tray's tick to what the switch really is. A click flips the tick by itself, so this
 /// also puts it back when the switch could not change.
 pub fn sync_remote(app: &AppHandle, enabled: bool) {
@@ -102,17 +132,37 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
+/// What the close button of a window does.
+#[derive(Debug, PartialEq)]
+enum OnClose {
+    /// The voice control bar closes, and the app goes on.
+    CloseBar,
+    /// The main window goes to the tray.
+    Hide,
+    /// The main window closes and takes the voice control bar with it. An open bar would
+    /// otherwise keep an app alive that the person closed.
+    CloseAll,
+}
+
+fn on_close(label: &str, keep_running: bool) -> OnClose {
+    match (label, keep_running) {
+        ("main", true) => OnClose::Hide,
+        ("main", false) => OnClose::CloseAll,
+        _ => OnClose::CloseBar,
+    }
+}
+
 /// `.on_window_event`: the close button hides the main window instead of closing it.
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
-    if window.label() != "main" {
-        return;
-    }
     if let WindowEvent::CloseRequested { api, .. } = event {
         let app = window.app_handle();
-        if keep_running(app) {
-            api.prevent_close();
-            let _ = window.hide();
-            tell_once(app);
+        match on_close(window.label(), keep_running(app)) {
+            OnClose::Hide => {
+                api.prevent_close();
+                let _ = window.hide();
+                tell_once(app);
+            }
+            OnClose::CloseBar | OnClose::CloseAll => crate::voice_control::close(app),
         }
     }
 }
@@ -186,6 +236,21 @@ mod tests {
         assert!(should_keep_running(Some("on")));
         assert!(should_keep_running(Some("garbage")));
         assert!(!should_keep_running(Some("off")));
+    }
+
+    #[test]
+    fn closing_the_voice_bar_leaves_the_app_alone() {
+        use crate::voice_control::bar::LABEL;
+        assert_eq!(on_close(LABEL, true), OnClose::CloseBar);
+        assert_eq!(on_close(LABEL, false), OnClose::CloseBar);
+        // Should it be the last window, the app still stays in the tray.
+        assert!(should_prevent_exit(None, None));
+    }
+
+    #[test]
+    fn closing_the_main_window_for_good_takes_the_bar_with_it() {
+        assert_eq!(on_close("main", true), OnClose::Hide);
+        assert_eq!(on_close("main", false), OnClose::CloseAll);
     }
 
     #[test]
