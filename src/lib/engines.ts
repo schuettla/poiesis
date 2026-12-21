@@ -131,8 +131,21 @@ export interface EngineStatus {
   tone: "plain" | "warn" | "bad";
 }
 
+/** `AGU-UI-2`: the server part of an address, for the row's status line. */
+function hostOf(url: string | null): string {
+  try {
+    return new URL(url ?? "").host || "its server";
+  } catch {
+    return "its server";
+  }
+}
+
 /** The one status line under an agent's name. */
 export function engineStatus(e: EngineInfo): EngineStatus {
+  if (e.kind === "ag-ui") {
+    if (!e.found) return { text: e.last_error ?? "I can't reach it.", tone: "bad" };
+    return { text: `${hostOf(e.url)} · answers${e.has_key ? " · with your token" : ""}`, tone: "plain" };
+  }
   if (!e.found) {
     return {
       text: e.last_error ? "I can't find it any more." : "I didn't find it on this computer.",
@@ -162,6 +175,7 @@ export function engineStatus(e: EngineInfo): EngineStatus {
 
 /** Why the switch cannot be turned on yet, or null when it can. */
 export function cannotEnable(e: EngineInfo): string | null {
+  if (e.kind === "ag-ui" && !e.found) return "I can't reach it. Check the address.";
   if (!e.found) return "I can't find it on this computer.";
   if (e.payment === "plan" && e.signed_in === false) return "Sign in first.";
   return null;

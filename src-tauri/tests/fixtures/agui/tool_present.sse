@@ -1,0 +1,10 @@
+data: {"type":"RUN_STARTED","threadId":"THREADID","runId":"RUNID"}
+
+data: {"type":"TOOL_CALL_START","toolCallId":"p1","toolCallName":"present"}
+
+data: {"type":"TOOL_CALL_ARGS","toolCallId":"p1","delta":"{\"kind\": \"progress\", \"title\": \"Crawl\", \"current\": 2, \"total\": 5}"}
+
+data: {"type":"TOOL_CALL_END","toolCallId":"p1"}
+
+data: {"type":"RUN_FINISHED","threadId":"THREADID","runId":"RUNID","outcome":{"type":"success","pendingToolCallIds":["p1"]}}
+

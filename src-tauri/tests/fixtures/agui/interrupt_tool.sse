@@ -1,0 +1,10 @@
+data: {"type":"RUN_STARTED","threadId":"THREADID","runId":"RUNID"}
+
+data: {"type":"TOOL_CALL_START","toolCallId":"c1","toolCallName":"delete_file"}
+
+data: {"type":"TOOL_CALL_ARGS","toolCallId":"c1","delta":"{\"path\":\"a.txt\"}"}
+
+data: {"type":"TOOL_CALL_END","toolCallId":"c1"}
+
+data: {"type":"RUN_FINISHED","threadId":"THREADID","runId":"RUNID","outcome":{"type":"interrupt","interrupts":[{"id":"i1","reason":"tool_call","toolCallId":"c1","message":"Delete a.txt?","expiresAt":"2099-01-01T00:00:00Z"}]}}
+

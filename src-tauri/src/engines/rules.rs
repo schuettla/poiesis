@@ -88,7 +88,7 @@ impl Guards {
     pub fn resolve(json: &str, kind: &str) -> Guards {
         let s: StoredGuards = serde_json::from_str(json).unwrap_or_default();
         Guards {
-            code_projects_only: s.code_projects_only.unwrap_or(kind != "acp"),
+            code_projects_only: s.code_projects_only.unwrap_or(kind != "acp" && kind != "ag-ui"),
             min_trust: s.min_trust.filter(|t| valid_trust(t)).unwrap_or_else(|| "confirm".into()),
             max_per_conversation: s.max_per_conversation.unwrap_or(5).clamp(1, 20),
             not_in_projects: s.not_in_projects.unwrap_or_default(),
@@ -143,7 +143,7 @@ pub fn is_code_project(folder: &Path) -> bool {
 /// again. An agent for general use (an ACP agent) starts with none and is only
 /// used on request until the user says what it is for.
 pub fn default_rules(kind: &str) -> Vec<(&'static str, &'static str)> {
-    if kind == "acp" {
+    if kind == "acp" || kind == "ag-ui" {
         return Vec::new();
     }
     vec![
@@ -158,7 +158,7 @@ pub fn default_rules(kind: &str) -> Vec<(&'static str, &'static str)> {
 }
 
 pub fn default_mode(kind: &str) -> UseMode {
-    if kind == "acp" {
+    if kind == "acp" || kind == "ag-ui" {
         UseMode::OnRequest
     } else {
         UseMode::Suggest
@@ -236,6 +236,20 @@ pub fn labels(rules: &[EngineRule]) -> Vec<(String, &EngineRule)> {
 /// What one agent type looks like in the `delegate` tool's description. A fixed
 /// format with no model text in it: the only words are the user's own.
 pub fn render_block(name: &str, mode: UseMode, rules: &[EngineRule]) -> String {
+    render_with(name, "a coding agent in its own process, working in the attached folder.", mode, rules)
+}
+
+/// [`render_block`] for a row: an agent on a server is described by where it is, not by a folder (`AGU-5`).
+pub fn render_block_for(row: &EngineRow, mode: UseMode, rules: &[EngineRule]) -> String {
+    if row.kind != "ag-ui" {
+        return render_block(&row.display_name, mode, rules);
+    }
+    let host = row.url.as_deref().and_then(|u| reqwest::Url::parse(u).ok()).and_then(|u| u.host_str().map(String::from)).unwrap_or_else(|| "a server".into());
+    let what = format!("an agent on a server ({host}). It cannot see the user's files or this conversation, so put everything it needs into the task.");
+    render_with(&row.display_name, &what, mode, rules)
+}
+
+fn render_with(name: &str, what: &str, mode: UseMode, rules: &[EngineRule]) -> String {
     let mode_line = match mode {
         UseMode::Auto => "Mode: auto (it starts at once, and the user sees which rule you cited).",
         // Only offered at all in a turn where the user named it.
@@ -243,7 +257,7 @@ pub fn render_block(name: &str, mode: UseMode, rules: &[EngineRule]) -> String {
         UseMode::Suggest => "Mode: suggest (the user confirms first).",
     };
     let mut out = format!(
-        "{name}: a coding agent in its own process, working in the attached folder. {mode_line}\n"
+        "{name}: {what} {mode_line}\n"
     );
     let labelled = labels(rules);
     let uses: Vec<_> = labelled.iter().filter(|(_, r)| r.kind == "use" && r.enabled).collect();
@@ -327,6 +341,8 @@ pub enum Block {
     ChatOff,
     Off,
     NotFound,
+    /// `AGU-6`: an agent on a server did not answer the last time Poiesis looked.
+    Unreachable,
     NotReady,
     SignedOut,
     Headless,
@@ -349,6 +365,7 @@ impl Block {
             Block::ChatOff => "Off in this chat".into(),
             Block::Off => "Off. Turn it on in External agents".into(),
             Block::NotFound => "Not found on this computer".into(),
+            Block::Unreachable => "Couldn't reach it".into(),
             Block::NotReady => "Not ready for jobs yet".into(),
             Block::SignedOut => "Not signed in".into(),
             Block::Headless => "Not for unattended runs".into(),
@@ -368,6 +385,7 @@ impl Block {
             Block::ChatOff => "You turned external agents off for this chat.".into(),
             Block::Off => format!("{name} is switched off. Turn it on in Settings, External agents."),
             Block::NotFound => format!("I can't find {name} on this computer."),
+            Block::Unreachable => format!("I couldn't reach {name} the last time I looked."),
             Block::NotReady => format!("I can't hand work to {name} yet."),
             Block::SignedOut => format!("{name} is not signed in. Sign in under Settings, External agents."),
             Block::Headless => format!("{name} may not run when nobody is there to approve things."),
@@ -410,11 +428,16 @@ pub fn blocked(row: &EngineRow, guards: &Guards, place: &Place, headless: bool) 
     if !row.enabled {
         return Some(Block::Off);
     }
+    // `AGU-6`: an agent on a server has no folder and no sign-in of ours. It only has to answer.
+    let on_server = row.kind == "ag-ui";
     if row.found_path.is_none() {
-        return Some(Block::NotFound);
+        return Some(if on_server { Block::Unreachable } else { Block::NotFound });
     }
     if !ready(row) {
         return Some(Block::NotReady);
+    }
+    if on_server {
+        return (headless && !row.headless).then_some(Block::Headless);
     }
     if row.signed_in == Some(false) && row.payment != "api-key" {
         return Some(Block::SignedOut);
@@ -631,7 +654,7 @@ pub fn candidates(db: &Db) -> Vec<Offered> {
 pub fn preview_prompt(candidates: &[Offered], request: &str) -> String {
     let blocks = candidates
         .iter()
-        .map(|o| render_block(&o.row.display_name, o.mode, &o.rules))
+        .map(|o| render_block_for(&o.row, o.mode, &o.rules))
         .collect::<Vec<_>>()
         .join("\n\n");
     format!(
@@ -969,6 +992,59 @@ mod tests {
         // The words name the agent and say what to do.
         assert!(Block::NotCode.message("Claude Code").contains("only works in code projects"));
         assert!(Block::ChatOff.message("Claude Code").contains("turned external agents off"));
+    }
+
+    /// `AGU-6`: an agent on a server has no folder to need and no sign-in of ours; it only has to answer.
+    #[test]
+    fn an_agent_on_a_server_is_offered_in_a_chat_with_no_folder_and_says_when_it_did_not_answer() {
+        let db = Db::open_in_memory().unwrap();
+        let mut row = engine(&db, "ag-ui:custom-1", "ag-ui", "Research server");
+        row.signed_in = Some(false);
+        let g = Guards::resolve(&row.guards_json, &row.kind);
+        assert!(!g.code_projects_only, "nothing about a folder");
+        let none = Place::of(&db, &chat(&db, None, "confirm"));
+        assert_eq!(blocked(&row, &g, &none, false), None, "no folder is fine");
+        assert_eq!(blocked(&row, &g, &Place::of(&db, &chat(&db, None, "read-only")), false), None);
+        // The same chat still turns an agent that works in a folder away.
+        let acp = engine(&db, "acp:opencode", "acp", "OpenCode");
+        let ag = Guards::resolve(&acp.guards_json, &acp.kind);
+        assert_eq!(blocked(&acp, &ag, &none, false), Some(Block::NoFolder));
+        // Nobody is there: only when the user allowed it.
+        assert_eq!(blocked(&row, &g, &none, true), Some(Block::Headless));
+        // It did not answer the last time.
+        row.found_path = None;
+        assert_eq!(blocked(&row, &g, &none, false), Some(Block::Unreachable));
+        assert_eq!(Block::Unreachable.short(), "Couldn't reach it");
+        assert_eq!(Block::Unreachable.message("Research server"), "I couldn't reach Research server the last time I looked.");
+        row.enabled = false;
+        assert_eq!(blocked(&row, &g, &none, false), Some(Block::Off), "off comes first, as for every agent");
+    }
+
+    #[test]
+    fn an_agent_on_a_server_starts_with_no_rules_and_is_only_used_on_request() {
+        let db = Db::open_in_memory().unwrap();
+        let row = engine(&db, "ag-ui:custom-1", "ag-ui", "Research server");
+        ensure_seeded(&db, &row).unwrap();
+        assert!(db.list_engine_rules("ag-ui:custom-1").unwrap().is_empty());
+        assert_eq!(db.get_engine("ag-ui:custom-1").unwrap().unwrap().use_mode, "on_request");
+        assert_eq!(default_mode("ag-ui"), UseMode::OnRequest);
+    }
+
+    /// `AGU-5`: the lead reads where the agent is, not a folder; every other agent keeps its words.
+    #[test]
+    fn the_block_for_a_server_agent_names_its_host_and_not_the_folder() {
+        let db = Db::open_in_memory().unwrap();
+        let mut row = engine(&db, "ag-ui:custom-1", "ag-ui", "Research server");
+        row.url = Some("https://agents.example.com:8443/run".into());
+        let block = render_block_for(&row, UseMode::OnRequest, &[]);
+        assert_eq!(
+            block,
+            "Research server: an agent on a server (agents.example.com). It cannot see the user's files or this conversation, so put everything it needs into the task. Mode: the user asked for this one by name in this message, so the task goes to it."
+        );
+        assert!(!block.contains("folder"));
+        assert!(!block.contains("8443"), "no port, no path");
+        let cc = engine(&db, "claude-code", "claude-code", "Claude Code");
+        assert_eq!(render_block_for(&cc, UseMode::Suggest, &[]), render_block("Claude Code", UseMode::Suggest, &[]));
     }
 
     #[test]

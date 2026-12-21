@@ -93,6 +93,7 @@ impl EngineKind {
             EngineKind::ClaudeCode => "claude-code",
             EngineKind::Codex => "codex",
             EngineKind::Acp => "acp",
+            EngineKind::AgUi => "ag-ui",
         }
     }
 
@@ -101,6 +102,7 @@ impl EngineKind {
             "claude-code" => Some(EngineKind::ClaudeCode),
             "codex" => Some(EngineKind::Codex),
             "acp" => Some(EngineKind::Acp),
+            "ag-ui" => Some(EngineKind::AgUi),
             _ => None,
         }
     }

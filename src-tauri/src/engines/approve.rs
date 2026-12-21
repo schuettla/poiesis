@@ -14,7 +14,9 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::agent::decide::toolgate;
+use crate::agent::fleet::{Answer, RunHandle};
 use crate::agent::run::AgentEventSink;
+use crate::agent::{AgentEvent, QuestionOption};
 use crate::db::Db;
 use crate::permissions::{Decision, PermissionManager, PermissionRequest, Trust};
 use crate::runtime::proxy::CancelFlag;
@@ -22,6 +24,15 @@ use crate::runtime::proxy::CancelFlag;
 /// How long a question waits for a person. After that it is a no, so a run whose
 /// user walked away does not hold its slot until the wall clock ends it.
 pub const ASK_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// `ASK-1`: how long a question waits from now, and when that ends in
+/// milliseconds since 1970. `until_ms` can only shorten the wait.
+pub fn wait_for(until_ms: Option<i64>) -> (Duration, i64) {
+    let now = crate::db::now_ms();
+    let most = ASK_TIMEOUT.as_millis() as i64;
+    let ms = until_ms.map(|u| (u - now).clamp(0, most)).unwrap_or(most);
+    (Duration::from_millis(ms as u64), now + ms)
+}
 
 /// The longest diff or command shown on the panel.
 const SHOW_MAX: usize = 6000;
@@ -238,9 +249,10 @@ impl<'a> Port<'a> {
 
     /// Decide one request. `gone` is set when the question is no longer wanted
     /// (the agent hung up, or the run was stopped): the panel entry is withdrawn.
-    pub async fn decide(&self, tool: &str, input: &Value, gone: &CancelFlag, stop: &CancelFlag) -> Verdict {
+    /// `until_ms` (`ASK-1`) ends the wait earlier than `ASK_TIMEOUT`; `None` keeps it.
+    pub async fn decide(&self, tool: &str, input: &Value, gone: &CancelFlag, stop: &CancelFlag, until_ms: Option<i64>) -> Verdict {
         self.asked.fetch_add(1, Ordering::Relaxed);
-        let verdict = self.decide_inner(tool, input, gone, stop).await;
+        let verdict = self.decide_inner(tool, input, gone, stop, until_ms).await;
         match verdict {
             Verdict::Allow => self.allowed.fetch_add(1, Ordering::Relaxed),
             Verdict::Deny(_) => self.denied.fetch_add(1, Ordering::Relaxed),
@@ -248,7 +260,7 @@ impl<'a> Port<'a> {
         verdict
     }
 
-    async fn decide_inner(&self, tool: &str, input: &Value, gone: &CancelFlag, stop: &CancelFlag) -> Verdict {
+    async fn decide_inner(&self, tool: &str, input: &Value, gone: &CancelFlag, stop: &CancelFlag, until_ms: Option<i64>) -> Verdict {
         let kind = kind_of(tool);
         // Looking is allowed at every level. A read that needs asking about is
         // one outside the folder, and that goes through the checks below.
@@ -293,6 +305,7 @@ impl<'a> Port<'a> {
             }
             None => None,
         };
+        let (wait, expires_at_ms) = wait_for(until_ms);
         self.sink.send_permission(
             PermissionRequest::engine_ask(
                 id.clone(),
@@ -304,13 +317,14 @@ impl<'a> Port<'a> {
                 diff,
             )
             .with_reason(scoped.as_ref().map(|s| s.flag.line()))
-            .with_reason_hover(scoped.as_ref().map(|s| s.flag.hover())),
+            .with_reason_hover(scoped.as_ref().map(|s| s.flag.hover()))
+            .with_expiry(Some(expires_at_ms)),
         );
 
         let answer = tokio::select! {
             d = rx => d.ok(),
             _ = until(gone, stop) => None,
-            _ = tokio::time::sleep(ASK_TIMEOUT) => None,
+            _ = tokio::time::sleep(wait) => None,
         };
         match answer {
             Some(Decision::Once) => Verdict::Allow,
@@ -335,6 +349,57 @@ impl<'a> Port<'a> {
     }
 }
 
+/// How a question put on the panel ended (`ASK-3`).
+pub enum Asked {
+    Answer(Answer),
+    /// The run itself dropped the question.
+    Withdrawn,
+    /// Nobody answered in time, or Stop: its card has been taken off.
+    NoAnswer,
+}
+
+/// Put one question to the person and wait for the answer, for as long as
+/// `until_ms` and `ASK_TIMEOUT` allow. The card says when the waiting ends.
+#[allow(clippy::too_many_arguments)]
+pub async fn ask_question(
+    sink: &AgentEventSink,
+    run: &RunHandle,
+    id: &str,
+    question: String,
+    options: Vec<QuestionOption>,
+    multi: bool,
+    until_ms: Option<i64>,
+    gone: &CancelFlag,
+    stop: &CancelFlag,
+) -> Asked {
+    let (wait, end) = wait_for(until_ms);
+    let waiting = run.ask(id);
+    sink.emit(AgentEvent::Question {
+        run_id: run.id.clone(),
+        id: id.to_string(),
+        question,
+        options,
+        multi,
+        title: None,
+        check: None,
+        expires_at_ms: Some(end),
+    });
+    let outcome = tokio::select! {
+        a = waiting => Some(a.ok()),
+        _ = until(gone, stop) => None,
+        _ = tokio::time::sleep(wait) => None,
+    };
+    match outcome {
+        Some(Some(answer)) => Asked::Answer(answer),
+        Some(None) => Asked::Withdrawn,
+        None => {
+            run.drop_question(id);
+            sink.emit(AgentEvent::QuestionGone { id: id.to_string() });
+            Asked::NoAnswer
+        }
+    }
+}
+
 /// Resolves when either flag is set.
 pub(super) async fn until(a: &CancelFlag, b: &CancelFlag) {
     while !a.is_cancelled() && !b.is_cancelled() {
@@ -346,6 +411,19 @@ pub(super) async fn until(a: &CancelFlag, b: &CancelFlag) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_question_waits_at_most_ten_minutes_and_a_nearer_end_shortens_it() {
+        let now = crate::db::now_ms();
+        let (wait, end) = wait_for(None);
+        assert_eq!(wait, ASK_TIMEOUT);
+        assert!((end - now - 600_000).abs() < 2_000);
+        let (wait, end) = wait_for(Some(now + 1_500));
+        assert!(wait > Duration::from_millis(1_000) && wait <= Duration::from_millis(1_500), "{wait:?}");
+        assert!((end - now - 1_500).abs() < 500);
+        assert_eq!(wait_for(Some(now - 5)).0, Duration::ZERO, "an end in the past is no wait");
+        assert_eq!(wait_for(Some(now + 86_400_000)).0, ASK_TIMEOUT, "a later end never lengthens it");
+    }
 
     #[test]
     fn tools_are_sorted_by_what_they_do() {

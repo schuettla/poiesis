@@ -1,0 +1,22 @@
+data: {"type":"RUN_STARTED","threadId":"THREADID","runId":"RUNID"}
+
+data: {"type":"SUBAGENT_STARTED","subagentRunId":"s1","name":"Researcher"}
+
+data: {"type":"TEXT_MESSAGE_START","messageId":"sm1","role":"assistant","subagentRunId":"s1"}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"sm1","delta":"inner words","subagentRunId":"s1"}
+
+data: {"type":"REASONING_MESSAGE_CONTENT","messageId":"sr1","delta":"inner thoughts","subagentRunId":"s1"}
+
+data: {"type":"SUBAGENT_FINISHED","subagentRunId":"s1"}
+
+data: {"type":"SUBAGENT_STARTED","subagentRunId":"s2","name":"Writer"}
+
+data: {"type":"SUBAGENT_ERROR","subagentRunId":"s2","message":"it broke"}
+
+data: {"type":"TEXT_MESSAGE_START","messageId":"m1","role":"assistant"}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"outer words"}
+
+data: {"type":"RUN_FINISHED","threadId":"THREADID","runId":"RUNID"}
+

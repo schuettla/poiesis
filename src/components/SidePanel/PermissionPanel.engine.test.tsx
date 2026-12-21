@@ -90,6 +90,47 @@ describe("an agent app asks to run something", () => {
   });
 });
 
+describe("an agent on a server asks (ASK-UI-1)", () => {
+  const ask = (over: Partial<PermissionRequest> = {}): PermissionRequest => ({
+    id: "perm_s1",
+    summary: "Research wants to run: search",
+    path: "C:\\work\\app",
+    mode: "read-write",
+    in_folder: false,
+    capability: "engine",
+    engine: "Research",
+    tool: "search",
+    ...over,
+  });
+  const showServer = (r: PermissionRequest) => {
+    useAppStore.setState({
+      pendingPermissions: [r],
+      resolvePermission,
+      engines: [{ id: "ag-ui:custom-1", kind: "ag-ui", name: "Research" }],
+    } as never);
+    act(() => root.render(<PermissionPanel />));
+  };
+  const at = (h: number, m: number) => new Date(2030, 0, 15, h, m).getTime();
+
+  it("ends the line with when I stop waiting, and does not say it runs in a folder", () => {
+    showServer(ask({ expires_at_ms: new Date().setHours(14, 32, 0, 0) }));
+    const line = container.querySelector(".permission-where")?.textContent;
+    expect(line).toBe("It runs on its own server, not on this computer. · I'll stop waiting at 14:32");
+    expect(container.textContent).not.toContain("outside my sandbox");
+  });
+
+  it("has no waiting words when the request has no end", () => {
+    showServer(ask());
+    expect(container.textContent).not.toContain("stop waiting");
+  });
+
+  it("an agent app on this computer keeps its words, and gains the line only with an end", () => {
+    show({ ...ask({ engine: "Claude Code" }), expires_at_ms: at(9, 5) });
+    expect(container.textContent).toContain("It runs outside my sandbox, in C:\\work\\app");
+    expect(container.textContent).toContain("I'll stop waiting at ");
+  });
+});
+
 describe("the handover card", () => {
   const card = (over: Partial<PermissionRequest> = {}): PermissionRequest => ({
     id: "perm_h1",

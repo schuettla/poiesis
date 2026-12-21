@@ -1,0 +1,8 @@
+data: {"type":"RUN_STARTED","threadId":"THREADID","runId":"RUNID"}
+
+data: {"type":"TEXT_MESSAGE_START","messageId":"m9"}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m9","delta":"all done"}
+
+data: {"type":"RUN_FINISHED","threadId":"THREADID","runId":"RUNID"}
+

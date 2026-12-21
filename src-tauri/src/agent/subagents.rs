@@ -768,7 +768,7 @@ pub fn delegate_spec(db: &Db, offered: &[Offered], asked: Option<&str>) -> serde
     description.push_str(
         &offered
             .iter()
-            .map(|o| rules::render_block(&o.row.display_name, o.mode, &o.rules))
+            .map(|o| rules::render_block_for(&o.row, o.mode, &o.rules))
             .collect::<Vec<_>>()
             .join("\n\n"),
     );
@@ -1056,7 +1056,10 @@ pub async fn act_on_prematch(cx: &EarlyCtx<'_>, offered: &[Offered], verdict: &c
 /// The badge the Fleet row shows for an agent-app child.
 fn badge(pick: &EnginePick) -> EngineBadge {
     let row = &pick.offered.row;
-    let paid_by = if row.payment == "api-key" {
+    let paid_by = if row.kind == "ag-ui" {
+        // The server pays for its own model: not the person's plan.
+        Some("own".to_string())
+    } else if row.payment == "api-key" {
         Some("api-key".to_string())
     } else {
         row.paid_by.clone().or_else(|| Some("plan".to_string()))
@@ -2398,6 +2401,24 @@ mod tests {
         assert!(out.contains("> It made: secrets.txt"), "{out}");
         assert!(!out.contains("<<<POIESIS_") && !out.contains("POIESIS_TASK>>>"), "{out}");
         assert_eq!(escape_frame("Agents are great.\nAgent smith (not a number)"), "Agents are great.\nAgent smith (not a number)");
+    }
+
+    /// `AGU-UI-3`: a job on a server is paid by its server, never by the person's plan.
+    #[test]
+    fn a_server_agents_job_is_not_shown_as_on_the_persons_plan() {
+        let pick = |kind: &str| EnginePick {
+            offered: Offered {
+                row: crate::db::engines::EngineRow::new("x:1", kind, "X"),
+                rules: Vec::new(),
+                guards: rules::Guards::resolve("{}", kind),
+                mode: rules::UseMode::OnRequest,
+            },
+            label: "asked".into(),
+            rule: None,
+            matched: None,
+        };
+        assert_eq!(badge(&pick("ag-ui")).paid_by.as_deref(), Some("own"));
+        assert_eq!(badge(&pick("claude-code")).paid_by.as_deref(), Some("plan"));
     }
 
     fn tasks(json: serde_json::Value) -> Vec<TaskSpec> {

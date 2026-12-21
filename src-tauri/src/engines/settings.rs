@@ -33,6 +33,8 @@ pub struct EnginePatch {
     pub display_name: Option<String>,
     /// Custom agents only: the arguments that start the protocol.
     pub args: Option<Vec<String>>,
+    /// `AGU-2`: the address of an agent on a server.
+    pub url: Option<String>,
 }
 
 const MAX_ARGS: usize = 32;
@@ -239,9 +241,18 @@ pub fn apply_patch(row: &mut EngineRow, patch: &EnginePatch, entry: Option<&Cata
             row.args_json = serde_json::to_string(&validate_args(a)?).unwrap_or_else(|_| "[]".into());
         }
     }
+    if let Some(u) = &patch.url {
+        if row.kind != "ag-ui" {
+            return Err("Only an agent on a server has an address.".into());
+        }
+        row.url = Some(super::agui::check_url(u)?);
+    }
     if let Some(on) = patch.enabled {
         // Last, so a patch that also sets `program` is judged on the new path.
-        if on && row.found_path.is_none() && row.program.is_none() {
+        if on && row.kind == "ag-ui" && row.found_path.is_none() {
+            return Err("I couldn't reach it the last time I looked. Check the address, then Check again.".into());
+        }
+        if on && row.kind != "ag-ui" && row.found_path.is_none() && row.program.is_none() {
             return Err("I can't find it on this computer yet.".into());
         }
         row.enabled = on;
@@ -260,6 +271,26 @@ mod tests {
 
     fn strs(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// `AGU-2`: the address is checked on every change, and only a server agent has one.
+    #[test]
+    fn an_address_is_checked_and_belongs_to_a_server_agent_only() {
+        let url = |u: &str| EnginePatch { url: Some(u.into()), ..Default::default() };
+        let mut server = EngineRow::new("ag-ui:custom-1", "ag-ui", "Research server");
+        apply_patch(&mut server, &url("https://agents.example/run"), None).unwrap();
+        assert_eq!(server.url.as_deref(), Some("https://agents.example/run"));
+        assert!(apply_patch(&mut server, &url("http://agents.example/run"), None).is_err(), "plain http only to this computer");
+        assert!(apply_patch(&mut server, &url("https://u:p@agents.example/run"), None).is_err());
+        assert_eq!(server.url.as_deref(), Some("https://agents.example/run"), "a refused address changes nothing");
+        // It cannot be switched on before it has answered once.
+        let on = EnginePatch { enabled: Some(true), ..Default::default() };
+        assert!(apply_patch(&mut server, &on, None).unwrap_err().contains("couldn't reach it"));
+        server.found_path = server.url.clone();
+        apply_patch(&mut server, &on, None).unwrap();
+        assert!(server.enabled);
+        let mut program = row("claude-code");
+        assert!(apply_patch(&mut program, &url("https://agents.example/run"), catalog::find("claude-code")).is_err());
     }
 
     #[test]

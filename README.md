@@ -45,6 +45,10 @@ cloud key if you want a hosted model too. Free, under the MIT license.
 - **It does real work.** Files and folders, code and tests, web search, a
   [browser with a password Vault](#the-browser-and-the-vault), mail, connected
   apps and [your own MCP servers](#your-own-mcp-servers-settings--apps--mcp-servers).
+- **It can work in your other apps.** An experiment lets it [use the apps on
+  your desktop](#using-your-desktop-apps-experiment) in the background, and
+  [you can just say what you want](#voice-control-experiment) from any app or
+  from your phone.
 - **A whole team if you need one.** Helper agents, [personas and teams](#personas-and-teams-settings--personas--teams),
   and handover to [Claude Code, Codex and OpenCode](#handing-work-to-agent-apps-you-already-have).
 - **It asks before it matters.** By default it asks before it changes a file,
@@ -534,6 +538,60 @@ hearing, Kokoro and Piper voices for speaking, Silero for knowing when you've
 stopped) — no cloud model is needed. Download the hearing in **Settings →
 Runtime → Hearing**; pick voices and everything else in **Settings → Voice**. A spoken turn is an ordinary agent turn, marked as spoken.
 
+To talk to it while you work in *another* app, see
+[Voice control](#voice-control-experiment).
+
+### Voice control (experiment)
+Press a shortcut in any app, say what you want, and Poiesis does it in that app.
+It is an experiment, off until you switch on **Voice control** in **Settings →
+Experiments**. It needs the [desktop experiment](#using-your-desktop-apps-experiment)
+and the hearing (Settings → Runtime → Hearing).
+
+- **A bar over your apps.** **Ctrl+Alt+Space** (you can change it in Settings →
+  Voice) opens a small bar at the bottom of the screen with the microphone on.
+  The bar takes no focus, so the app you work in stays in front and keeps its
+  cursor. The same bar opens from the tray menu, the command palette and
+  `/control`. Close it and the microphone is off. The shortcut is taken from
+  other programs only while the experiment is on.
+- **Say it, and it happens.** Your words show in the bar while you speak. Poiesis
+  starts at your first short pause and works in the background with its own
+  cursor. What you say next goes into the work ("no, the one below"). Each
+  opening of the bar is a chat in your list.
+- **Instant commands.** Short commands such as "scroll down", "page up", "next
+  tab", "go back", "reload" and "undo" need no model and run at once. English
+  and German. A longer sentence goes to the model.
+- **Stop it any time.** Say "stop", press **Escape** twice, press the Stop
+  button, or press the shortcut again.
+- **Questions come up in the bar.** Poiesis still asks before it uses a new app
+  and before it sends, pays or deletes. A spoken "no" always counts. A spoken
+  "yes" counts only for starting an app or bringing a window forward. For a
+  send, a payment or a delete you click, because a video playing in the room
+  could say "yes".
+- **Show me how.** Ask where something is, and it draws a ring around the control
+  on your screen instead of clicking it.
+- **It knows what "this" means.** The window in front when you start to speak is
+  passed on as a hint ("this", "here", "it"). Its title is not.
+- **Which model.** Settings → Voice has a model for voice control, "Same as my
+  default" at first. It must be a Full tier model. A fast one that can see works
+  best. A spoken answer is off until you tick **Say my answers out loud**.
+- **From your phone.** In Settings → Remote, a paired phone gets a switch **May
+  use the apps on this computer** (off at first, and a phone can't turn it on
+  itself). Then the companion app has a **Voice control** screen: you talk to the
+  phone, Poiesis works in the apps on your computer, and the phone shows a picture
+  of the window. A yes for an app lasts until you close the screen, and every yes
+  is a tap. On Windows it keeps the computer awake while you use it and refuses
+  when the computer is locked. If your own bar is open, the phone waits.
+- **Live, as an option.** On the Voice page you can pick **Live, with Gemini**
+  (needs an OpenRouter key with access to live models). A live model hears and sees all the time, does small things itself and
+  hands longer jobs to your chat model. Your voice and about one picture a second
+  of the window in front go to Google through OpenRouter, it costs by the minute,
+  and Poiesis asks before it switches on. If it fails, the bar listens on this
+  computer instead.
+- **Where the sound goes.** Hearing runs on your computer. The text, and what
+  Poiesis reads in a window, go to your chat model, which may be a cloud model.
+  The one exception is Live, after your yes. **Activity** records how long each
+  command took.
+
 ### The `/` menu
 A `/` button beside the `+` opens a menu of about 45 commands. `+` adds things
 to the message; `/` does things. Most are bindings to actions the app already
@@ -544,7 +602,7 @@ has, and the agent can use a few of them on itself, inside the autonomy ladder.
 | The turn | `/effort`, `/steps`, `/stop`, `/continue`, `/retry`, `/plan` (read-only until you approve), `/btw` (a side question that stays out of the conversation), `/goal` (keep working until a stated condition is met) |
 | The conversation | `/new`, `/rename`, `/fork`, `/export`, `/rewind` (conversation and files), `/compact`, `/context`, `/why` |
 | Memory and self | `/remember`, `/forget`, `/always`, `/reflect`, `/checkup`, `/skillify`, `/tidy`, `/self`, `/autonomy` |
-| Reach | `/tools`, `/apps`, `/connect`, `/external`, `/delegate`, `/agents`, `/schedule`, `/image`, `/video`, `/model` |
+| Reach | `/tools`, `/apps`, `/connect`, `/external`, `/delegate`, `/agents`, `/schedule`, `/image`, `/video`, `/model`, `/desktop` (let it use your desktop apps in this chat, experiment), `/control` (open the voice control bar, experiment) |
 | Who leads | `/lead` (alias `/persona`: Poiesis, a persona or a team, for the chat or one message), `/ask` (speak to one member of the team that leads the chat), `/style` |
 | Code | `/init`, `/review`, `/verify`, `/changes`, `/undo`, `/keep` |
 | Information | `/permissions`, `/usage`, `/activity`, `/help` |
@@ -682,6 +740,45 @@ The Vault is encrypted (AES-256-GCM) and its key is in your system's credential
 store. There is no extra unlock: anyone who uses your computer account can open
 it through Poiesis.
 
+### Using your desktop apps (experiment)
+In a chat where you allow it, Poiesis can look at the window of an app on your
+desktop (Notepad, Explorer, Word, Settings) and click, drag, type and press keys
+in it. It is an experiment, off until you switch on **Use apps on your desktop**
+in **Settings → Experiments**. The card downloads the driver for you (about 33 MB
+on Windows, not part of the installer).
+
+- **Your mouse stays yours.** Poiesis works in the background. A cursor named
+  *Poiesis* shows where it acts. It brings a window to the front only after you
+  say yes.
+- **A switch for each chat.** `/desktop on`, the **Desktop** chip under the
+  composer, or the session menu. If a task needs an app and the switch is off,
+  Poiesis asks "Let me use your desktop in this chat?" once. A no is final for
+  that run.
+- **It asks about each app.** The first time in a chat: **In this chat**,
+  **Always for this app** or **No**. It asks again before it brings a window
+  forward, before a click on something like Send, Post or Pay, before a Delete
+  key outside a text field, and before Enter in a chat app such as Teams or
+  Slack. The check reads the control and the window, not a model.
+- **Where it never goes.** Not into Poiesis itself, a password manager or a
+  terminal, and never into a password field it can see. It acts in one app's
+  window, never on the whole screen.
+- **Seeing or reading.** A model that can see gets a picture of the window. A
+  model that can't reads the list of the window's controls. What a window shows is
+  treated as text from outside, like a web page.
+- **You can watch.** The Workbench gets a **Desktop** tab with the window as it
+  was last seen, the steps so far and a **Stop** button. The chat shows one line
+  for each action, and the living mark shows a short arc while Poiesis works in
+  an app.
+- **Always-allowed apps** are listed in Settings, next to the allowed sites, as
+  "app on your desktop", and you can remove them there.
+- **Pictures stay on this computer** unless your chat model is a cloud model.
+  The driver is [Cua Driver](https://github.com/trycua/cua) 0.73.7 (MIT), pinned
+  by its hash. Its usage reports and update checks are switched off.
+- **Systems.** Windows, macOS on Apple Silicon (allow Poiesis under Accessibility
+  and Screen Recording) and Linux on X11 or through XWayland.
+
+To drive it by voice, see [Voice control](#voice-control-experiment).
+
 ### Agent Skills (Settings → Skills)
 Step-by-step procedures the agent reads before doing work it covers — a folder
 with a `SKILL.md`, in the open [agentskills.io](https://agentskills.io) format,
@@ -797,6 +894,11 @@ second and stops any remote turn.
   finds the computer through iroh's free relay service, which sees your IP
   address and never your messages. The app shows live state only while it is
   open; it gets no push notifications. The app is not on the Play Store yet.
+- **Voice control from the phone (experiment).** With the voice control
+  experiment on, a phone you allow in this tab (**May use the apps on this
+  computer**, off at first) gets a **Voice control** screen. You talk to the
+  phone, Poiesis works in the apps on your computer, and the phone shows a picture
+  of the window. See [Voice control](#voice-control-experiment).
 - **The Telegram bot.** Make a bot with BotFather (`/newbot`), paste its token in
   Settings → Remote and press **Connect**, then **Pair an account** and send the
   code to the bot. Write to it as you would in the app. It shows "typing" while
@@ -937,6 +1039,16 @@ protocol — is written up in [docs/AGENT_HARNESS.md](docs/AGENT_HARNESS.md).
   first visit to a new domain asks. A step that sends, buys or deletes asks too. **Mail** connects your account directly over
   IMAP/SMTP with credentials in the OS credential store; there is no hosted
   relay, and sending always asks.
+- **Desktop control is an experiment, off by default, and per chat.** Poiesis
+  works in one app's window at a time, asks before it uses each app, and refuses
+  Poiesis itself, password managers and terminals. A send, a payment or a delete
+  always asks, and a spoken "yes" never answers those. A window's contents are
+  treated as text from outside. The driver's usage reports and update checks are
+  switched off.
+- **Voice control keeps the microphone open only while its bar (or the phone
+  screen) is on screen**, and the bar always shows that it is on. Hearing runs on
+  your computer. Only the optional Live mode sends sound to a cloud service, after
+  your yes.
 - File access is **deny-by-default**: you whitelist folders per-chat or permanently,
   Read-Only / Ask-first / Full, with path-traversal + symlink-escape protection.
   Anything that destroys bytes is snapshotted first and restorable from the
@@ -999,9 +1111,13 @@ poiesis/
 │       │                     #   tools Poiesis serves to them, Try it, run
 │       ├── connectors/       # Composio Connect / Project transports
 │       ├── experiments.rs    # the Experiments registry (+ experiments_report.rs)
+│       ├── voice_control/    # voice control: the bar (bar.rs), stop and yes/no words,
+│       │                     #   instant commands, the phone's side (phone.rs),
+│       │                     #   keeping the computer awake, Live (live_tools.rs)
 │       ├── agent/            # the loop (run.rs) + toolsets (filesystem, websearch,
 │       │                     #   codeexec, artifacts, imagegen, present, recall,
 │       │                     #   memory_skill, retrieval, mail, browser, screen,
+│       │                     #   desktop (apps on your desktop, guards and consent),
 │       │                     #   skillpack, subagents, classify), connector_gate +
 │       │                     #   app_calls (connected apps), commands (the `/`
 │       │                     #   menu's harness and ask_user tools), goal, rewind,

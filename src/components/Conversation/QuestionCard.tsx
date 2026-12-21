@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PendingQuestion } from "../../lib/types";
 import { useAppStore } from "../../lib/store";
+import { planWhen } from "../../lib/engines";
 import RunText from "./RunText";
 import "./QuestionCard.css";
 
@@ -74,6 +75,10 @@ export default function QuestionCard({ q }: { q: PendingQuestion }) {
       <div className="question-card-text">
         <RunText text={q.question} />
       </div>
+      {/* `ASK-UI-1`: a server agent's question has an end. The line is there from the start. */}
+      {q.expiresAtMs !== undefined && (
+        <p className="question-card-until">I'll stop waiting at {planWhen(q.expiresAtMs)}.</p>
+      )}
       <div className="question-card-options">
         {q.options.map((o, i) => {
           const on = picked.includes(o.label);

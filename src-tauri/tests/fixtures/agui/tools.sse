@@ -1,0 +1,18 @@
+data: {"type":"RUN_STARTED","threadId":"THREADID","runId":"RUNID"}
+
+data: {"type":"TOOL_CALL_START","toolCallId":"t1","toolCallName":"search"}
+
+data: {"type":"TOOL_CALL_ARGS","toolCallId":"t1","delta":"{}"}
+
+data: {"type":"TOOL_CALL_END","toolCallId":"t1"}
+
+data: {"type":"TOOL_CALL_RESULT","messageId":"r1","toolCallId":"t1","content":[{"type":"text","text":"three hits"}]}
+
+data: {"type":"TOOL_CALL_START","toolCallId":"t2","toolCallName":"fetch"}
+
+data: {"type":"TOOL_CALL_ARGS","toolCallId":"t2","delta":"{}"}
+
+data: {"type":"TOOL_CALL_END","toolCallId":"t2"}
+
+data: {"type":"RUN_FINISHED","threadId":"THREADID","runId":"RUNID"}
+

@@ -15,6 +15,9 @@ const setEngineKey = vi.fn();
 const detectEngines = vi.fn();
 const listEngineModels = vi.fn();
 const markEnginesSeen = vi.fn();
+const addAgUiEngine = vi.fn();
+const probeEngine = vi.fn();
+const clearEngineKey = vi.fn();
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("../lib/api", async (importOriginal) => ({
@@ -25,6 +28,9 @@ vi.mock("../lib/api", async (importOriginal) => ({
   detectEngines: (...a: unknown[]) => detectEngines(...a),
   listEngineModels: (...a: unknown[]) => listEngineModels(...a),
   markEnginesSeen: (...a: unknown[]) => markEnginesSeen(...a),
+  addAgUiEngine: (...a: unknown[]) => addAgUiEngine(...a),
+  probeEngine: (...a: unknown[]) => probeEngine(...a),
+  clearEngineKey: (...a: unknown[]) => clearEngineKey(...a),
   getSetting: () => Promise.resolve(null),
   setSetting: () => Promise.resolve(),
 }));
@@ -61,6 +67,7 @@ const engine = (over: Partial<EngineInfo> = {}): EngineInfo => ({
   env: {},
   args: [],
   has_key: false,
+  url: null,
   supports_api_key: true,
   can_pick_model: true,
   install_url: "https://example.test/install",
@@ -94,7 +101,8 @@ const switchFor = (name: string) =>
   container.querySelector<HTMLInputElement>(`input[aria-label="Let me use ${name}"]`)!;
 
 beforeEach(() => {
-  for (const m of [updateEngineSettings, setEngineKey, detectEngines, listEngineModels, markEnginesSeen]) m.mockReset();
+  for (const m of [updateEngineSettings, setEngineKey, detectEngines, listEngineModels, markEnginesSeen, addAgUiEngine, probeEngine, clearEngineKey]) m.mockReset();
+  probeEngine.mockResolvedValue([]);
   listEngineModels.mockResolvedValue([]);
   markEnginesSeen.mockResolvedValue(undefined);
   container = document.createElement("div");
@@ -317,5 +325,182 @@ describe("External agents", () => {
     expect(updateEngineSettings).toHaveBeenCalledWith("claude-code", { payment: "api-key" });
     // Nothing on the page holds the key afterwards.
     expect(container.innerHTML).not.toContain("sk-test-123");
+  });
+});
+
+/** `AGU-UI-1` to `AGU-UI-3`: an agent on a server. */
+describe("External agents: agents on a server", () => {
+  const server = (over: Partial<EngineInfo> = {}) =>
+    engine({
+      id: "ag-ui:custom-1",
+      kind: "ag-ui",
+      name: "Research",
+      builtin: false,
+      program: null,
+      found_path: null,
+      version: null,
+      signed_in: null,
+      paid_by: null,
+      url: "https://agents.example.com/research",
+      supports_api_key: false,
+      can_pick_model: false,
+      install_url: null,
+      ...over,
+    });
+  const open = async (list: EngineInfo[], focus: string) => {
+    detectEngines.mockResolvedValue(list);
+    act(() => {
+      useAppStore.setState({ engines: list, engineFocus: focus } as never);
+      root.render(<Engines />);
+    });
+    await settle();
+  };
+  const press = (label: string) => act(async () => Array.from(container.querySelectorAll("button")).find((b) => b.textContent === label)!.click());
+  const type = (el: HTMLInputElement, value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const headings = () => Array.from(container.querySelectorAll("h2")).map((h) => h.textContent);
+
+  it("lists it under On a server, between Installed and Not found, with its words", async () => {
+    show([
+      engine(),
+      server({ has_key: true }),
+      engine({ id: "acp:kimi", kind: "acp", name: "Kimi Code", found: false, found_path: null, version: null, signed_in: null, paid_by: null }),
+    ]);
+    await settle();
+    expect(headings().slice(0, 3)).toEqual(["Installed", "On a server", "Not found"]);
+    expect(text()).toContain("agents.example.com · answers · with your token");
+    const section = container.querySelectorAll(".engines-list")[1];
+    expect(section.textContent).toContain("Research");
+    expect(section.textContent).not.toContain("Claude Code");
+  });
+
+  it("has no section when there is no such agent", async () => {
+    show([engine()]);
+    await settle();
+    expect(headings()).not.toContain("On a server");
+  });
+
+  it("an agent that does not answer says why, and cannot be turned on", async () => {
+    show([server({ found: false, last_error: "The server said no (401)." })]);
+    await settle();
+    expect(text()).toContain("The server said no (401).");
+    expect(container.querySelector(".engines-row.missing")).toBeNull();
+    const sw = switchFor("Research");
+    expect(sw.disabled).toBe(true);
+    expect(sw.closest("label")?.getAttribute("title")).toBe("I can't reach it. Check the address.");
+  });
+
+  it("the form: two buttons, one form at a time, Add and check waits for a name and an address", async () => {
+    addAgUiEngine.mockResolvedValue([engine(), server()]);
+    show([engine()]);
+    await settle();
+    await press("+ Add an agent on a server (AG-UI)…");
+    expect(text()).toContain("Add an agent on a server");
+    expect(text()).toContain("it can't see your files");
+    expect(text()).not.toContain("+ Add another agent (ACP)…");
+    const add = () => Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Add and check")!;
+    expect(add().disabled).toBe(true);
+    const [name, address, token] = Array.from(container.querySelectorAll<HTMLInputElement>(".engines-addcard input"));
+    expect(address.placeholder).toBe("https://agents.example.com/research");
+    expect(token.type).toBe("password");
+    await type(name, "Research");
+    expect(add().disabled).toBe(true);
+    await type(address, "https://agents.example.com/research");
+    await type(token, "tok-123");
+    expect(add().disabled).toBe(false);
+    await act(async () => add().click());
+    expect(addAgUiEngine).toHaveBeenCalledWith("Research", "https://agents.example.com/research", "tok-123");
+    // Closed, and the new row is open.
+    expect(container.querySelector(".engines-addcard")).toBeNull();
+    expect(container.querySelector("#engine-body-ag-ui\\:custom-1")).not.toBeNull();
+  });
+
+  it("shows the refusal of the form and keeps what was typed", async () => {
+    addAgUiEngine.mockRejectedValue(new Error("That address is not safe to use."));
+    show([engine()]);
+    await settle();
+    await press("+ Add an agent on a server (AG-UI)…");
+    const [name, address] = Array.from(container.querySelectorAll<HTMLInputElement>(".engines-addcard input"));
+    await type(name, "Research");
+    await type(address, "http://x");
+    await press("Add and check");
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("That address is not safe to use.");
+    expect(container.querySelector<HTMLInputElement>(".engines-addcard input")!.value).toBe("Research");
+  });
+
+  it("its row has an address and a token, and no program, version or billing", async () => {
+    await open([server()], "ag-ui:custom-1");
+    const body = container.querySelector("#engine-body-ag-ui\\:custom-1")!.textContent!;
+    expect(body).toContain("Address");
+    expect(body).toContain("https://agents.example.com/research");
+    expect(body).toContain("Token");
+    expect(body).toContain("Check again");
+    expect(body).toContain("Try it");
+    expect(body).not.toContain("Program");
+    expect(body).not.toContain("Version");
+    expect(body).not.toContain("Billing");
+    expect(body).not.toContain("Most it may do");
+    expect(body).not.toContain("Model");
+  });
+
+  it("the address is changed through the same settings call", async () => {
+    updateEngineSettings.mockResolvedValue([server({ url: "https://other.example.com/a" })]);
+    await open([server()], "ag-ui:custom-1");
+    await press("Change…");
+    const field = container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
+    expect(field.value).toBe("https://agents.example.com/research");
+    await type(field, "https://other.example.com/a");
+    await press("Save");
+    expect(updateEngineSettings).toHaveBeenCalledWith("ag-ui:custom-1", { url: "https://other.example.com/a" });
+  });
+
+  it("the token is write-only: Save sends it once, then looks again, and no value stays on the page", async () => {
+    setEngineKey.mockResolvedValue([server({ has_key: true })]);
+    await open([server()], "ag-ui:custom-1");
+    const field = container.querySelector<HTMLInputElement>('input[type=password][aria-label="Research token"]')!;
+    expect(field.value).toBe("");
+    const save = () => Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Save")!;
+    expect(save().disabled).toBe(true);
+    await type(field, "tok-secret-9");
+    await act(async () => save().click());
+    expect(setEngineKey).toHaveBeenCalledWith("ag-ui:custom-1", "tok-secret-9");
+    expect(probeEngine).toHaveBeenCalledWith("ag-ui:custom-1");
+    expect(container.innerHTML).not.toContain("tok-secret-9");
+  });
+
+  it("a saved token says so and can be removed", async () => {
+    clearEngineKey.mockResolvedValue([server({ has_key: false })]);
+    await open([server({ has_key: true })], "ag-ui:custom-1");
+    expect(text()).toContain("A token is saved.");
+    await press("Remove");
+    expect(clearEngineKey).toHaveBeenCalledWith("ag-ui:custom-1");
+  });
+
+  it("the switches for memory and connected apps say the data goes to its server, and send exactly that", async () => {
+    updateEngineSettings.mockResolvedValue([server({ memory_tools: true })]);
+    await open([server()], "ag-ui:custom-1");
+    const sw = (title: string) =>
+      Array.from(container.querySelectorAll<HTMLInputElement>("input[type=checkbox]")).find((c) =>
+        c.closest("label")?.textContent?.includes(title),
+      )!;
+    expect(sw("Let it use my memory").checked).toBe(false);
+    expect(sw("Let it use my memory").closest("label")?.textContent).toContain("goes to its server, which I don't control");
+    expect(sw("Let it use my connected apps").closest("label")?.textContent).toContain("goes to its server, which I don't control");
+    expect(text()).toContain("a no goes back to it as a no");
+    expect(text()).not.toContain("outside my sandbox");
+    await act(async () => sw("Let it use my memory").click());
+    expect(updateEngineSettings).toHaveBeenCalledWith("ag-ui:custom-1", { memory_tools: true });
+  });
+
+  it("Advanced has only Remove, and Remove asks first", async () => {
+    await open([server()], "ag-ui:custom-1");
+    const adv = container.querySelector("details.engines-advanced")!;
+    expect(adv.textContent).toContain("Remove this agent");
+    expect(adv.textContent).not.toContain("Extra arguments");
+    expect(adv.textContent).not.toContain("Environment");
+    expect(adv.textContent).not.toContain("Start arguments");
   });
 });

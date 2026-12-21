@@ -5315,6 +5315,7 @@ dependencies = [
  "imap",
  "imap-proto",
  "iroh",
+ "json-patch",
  "keyring",
  "lettre",
  "libc",

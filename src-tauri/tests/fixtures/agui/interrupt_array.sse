@@ -1,0 +1,4 @@
+data: {"type":"RUN_STARTED","threadId":"THREADID","runId":"RUNID"}
+
+data: {"type":"RUN_FINISHED","threadId":"THREADID","runId":"RUNID","outcome":{"type":"interrupt","interrupts":[{"id":"i1","reason":"input_required","message":"Pick some","responseSchema":{"type":"array"}}]}}
+

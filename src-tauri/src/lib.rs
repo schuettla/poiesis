@@ -631,6 +631,7 @@ pub fn run() {
             commands::engines::engines_probe_cmd,
             commands::engines::engines_update_cmd,
             commands::engines::engines_add_acp_cmd,
+            commands::engines::engines_add_agui_cmd,
             commands::engines::engines_remove_cmd,
             commands::engines::engines_set_key_cmd,
             commands::engines::engines_clear_key_cmd,

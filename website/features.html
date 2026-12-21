@@ -103,12 +103,14 @@
         <a href="#code">Code</a>
         <a href="#apps">Connected apps</a>
         <a href="#vault">Browser and Vault</a>
+        <a href="#desktop">Your desktop apps</a>
         <a href="#tools">Tools</a>
         <a href="#commands">Commands and skills</a>
         <span class="toc-t">Using it</span>
         <a href="#window">The window</a>
         <a href="#create">Images and interfaces</a>
         <a href="#voice">Voice</a>
+        <a href="#voice-control">Voice control</a>
         <a href="#phone">Phone and Telegram</a>
         <span class="toc-t">Under it</span>
         <a href="#models">Models and cost</a>
@@ -570,6 +572,36 @@ ways/        <span class="k">styles and rules</span></pre>
           </dl>
         </section>
 
+        <!-- ================= DESKTOP APPS ================= -->
+        <section class="doc" id="desktop" aria-labelledby="desktop-h">
+          <span class="eyebrow">Your things</span>
+          <h2 id="desktop-h">Your desktop apps <span class="badge">Experiment</span></h2>
+          <p class="prose">Poiesis can look at the window of an app on your desktop and click, drag, type and press keys in it. It works in the background, so your mouse and keyboard stay yours. Off until you switch it on in Settings, then Experiments.</p>
+          <div class="fig panel demo narrow" aria-label="Poiesis asks before it uses an app">
+            <div class="sec">
+              <div class="cap">The first time, for each app</div>
+              <div class="said">I&rsquo;d like to use Notepad: look at its window, and click and type in it.<small>A cursor named Poiesis shows where I act.</small></div>
+              <div class="cta" style="margin: 10px 0 0; gap: 8px">
+                <button class="btn btn-primary btn-sm" type="button">In this chat</button>
+                <button class="btn btn-secondary btn-sm" type="button">Always for Notepad</button>
+                <button class="btn btn-secondary btn-sm" type="button">No</button>
+              </div>
+            </div>
+          </div>
+          <dl class="specs">
+            <div><dt>Your mouse stays yours</dt><dd>Poiesis acts in the background with its own cursor. It brings a window to the front only after you say yes.</dd></div>
+            <div><dt>A switch for each chat</dt><dd>Turn it on with <code>/desktop on</code>, the Desktop chip or the session menu. If a task needs an app and the switch is off, Poiesis asks once.</dd></div>
+            <div><dt>It asks about each app</dt><dd>In this chat, always for this app, or no. It asks again before it brings a window forward, before a click on Send, Post or Pay, before a Delete key outside a text field, and before Enter in a chat app.</dd></div>
+            <div><dt>Code decides, not a model</dt><dd>The checks read the control, its label and its window. They run before any call reaches the driver.</dd></div>
+            <div><dt>Where it never goes</dt><dd>Not into Poiesis itself, a password manager or a terminal. Never into a password field it can see. Always one app&rsquo;s window, never the whole screen.</dd></div>
+            <div><dt>Seeing or reading</dt><dd>A model that can see gets a picture of the window. A model that cannot reads the list of the window&rsquo;s controls. What a window shows counts as text from outside.</dd></div>
+            <div><dt>You can watch</dt><dd>A Desktop tab shows the window as it was last seen, the steps so far and a Stop button. The chat gets one line for each action.</dd></div>
+            <div><dt>Pictures</dt><dd>They stay on your computer unless your chat model is a cloud model.</dd></div>
+            <div><dt>The driver</dt><dd>Cua Driver 0.73.7 (MIT), downloaded from the experiment&rsquo;s card and checked against a fixed hash. Its usage reports and update checks are switched off.</dd></div>
+            <div><dt>Systems</dt><dd>Windows, macOS on Apple Silicon and Linux on X11 or XWayland.</dd></div>
+          </dl>
+        </section>
+
         <!-- ================= TOOLS ================= -->
         <section class="doc" id="tools" aria-labelledby="tools-h">
           <span class="eyebrow">Your things</span>
@@ -698,6 +730,30 @@ https://example.com/mcp</pre>
           </dl>
         </section>
 
+        <!-- ================= VOICE CONTROL ================= -->
+        <section class="doc" id="voice-control" aria-labelledby="voice-control-h">
+          <span class="eyebrow">Using it</span>
+          <h2 id="voice-control-h">Voice control <span class="badge">Experiment</span></h2>
+          <p class="prose">Press a shortcut in any app, say what you want, and Poiesis does it there. It builds on <a href="#desktop">your desktop apps</a> and on the hearing that runs on your computer. Off until you switch it on in Settings, then Experiments.</p>
+          <div class="fig panel demo narrow" aria-label="The voice control bar">
+            <div class="sec">
+              <div class="cap">The bar, over Word</div>
+              <div class="said">make this heading bold<small>Clicked Bold in Word</small></div>
+            </div>
+          </div>
+          <dl class="specs">
+            <div><dt>A bar over your apps</dt><dd>Ctrl+Alt+Space opens a small bar at the bottom of the screen with the microphone on. It takes no focus, so your app stays in front. Close it and the microphone is off. You can change the shortcut.</dd></div>
+            <div><dt>Say it, and it happens</dt><dd>Your words show while you speak. Poiesis starts at your first short pause. What you say next goes into the work: &ldquo;no, the one below&rdquo;.</dd></div>
+            <div><dt>Instant commands</dt><dd>&ldquo;Scroll down&rdquo;, &ldquo;next tab&rdquo;, &ldquo;go back&rdquo;, &ldquo;reload&rdquo; and &ldquo;undo&rdquo; need no model. English and German.</dd></div>
+            <div><dt>Stop</dt><dd>Say &ldquo;stop&rdquo;, press Escape twice, press the Stop button, or press the shortcut again.</dd></div>
+            <div><dt>Questions in the bar</dt><dd>It still asks before it uses a new app, and before it sends, pays or deletes. A spoken &ldquo;no&rdquo; always counts. A spoken &ldquo;yes&rdquo; counts only for starting an app or bringing a window forward. For a send, a payment or a delete you click.</dd></div>
+            <div><dt>Show me how</dt><dd>Ask where something is, and Poiesis draws a ring around the control on your screen instead of clicking it.</dd></div>
+            <div><dt>From your phone</dt><dd>Allow a phone in Settings, then Remote. It gets a Voice control screen: you talk to the phone, Poiesis works in the apps on your computer, and the phone shows a picture of the window. Every yes is a tap.</dd></div>
+            <div><dt>Live, as an option</dt><dd>Pick a live model on the Voice page, with your OpenRouter key. It hears and sees all the time and hands longer jobs to your chat model. Your voice and pictures of the window go to the cloud and it costs by the minute, so it asks first.</dd></div>
+            <div><dt>Where the sound goes</dt><dd>Hearing runs on your computer. The text, and what Poiesis reads in a window, go to your chat model, which may be a cloud model.</dd></div>
+          </dl>
+        </section>
+
         <!-- ================= PHONE ================= -->
         <section class="doc" id="phone" aria-labelledby="phone-h">
           <span class="eyebrow">Using it</span>
@@ -735,6 +791,7 @@ https://example.com/mcp</pre>
             <div><dt>Android app</dt><dd>Scan a code to pair. No account. Chats, new chats, waiting questions, approvals, photos and voice. Your computer does the hearing and speaking.</dd></div>
             <div><dt>Private line</dt><dd>End-to-end encrypted through iroh&rsquo;s free relay service. The relay sees your IP address, never your messages.</dd></div>
             <div><dt>Limits</dt><dd>Android only, no push notifications, and not on the Play Store yet, so you <a href="https://github.com/schuettla/poiesis#building-the-phone-app">build it from the source</a>.</dd></div>
+            <div><dt>Voice control</dt><dd>With the experiment on, a phone you allow can control the apps on your computer by voice. See <a href="#voice-control">Voice control</a>.</dd></div>
             <div><dt>Telegram bot</dt><dd>Your own bot. It takes pictures and documents, sends back what a turn makes, and asks risky steps with buttons. Unknown accounts and groups get no answer.</dd></div>
             <div><dt>Telegram privacy</dt><dd>Messages to the bot pass through Telegram&rsquo;s servers. They are not end-to-end encrypted.</dd></div>
             <div><dt>Careful from afar</dt><dd>A remote turn asks before it writes a file, even in a folder you trust fully. &ldquo;Always&rdquo; is for the desktop only. No answer in 10 minutes means no.</dd></div>
@@ -809,6 +866,8 @@ https://example.com/mcp</pre>
               <div class="offrow"><b>Project tasks</b><span class="badge">Off</span><p>Your build and tests, with caps on time and memory.</p></div>
               <div class="offrow"><b>Connected apps</b><span class="badge">Off</span><p>Needs your own key. A send asks.</p></div>
               <div class="offrow"><b>Agent apps</b><span class="badge">Off</span><p>You choose when they are used, and which key, if any.</p></div>
+              <div class="offrow"><b>Your desktop apps</b><span class="badge">Off</span><p>An experiment. It asks before each app, and before a send, a payment or a delete.</p></div>
+              <div class="offrow"><b>Voice control</b><span class="badge">Off</span><p>An experiment. The microphone is open only while its bar is on screen.</p></div>
               <div class="offrow"><b>Phone and Telegram</b><span class="badge">Off</span><p>Only a paired sender gets in.</p></div>
               <div class="offrow"><b>Quick decisions</b><span class="badge">Off</span><p>An experiment. The cloud version is yours to choose.</p></div>
             </div>

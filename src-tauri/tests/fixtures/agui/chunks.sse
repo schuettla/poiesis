@@ -1,0 +1,14 @@
+data: {"type":"RUN_STARTED","threadId":"THREADID","runId":"RUNID"}
+
+data: {"type":"TEXT_MESSAGE_CHUNK","messageId":"m1","role":"assistant","delta":"Hello "}
+
+data: {"type":"TEXT_MESSAGE_CHUNK","messageId":"m1","delta":"world"}
+
+data: {"type":"TOOL_CALL_CHUNK","toolCallId":"t1","toolCallName":"search","parentMessageId":"m1","delta":"{\"q\":"}
+
+data: {"type":"TOOL_CALL_CHUNK","toolCallId":"t1","delta":"\"x\"}"}
+
+data: {"type":"TOOL_CALL_RESULT","messageId":"r1","toolCallId":"t1","content":"found it"}
+
+data: {"type":"RUN_FINISHED","threadId":"THREADID","runId":"RUNID"}
+

@@ -1,0 +1,4 @@
+data: {"type":"RUN_STARTED","threadId":"THREADID","runId":"RUNID"}
+
+data: {"type":"RUN_ERROR","message":"the model is down","code":"E_DOWN"}
+

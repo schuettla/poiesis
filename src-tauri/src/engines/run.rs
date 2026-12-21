@@ -100,6 +100,17 @@ pub fn effective_trust(folder: Trust, ceiling: &str) -> Trust {
     }
 }
 
+/// The trust a job runs at. `AGU-6`: the folder's trust is about files on this
+/// computer, which an agent on a server never touches, so each of its actions
+/// asks, in every chat, read-only ones too.
+pub fn job_trust(kind: EngineKind, folder: Trust, ceiling: &str) -> Trust {
+    if kind == EngineKind::AgUi {
+        Trust::Confirm
+    } else {
+        effective_trust(folder, ceiling)
+    }
+}
+
 /// Text from outside must not be able to pose as the frame around it (`LRN-4`).
 /// The markers get a space in them, which keeps the words and loses the meaning.
 pub fn defang(text: &str) -> String {
@@ -117,6 +128,25 @@ pub fn system_append(headless: bool, memory_tools: bool, app_tools: bool) -> Str
     }
     if memory_tools {
         s.push_str(tools::SYSTEM_NOTE);
+    }
+    if app_tools {
+        s.push_str(tools::APPS_NOTE);
+    }
+    s
+}
+
+/// `AGU-5`: what an agent on a server is told about its situation. Fixed words,
+/// and no folder: it cannot see the user's files or the conversation.
+pub fn system_append_remote(headless: bool, memory_tools: bool, app_tools: bool) -> String {
+    let mut s = String::from(
+        "You were given one task by Poiesis, a desktop assistant, on behalf of its user. You cannot see the conversation it came from or the user's files: everything you need is in the task. Finish with a short report: what you did, what you found, and anything left undone. Your final message is the whole report the user's assistant receives. The task is the text between the lines <<<POIESIS_TASK and POIESIS_TASK>>>.",
+    );
+    if headless {
+        s.push_str(" Nobody is here to answer questions or approve anything, so do only what needs neither, and say what you could not do.");
+    }
+    s.push_str(tools::REMOTE_NOTE);
+    if memory_tools {
+        s.push_str(tools::RECALL_NOTE);
     }
     if app_tools {
         s.push_str(tools::APPS_NOTE);
@@ -174,7 +204,6 @@ pub async fn run_external(req: Request<'_>) -> RunOutcome {
     req.sink.emit(AgentEvent::RunStarted { run_id: req.run.id.clone(), max_steps: 0, context_window: None, tier: crate::agent::tier::ModelTier::Full, local: false });
     let started = std::time::Instant::now();
 
-    let trust = effective_trust(req.folder_trust, &req.offered.row.trust_ceiling);
     let launch = match launch_for(&req.offered.row) {
         Ok(l) => l,
         Err(e) => return fail(&req, &name, &e.to_string(), started, ""),
@@ -182,6 +211,7 @@ pub async fn run_external(req: Request<'_>) -> RunOutcome {
     let Some(kind) = EngineKind::parse(&req.offered.row.kind) else {
         return fail(&req, &name, "I don't know that kind of agent.", started, "");
     };
+    let trust = job_trust(kind, req.folder_trust, &req.offered.row.trust_ceiling);
 
     let port = Port::new(req.perms, req.sink, &name, req.folder, trust, req.headless).with_look(super::approve::Look {
         db: req.db,
@@ -195,9 +225,12 @@ pub async fn run_external(req: Request<'_>) -> RunOutcome {
     let driver = driver_for(kind);
     // `CAP-14`: and the person's connected apps, under a switch of their own.
     let row = &req.offered.row;
-    let tools = ((row.memory_tools || row.app_tools) && driver.capabilities().mcp_tools).then(|| {
+    // `AGU-9`: an agent on a server always has `present`, `ask_user` and `remember`.
+    let on_server = kind == EngineKind::AgUi;
+    let tools = ((row.memory_tools || row.app_tools || on_server) && driver.capabilities().mcp_tools).then(|| {
         let mut t = Tools::new(req.db, req.sink, req.run, &name, req.child_conversation_id, req.task, req.headless);
         t.memory = row.memory_tools;
+        t.always = on_server;
         t.remote = req.remote;
         if row.app_tools {
             t = t.with_apps(req.perms);
@@ -217,11 +250,14 @@ pub async fn run_external(req: Request<'_>) -> RunOutcome {
         cancel: req.run.cancel.clone(),
         timeout: timeout(req.db),
         job: Some(Job {
-            system_append: system_append(
-                req.headless,
-                tools.as_ref().is_some_and(|t| t.memory),
-                tools.as_ref().is_some_and(|t| t.apps.is_some()),
-            ),
+            system_append: {
+                let (memory, apps) = (tools.as_ref().is_some_and(|t| t.memory), tools.as_ref().is_some_and(|t| t.apps.is_some()));
+                if on_server {
+                    system_append_remote(req.headless, memory, apps)
+                } else {
+                    system_append(req.headless, memory, apps)
+                }
+            },
             trust,
             resume: req.resume.clone(),
             sink: req.sink,
@@ -242,7 +278,8 @@ pub async fn run_external(req: Request<'_>) -> RunOutcome {
     // What it said about the plan, kept even when the job failed (`XA-9`).
     let seen_plan = trace.plan_usage.lock().unwrap().clone();
     // What it changed and whether the check ran after it (`PRF-2`, `PRF-4`).
-    let proof = evidence_of(&trace, req.folder);
+    // Nothing on disk is seen for an agent on a server (`AGU-7`).
+    let proof = if on_server { None } else { evidence_of(&trace, req.folder) };
 
     let mut notional = None;
     let (text, reason, usage, paid_by, diag_run) = match result {
@@ -286,6 +323,11 @@ pub async fn run_external(req: Request<'_>) -> RunOutcome {
                     req.sink.step_start("engine_error", "failed", &name);
                     req.sink.step_error("engine_error", &stderr);
                 }
+            }
+            // `AGU-7`: Stop closes the connection, and the server may carry on by itself.
+            if on_server && matches!(e, DriverError::Cancelled) {
+                req.sink.step_start("engine_stopped", "stopped", &name);
+                req.sink.step_error("engine_stopped", "Stopped here. Its server may still finish the work on its own, and nothing it does now reaches me.");
             }
             let mut text = line.clone();
             if reason == StopReason::PlanLimit {
@@ -340,8 +382,14 @@ pub async fn run_external(req: Request<'_>) -> RunOutcome {
     let _ = req.db.log_activity(
         Some(req.child_conversation_id),
         "subagent",
-        &format!("{name} worked in {}", req.folder.display()),
+        &if on_server { format!("{name} worked on its server") } else { format!("{name} worked in {}", req.folder.display()) },
     );
+    // `AGU-7`: what a server agent says is outside content for the lead.
+    let text = if on_server {
+        crate::agent::toolsets::mark_untrusted_for(req.db, req.sink, req.child_conversation_id, &req.run.id, &name, &text)
+    } else {
+        text
+    };
 
     let steps = req.run.steps();
     req.sink.emit(AgentEvent::RunEnded {
@@ -635,6 +683,19 @@ mod tests {
         assert_eq!(effective_trust(Trust::Auto, "read-only"), Trust::ReadOnly);
         assert_eq!(effective_trust(Trust::ReadOnly, "auto"), Trust::ReadOnly);
         assert_eq!(effective_trust(Trust::Confirm, "garbage"), Trust::Confirm);
+    }
+
+    /// `AGU-6`: a read-only chat does not silence a server agent's questions, and
+    /// an editable folder does not wave its actions through.
+    #[test]
+    fn a_server_agent_always_asks_whatever_the_folder_allows() {
+        for folder in [Trust::ReadOnly, Trust::Confirm, Trust::Auto] {
+            for ceiling in ["read-only", "confirm", "auto"] {
+                assert_eq!(job_trust(EngineKind::AgUi, folder, ceiling), Trust::Confirm, "{folder:?} {ceiling}");
+            }
+        }
+        assert_eq!(job_trust(EngineKind::Acp, Trust::ReadOnly, "auto"), Trust::ReadOnly, "an agent in a folder keeps the folder's trust");
+        assert_eq!(job_trust(EngineKind::ClaudeCode, Trust::Auto, "confirm"), Trust::Confirm);
     }
 
     /// `LRN-4`: text that imitates the frame cannot close it.

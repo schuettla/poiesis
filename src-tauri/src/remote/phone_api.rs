@@ -718,6 +718,7 @@ mod tests {
                     multi: false,
                     title: None,
                     check: None,
+                    expires_at_ms: None,
                 },
             ),
             ("question_gone", AgentEvent::QuestionGone { id: "q1".into() }),

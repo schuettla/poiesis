@@ -7,6 +7,7 @@
 //! yet; `delegate` learns about them in Phase 2.
 
 pub mod acp;
+pub mod agui;
 pub mod approve;
 pub mod catalog;
 pub mod claude;
@@ -45,6 +46,8 @@ pub enum EngineKind {
     ClaudeCode,
     Codex,
     Acp,
+    /// `AGU-1`: an agent on a server, spoken to over AG-UI.
+    AgUi,
 }
 
 /// Who pays for what an agent does.
@@ -129,6 +132,9 @@ pub fn mark_seen(db: &Db) {
 pub async fn refresh(db: &Db, roots: &SearchRoots, id: &str, max_age_ms: i64) -> Result<bool, String> {
     let entry = catalog::find(id);
     let existing = db.get_engine(id).map_err(|e| e.to_string())?;
+    if let Some(row) = existing.as_ref().filter(|r| r.kind == "ag-ui") {
+        return refresh_server(db, row, max_age_ms).await;
+    }
     let (binaries, user_program) = match (&entry, &existing) {
         (Some(e), row) => (e.binaries.clone(), row.as_ref().and_then(|r| r.program.clone())),
         (None, Some(r)) => (Vec::new(), r.program.clone()),
@@ -170,6 +176,27 @@ pub async fn refresh(db: &Db, roots: &SearchRoots, id: &str, max_age_ms: i64) ->
         (Some(_), false) => {}
     }
     Ok(newly_found)
+}
+
+/// `AGU-2`: an agent on a server is not searched for. It is asked whether it is there,
+/// and `found` then means "it answered the last time I looked". Never news.
+async fn refresh_server(db: &Db, row: &EngineRow, max_age_ms: i64) -> Result<bool, String> {
+    if max_age_ms != 0 && row.last_probe_at.is_some_and(|t| now_ms() - t <= max_age_ms.max(0)) {
+        return Ok(false);
+    }
+    let found = match row.url.as_deref() {
+        None => Err("No address is saved for it.".to_string()),
+        Some(url) => {
+            let token = crate::secrets::get_secret(crate::secrets::SERVICE_ENGINES, &row.id).ok().flatten();
+            agui::reach(url, token.as_deref()).await
+        }
+    };
+    match found {
+        Ok(()) => db.save_engine_probe(&row.id, row.url.as_deref(), None, None, None, None),
+        Err(e) => db.save_engine_probe(&row.id, None, None, None, None, Some(&e)),
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(false)
 }
 
 /// Search for every known agent and probe those that are due. Agents found for
@@ -240,6 +267,8 @@ pub struct EngineInfo {
     pub logo: Option<String>,
     /// `XA-2`: what a person types to install it. Shown, never run.
     pub install_line: Option<String>,
+    /// `AGU-1`: the address of an agent on a server.
+    pub url: Option<String>,
     /// Found for the first time since the section was last opened.
     pub is_new: bool,
     /// `XA-10`: what it last said about the person's plan, read as of now.
@@ -314,10 +343,11 @@ fn info(row: &EngineRow, unseen: &[String], rule_rows: &[crate::db::engines::Eng
         args: serde_json::from_str(&row.args_json).unwrap_or_default(),
         has_key: crate::secrets::has_secret(crate::secrets::SERVICE_ENGINES, &row.id),
         supports_api_key: entry.is_some_and(|e| e.api_key_env.is_some()),
-        can_pick_model: matches!(kind, EngineKind::ClaudeCode | EngineKind::Codex | EngineKind::Acp),
+        can_pick_model: !matches!(kind, EngineKind::AgUi),
         install_url: entry.map(|e| e.install_url.clone()),
         logo: entry.and_then(|e| e.logo.clone()),
         install_line: entry.and_then(|e| e.install_line.clone()),
+        url: row.url.clone(),
         is_new: unseen.contains(&row.id),
         plan: None,
     }

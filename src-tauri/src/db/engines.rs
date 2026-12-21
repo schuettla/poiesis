@@ -31,6 +31,8 @@ pub struct EngineRow {
     pub memory_tools: bool,
     /// `CAP-14`: the agent may use the person's connected apps through Poiesis.
     pub app_tools: bool,
+    /// `AGU-1`: the address of an agent on a server. `None` for an agent that is a program.
+    pub url: Option<String>,
     pub model: Option<String>,
     pub extra_args: String,
     /// `RTE-1`: `on_request` | `suggest` | `auto`.
@@ -46,7 +48,7 @@ pub struct EngineRow {
 
 const COLUMNS: &str = "id, kind, display_name, program, found_path, args_json, env_json, enabled, \
      version, signed_in, paid_by, last_probe_at, last_error, payment, trust_ceiling, headless, \
-     memory_tools, model, extra_args, use_mode, guards_json, rules_seeded, created_at, updated_at, app_tools";
+     memory_tools, model, extra_args, use_mode, guards_json, rules_seeded, created_at, updated_at, app_tools, url";
 
 /// One line of the user's rules for an agent app (`RTE-2`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -110,6 +112,7 @@ fn map_engine(r: &Row) -> rusqlite::Result<EngineRow> {
         created_at: r.get(22)?,
         updated_at: r.get(23)?,
         app_tools: r.get::<_, i64>(24)? != 0,
+        url: r.get(25)?,
     })
 }
 
@@ -136,12 +139,13 @@ impl EngineRow {
             headless: false,
             memory_tools: false,
             app_tools: false,
+            url: None,
             model: None,
             extra_args: "[]".into(),
             // An agent whose use nobody has described is only used on request
             // (`RTE-2`); `engines::rules` sets `suggest` for the two that ship
             // with default rules.
-            use_mode: if kind == "acp" { "on_request".into() } else { "suggest".into() },
+            use_mode: if kind == "acp" || kind == "ag-ui" { "on_request".into() } else { "suggest".into() },
             guards_json: "{}".into(),
             rules_seeded: false,
             created_at: now,
@@ -171,8 +175,8 @@ impl Db {
         let n = conn.execute(
             "INSERT OR IGNORE INTO engines(id, kind, display_name, program, found_path, args_json,
                env_json, enabled, payment, trust_ceiling, headless, memory_tools, model, extra_args,
-               use_mode, guards_json, created_at, updated_at)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+               use_mode, guards_json, created_at, updated_at, url)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
             params![
                 row.id,
                 row.kind,
@@ -192,6 +196,7 @@ impl Db {
                 row.guards_json,
                 row.created_at,
                 row.updated_at,
+                row.url,
             ],
         )?;
         Ok(n > 0)
@@ -204,7 +209,7 @@ impl Db {
             "UPDATE engines SET display_name = ?2, program = ?3, args_json = ?4, env_json = ?5,
                enabled = ?6, payment = ?7, trust_ceiling = ?8, headless = ?9, memory_tools = ?10,
                model = ?11, extra_args = ?12, use_mode = ?13, guards_json = ?14, updated_at = ?15,
-               app_tools = ?16
+               app_tools = ?16, url = ?17
              WHERE id = ?1",
             params![
                 row.id,
@@ -223,6 +228,7 @@ impl Db {
                 row.guards_json,
                 now_ms(),
                 row.app_tools as i64,
+                row.url,
             ],
         )?;
         Ok(())
@@ -446,6 +452,22 @@ mod tests {
         assert_eq!(got.payment, "plan");
         assert_eq!(got.trust_ceiling, "confirm");
         assert!(!got.headless && !got.memory_tools);
+    }
+
+    /// `AGU-1`: an agent on a server keeps its address, through an insert and a settings save.
+    #[test]
+    fn an_ag_ui_row_keeps_its_url() {
+        let db = Db::open_in_memory().unwrap();
+        let mut row = EngineRow::new("ag-ui:custom-1", "ag-ui", "My agent");
+        row.url = Some("https://agents.example/run".into());
+        assert!(db.insert_engine_if_absent(&row).unwrap());
+        let got = db.get_engine("ag-ui:custom-1").unwrap().unwrap();
+        assert_eq!(got.url.as_deref(), Some("https://agents.example/run"));
+        assert_eq!(got.use_mode, "on_request", "a server agent starts on request only");
+        let mut next = got;
+        next.url = Some("http://localhost:8000/".into());
+        db.save_engine_settings(&next).unwrap();
+        assert_eq!(db.get_engine("ag-ui:custom-1").unwrap().unwrap().url.as_deref(), Some("http://localhost:8000/"));
     }
 
     #[test]

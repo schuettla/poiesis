@@ -55,6 +55,9 @@ uuid = { version = "1", features = ["v4"] }
 # Local time of day, for wording the daily digest (`FIX-3`). Already in the
 # lock file through the GUI stack; only the clock is enabled here.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# RFC 6902 changes for block updates (`WIRE-1`). Already in the lock file
+# through `tauri-utils`.
+json-patch = "4.2"
 
 # Multimodal input (Phase 5): text extraction from text-based PDFs (CHT-8) and
 # base64 for inlining images into vision requests (CHT-5).

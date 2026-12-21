@@ -1,0 +1,6 @@
+data: {"type":"RUN_STARTED","threadId":"THREADID","runId":"RUNID"}
+
+data: {"type":"TOOL_CALL_CHUNK","toolCallId":"a1","toolCallName":"ask_user","delta":"{\"question\": \"Which colour?\", \"options\": [\"red\", \"blue\"]}"}
+
+data: {"type":"RUN_FINISHED","threadId":"THREADID","runId":"RUNID"}
+

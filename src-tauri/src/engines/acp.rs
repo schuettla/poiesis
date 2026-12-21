@@ -48,7 +48,7 @@ use crate::runtime::proxy::{CancelFlag, Usage};
 
 use super::approve::{self, Port, Verdict};
 use super::driver::{Approvals, Capabilities, DriverError, EngineDriver, ExternalOutcome, ExternalTurn, Job, Launch, ModelChoice};
-use super::play::{clip, edit_events, flush, keep_tail, play, steer_text, Asks, Ev};
+use super::play::{clip, edit_events, flush, keep_tail, play, steers_of, Asks, Ev};
 use super::process::{self, Wait, Wire};
 use super::tools;
 use super::{EngineKind, PaidBy};
@@ -473,15 +473,6 @@ impl Conn {
     }
 }
 
-/// What the user (or the lead) typed while the agent worked, as one message.
-fn steers_of(job: &Job<'_>) -> Option<String> {
-    let all = job.run.drain_steers();
-    if all.is_empty() {
-        return None;
-    }
-    Some(all.iter().map(steer_text).collect::<Vec<_>>().join("\n\n"))
-}
-
 /// The prompt: a job's fixed words and the fenced task the first time, then just
 /// what was typed.
 fn prompt_params(session: &str, turn: &ExternalTurn<'_>, job: Option<&Job<'_>>, follow_up: Option<&str>) -> Value {
@@ -506,7 +497,7 @@ async fn ask(port: &Port<'_>, id: Value, params: Value, cwd: PathBuf, stop: &Can
     // can do anything else too, so it is never put on the panel as our tool.
     let (tool, input, title) = asked_tool_of(&call, &cwd);
     let gone = CancelFlag::new();
-    let verdict = port.decide(&tool, &input, &gone, stop).await;
+    let verdict = port.decide(&tool, &input, &gone, stop, None).await;
     let options = options_of(&params);
     if stop.is_cancelled() {
         return AskReply { id, result: json!({"outcome": {"outcome": "cancelled"}}), refused: None };
@@ -948,6 +939,7 @@ fn result_text(content: Option<&Value>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engines::play::steer_text;
 
     /// Replay what the real agent sent (`CLI-T-1`): the same updates, the same
     /// requests (answered as this driver would with nobody to ask), the same ends.

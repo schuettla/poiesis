@@ -35,7 +35,7 @@ pub mod library;
 pub mod vault;
 
 const SCHEMA: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: i64 = 58;
+pub const SCHEMA_VERSION: i64 = 59;
 
 /// The rationale a skill-revision proposal is written with (`OUT-2`). Only
 /// display text — the proposal is *identified* by its `skill-revision` target,
@@ -1600,6 +1600,10 @@ impl Db {
         if current < 58 {
             // v58 (`CU-5`): whether this chat may use the apps on the desktop. Off, as before.
             Self::add_column(&conn, "conversations", "desktop_on", "INTEGER NOT NULL DEFAULT 0")?;
+        }
+        if current < 59 {
+            // v59 (`AGU-1`): the address of an agent on a server.
+            Self::add_column(&conn, "engines", "url", "TEXT")?;
         }
         // v56 (`VLT-6`, `VLT-13`): `vault_items`, `vault_uses` and `browser_cookies` are created by
         // SCHEMA above, new tables with no ALTER.

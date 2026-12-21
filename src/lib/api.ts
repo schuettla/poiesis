@@ -8,6 +8,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import type { AgentStep, ModelTier, Provenance } from "./types";
 import { trackDownload, type AppUpdateInfo, type DownloadEvent } from "./updates";
 import { follow } from "./progress";
+import type { JsonPatchOp } from "./jsonPatch";
 
 export function inTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -773,7 +774,8 @@ export type AgentEvent =
   | { type: "token"; text: string }
   | { type: "artifact"; id: string; title: string; kind: string; content: string; meta_json: string | null }
   | { type: "block"; id: string; message_id: string | null; kind: string; title: string; data: unknown }
-  | { type: "block_update"; id: string; title: string; data: unknown }
+  /** The new data whole, or `patch`: changes to the data the window holds (`WIRE-2`). */
+  | { type: "block_update"; id: string; title: string; data?: unknown; patch?: JsonPatchOp[] }
   | { type: "state_update"; state: unknown }
   | { type: "permission"; request: PermissionRequest }
   | {
@@ -948,6 +950,8 @@ export type AgentEvent =
       /** `TEAM-12`: the cost card has its own heading and a checkbox beside the buttons. */
       title?: string;
       check?: string;
+      /** `ASK-1`: when Poiesis stops waiting for an answer, in ms since 1970. */
+      expires_at_ms?: number;
     }
   | {
       type: "sub_spawned";
@@ -1088,6 +1092,8 @@ export interface PermissionRequest {
   /** `WRK-11`: what was asked for before this was put to you, one line, shown above
    * what would change: "I asked first: your notes say /old is a backup folder." */
   advice?: string;
+  /** `ASK-1`: when Poiesis stops waiting for an answer and says no, in ms since 1970. */
+  expires_at_ms?: number;
   /** `USE-11`: for a `page` card, the page that stopped the browser: where it is,
    * what the quick check took it for (`wall`), the screenshot's path and a line
    * saying what was seen and how sure. */
@@ -3612,7 +3618,7 @@ export const listEndpointModels = () => invoke<EndpointModel[]>("list_endpoint_m
 
 // ---- external agent apps (CLI engines, `CLI-12`) ----
 
-export type EngineKind = "claude-code" | "codex" | "acp";
+export type EngineKind = "claude-code" | "codex" | "acp" | "ag-ui";
 /** Who pays: the user's plan, an API key they chose, or the agent's own provider. */
 export type EnginePaidBy = "plan" | "api-key" | "own" | "free";
 export type EngineTested = "yes" | "newer" | "older" | "unknown";
@@ -3652,6 +3658,8 @@ export interface EngineInfo {
   env: Record<string, string>;
   args: string[];
   has_key: boolean;
+  /** `AGU-1`: the address of an agent on a server. Null for an agent that is a program. */
+  url: string | null;
   supports_api_key: boolean;
   can_pick_model: boolean;
   install_url: string | null;
@@ -3770,6 +3778,8 @@ export interface EnginePatch {
   /** Custom agents only. */
   display_name?: string;
   args?: string[];
+  /** `AGU-2`: an agent on a server. */
+  url?: string;
 }
 
 export interface EngineTryResult {
@@ -3798,6 +3808,9 @@ export const updateEngineSettings = (id: string, patch: EnginePatch) =>
   invoke<EngineInfo[]>("engines_update_cmd", { id, patch });
 export const addAcpEngine = (displayName: string, program: string, args: string[]) =>
   invoke<EngineInfo[]>("engines_add_acp_cmd", { displayName, program, args });
+/** `AGU-2`: add an agent on a server. The token is write-only. */
+export const addAgUiEngine = (displayName: string, url: string, token: string) =>
+  invoke<EngineInfo[]>("engines_add_agui_cmd", { displayName, url, token });
 export const removeEngine = (id: string) => invoke<EngineInfo[]>("engines_remove_cmd", { id });
 /** Write-only: nothing returns the key. */
 export const setEngineKey = (id: string, key: string) => invoke<EngineInfo[]>("engines_set_key_cmd", { id, key });

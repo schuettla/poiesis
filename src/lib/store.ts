@@ -34,6 +34,7 @@ import type { DocQuote } from "./mdQuote";
 import type { DetailLevel } from "./detail";
 import { mockConversations, mockModels } from "./mockData";
 import * as api from "./api";
+import { applyPatch, type JsonPatchOp } from "./jsonPatch";
 import {
   UPDATE_AUTOCHECK_KEY,
   UPDATE_LAST_SEEN_KEY,
@@ -6822,6 +6823,34 @@ function dropQuestionsWhere(s: AppState, gone: (q: PendingQuestion) => boolean):
 /** Every question one job still has open, gone with it. */
 const dropQuestionsOf = (s: AppState, runId: string) => dropQuestionsWhere(s, (q) => q.runId === runId);
 
+/** `WIRE-2`: the data a block has after an update. The update's own `data` when it
+ * has one, else its `patch` applied to what the window holds. `null`: the window
+ * cannot tell (no patch, nothing held, or the patch does not fit), so it reads the
+ * block again. */
+function blockDataAfter(e: { data?: unknown; patch?: JsonPatchOp[] }, held: unknown): unknown | null {
+  if (e.data !== undefined) return e.data;
+  if (held === undefined || !e.patch) return null;
+  return applyPatch(held, e.patch);
+}
+
+/** A job card's block, read again from the job's own chat after a patch failed. */
+function refetchRunBlock(set: StoreSet, runId: string, conversationId: string, blockId: string) {
+  api
+    .listBlocks(conversationId)
+    .then((rows) => {
+      const row = rows.find((b) => b.id === blockId);
+      if (!row) return;
+      const data = toBlockView(row).data;
+      set((s) => {
+        const run = s.subRuns[runId];
+        if (!run) return {};
+        const blocks = (run.blocks ?? []).map((b) => (b.id === blockId ? { ...b, data } : b));
+        return { subRuns: { ...s.subRuns, [runId]: { ...run, blocks } } };
+      });
+    })
+    .catch(() => {});
+}
+
 export function applySubEvent(set: StoreSet, runId: string, event: api.AgentEvent) {
   set((s) => {
     // `TEAM-15`: a member's post belongs to the board, not to the member's card.
@@ -6940,6 +6969,7 @@ export function applySubEvent(set: StoreSet, runId: string, event: api.AgentEven
           options: event.options,
           multi: event.multi,
           agent: run.agent,
+          expiresAtMs: event.expires_at_ms,
         };
         if (s.pendingQuestion) return { queuedQuestions: [...s.queuedQuestions, q] };
         return { pendingQuestion: q, presence: "listening" as const };
@@ -6957,12 +6987,20 @@ export function applySubEvent(set: StoreSet, runId: string, event: api.AgentEven
           ],
         };
         break;
-      case "block_update":
+      case "block_update": {
+        const held = (run.blocks ?? []).find((b) => b.id === event.id);
+        const data = blockDataAfter(event, held?.data);
+        if (data === null) {
+          // `WIRE-2`: a change the card cannot apply. The block is read again from the job's chat.
+          setTimeout(() => refetchRunBlock(set, runId, run.conversationId, event.id), 0);
+          return {};
+        }
         next = {
           ...run,
-          blocks: (run.blocks ?? []).map((b) => (b.id === event.id ? { ...b, title: event.title, data: event.data } : b)),
+          blocks: (run.blocks ?? []).map((b) => (b.id === event.id ? { ...b, title: event.title, data } : b)),
         };
         break;
+      }
       case "permission":
         // `SUB-UI-4`: the panel must say which agent is asking. Two children can
         // ask at once, so these queue rather than replace.
@@ -8287,22 +8325,46 @@ async function streamAssistantTurn(
             break;
           }
           case "block_update": {
+            const put = (data: unknown) => {
+              const surf = get().surfaces[convId];
+              if (surf && surf.id === e.id) {
+                set((st) => ({
+                  surfaces: { ...st.surfaces, [convId]: { ...surf, title: e.title, data } },
+                }));
+                noteSurfaceChange(set, get, convId);
+                return;
+              }
+              const b = blocks.find((x) => x.id === e.id);
+              if (b) {
+                b.title = e.title;
+                b.data = data;
+                patchAssistant(set, convId, assistantId, { blocks: [...blocks] });
+              } else {
+                // Updating a block from an earlier turn.
+                patchBlock(set, convId, e.id, { title: e.title, data });
+              }
+            };
             const surf = get().surfaces[convId];
-            if (surf && surf.id === e.id) {
-              set((st) => ({
-                surfaces: { ...st.surfaces, [convId]: { ...surf, title: e.title, data: e.data } },
-              }));
-              noteSurfaceChange(set, get, convId);
-              break;
-            }
-            const b = blocks.find((x) => x.id === e.id);
-            if (b) {
-              b.title = e.title;
-              b.data = e.data;
-              patchAssistant(set, convId, assistantId, { blocks: [...blocks] });
+            const held =
+              surf && surf.id === e.id
+                ? surf.data
+                : (blocks.find((x) => x.id === e.id) ??
+                    get()
+                      .conversations.find((c) => c.id === convId)
+                      ?.messages.flatMap((m) => m.blocks ?? [])
+                      .find((x) => x.id === e.id))?.data;
+            const data = blockDataAfter(e, held);
+            if (data !== null) {
+              put(data);
             } else {
-              // Updating a block from an earlier turn.
-              patchBlock(set, convId, e.id, { title: e.title, data: e.data });
+              // `WIRE-2`: a change the window cannot apply. The whole block is read again.
+              api
+                .listBlocks(convId)
+                .then((rows) => {
+                  const row = rows.find((x) => x.id === e.id);
+                  if (row) put(toBlockView(row).data);
+                })
+                .catch(() => {});
             }
             break;
           }

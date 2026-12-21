@@ -120,6 +120,22 @@ pub struct Launch {
     /// The `agentInfo.name` the program must send in its ACP `initialize` reply
     /// (the catalog's `agent_name`). `None` for an agent added by hand.
     pub expect_name: Option<String>,
+    /// `AGU-7`: where an agent on a server is. `None` for an agent that is a program.
+    pub endpoint: Option<Endpoint>,
+}
+
+/// An agent on a server: its address and the token for it, if one is saved.
+#[derive(Clone)]
+pub struct Endpoint {
+    pub url: String,
+    pub token: Option<String>,
+}
+
+/// The token is never printed.
+impl std::fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Endpoint").field("url", &self.url).finish_non_exhaustive()
+    }
 }
 
 /// One turn. **Try it** (`CLI-13`) is the narrow form: a task in a folder, no
@@ -246,6 +262,7 @@ pub fn driver_for(kind: EngineKind) -> Box<dyn EngineDriver> {
         EngineKind::ClaudeCode => Box::new(super::claude::ClaudeDriver),
         EngineKind::Codex => Box::new(super::codex::CodexDriver),
         EngineKind::Acp => Box::new(super::acp::AcpDriver),
+        EngineKind::AgUi => Box::new(super::agui::AgUiDriver),
     }
 }
 
@@ -254,10 +271,26 @@ pub fn driver_for(kind: EngineKind) -> Box<dyn EngineDriver> {
 /// environment only: never into argv, a file or a log.
 pub fn launch_for(row: &EngineRow) -> Result<Launch, DriverError> {
     let entry: Option<&CatalogEntry> = catalog::find(&row.id);
-    let program = row.program.clone().or_else(|| row.found_path.clone()).ok_or(DriverError::NotFound)?;
     let kind = EngineKind::parse(&row.kind).ok_or_else(|| DriverError::Start(format!("Unknown kind {}.", row.kind)))?;
+    // `AGU-7`: an agent on a server has no program, only an address.
+    if kind == EngineKind::AgUi {
+        let url = row.url.clone().ok_or_else(|| DriverError::Start("No address is saved for it. Add it under External agents.".into()))?;
+        let token = crate::secrets::get_secret(crate::secrets::SERVICE_ENGINES, &row.id).ok().flatten();
+        return Ok(Launch {
+            program: PathBuf::new(),
+            base_args: Vec::new(),
+            extra_args: Vec::new(),
+            env: Vec::new(),
+            auto_env: Vec::new(),
+            model: None,
+            expect_name: None,
+            endpoint: Some(Endpoint { url, token }),
+        });
+    }
+    let program = row.program.clone().or_else(|| row.found_path.clone()).ok_or(DriverError::NotFound)?;
     let base_args = match kind {
         EngineKind::ClaudeCode => Vec::new(),
+        EngineKind::AgUi => Vec::new(),
         EngineKind::Codex => vec!["app-server".to_string()],
         EngineKind::Acp => match entry {
             Some(e) => e.acp_args.clone(),
@@ -287,6 +320,7 @@ pub fn launch_for(row: &EngineRow) -> Result<Launch, DriverError> {
         auto_env: entry.map(|e| e.auto_edits_env.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default(),
         model: row.model.clone(),
         expect_name: entry.and_then(|e| e.agent_name.clone()),
+        endpoint: None,
     })
 }
 

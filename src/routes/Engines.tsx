@@ -3,6 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   addAcpEngine,
+  addAgUiEngine,
   clearEngineKey,
   getSetting,
   inTauri,
@@ -51,7 +52,8 @@ export default function Engines() {
 
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [checking, setChecking] = useState(false);
-  const [adding, setAdding] = useState(false);
+  // Only one of the two add forms is open at a time.
+  const [adding, setAdding] = useState<null | "acp" | "ag-ui">(null);
   // What was new when the section opened. The dot clears at once, the words stay.
   const [newNames] = useState(() => engines.filter((e) => e.is_new).map((e) => e.name));
 
@@ -99,8 +101,9 @@ export default function Engines() {
     );
   }
 
-  const installed = engines.filter((e) => e.found);
-  const missing = engines.filter((e) => !e.found);
+  const remote = engines.filter((e) => e.kind === "ag-ui");
+  const installed = engines.filter((e) => e.kind !== "ag-ui" && e.found);
+  const missing = engines.filter((e) => e.kind !== "ag-ui" && !e.found);
   const names = (list: string[]) =>
     list.length <= 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
 
@@ -138,6 +141,17 @@ export default function Engines() {
           </div>
         )}
 
+        {remote.length > 0 && (
+          <>
+            <h2 className="section-title engines-section">On a server</h2>
+            <div className="engines-list">
+              {remote.map((e) => (
+                <EngineRow key={e.id} engine={e} open={expanded.has(e.id)} onToggle={() => toggle(e.id)} />
+              ))}
+            </div>
+          </>
+        )}
+
         {missing.length > 0 && (
           <>
             <h2 className="section-title engines-section">Not found</h2>
@@ -150,18 +164,26 @@ export default function Engines() {
         )}
 
         {adding ? (
-          <AddAcp
-            onDone={(newId) => {
-              setAdding(false);
-              if (newId) toggle(newId, true);
-            }}
-            known={engines.map((e) => e.id)}
-            adopt={adoptEngines}
-          />
+          (() => {
+            const props = {
+              onDone: (newId: string | null) => {
+                setAdding(null);
+                if (newId) toggle(newId, true);
+              },
+              known: engines.map((e) => e.id),
+              adopt: adoptEngines,
+            };
+            return adding === "acp" ? <AddAcp {...props} /> : <AddAgUi {...props} />;
+          })()
         ) : (
-          <button className="btn-secondary engines-add" onClick={() => setAdding(true)}>
-            + Add another agent (ACP)…
-          </button>
+          <div className="engines-actions">
+            <button className="btn-secondary engines-add" onClick={() => setAdding("acp")}>
+              + Add another agent (ACP)…
+            </button>
+            <button className="btn-secondary engines-add" onClick={() => setAdding("ag-ui")}>
+              + Add an agent on a server (AG-UI)…
+            </button>
+          </div>
         )}
 
         <Limits />
@@ -348,7 +370,7 @@ function EngineRow({ engine: e, open, onToggle }: { engine: EngineInfo; open: bo
         <div className="engines-body" id={`engine-body-${e.id}`}>
           <RuleList engine={e} />
           <ConnectionGroup engine={e} save={save} />
-          <BillingGroup engine={e} save={save} />
+          {e.kind !== "ag-ui" && <BillingGroup engine={e} save={save} />}
           <PermissionsGroup engine={e} save={save} />
           {e.can_pick_model && <ModelGroup engine={e} save={save} />}
           <RecentJobs engine={e} />
@@ -398,41 +420,55 @@ function ConnectionGroup({ engine: e, save }: { engine: EngineInfo; save: Save }
   return (
     <section className="engines-group" aria-label="Connection">
       <h3 className="engines-group-title">Connection</h3>
-      <Opt
-        title="Program"
-        help={
-          <>
-            <span className="mono" title={e.found_path ?? undefined}>
-              {e.found_path ?? "not found"}
-            </span>
-            {e.shim && <span className="engines-tag">npm shim</span>}
-          </>
-        }
-      >
-        <button className="btn-secondary sm" onClick={change}>
-          Change…
-        </button>
-        {e.program && (
-          <button className="btn-text" onClick={() => save({ program: "" })}>
-            Reset
-          </button>
-        )}
-      </Opt>
-      <Opt
-        title="Version"
-        help={
-          <span className={e.tested === "newer" || e.tested === "older" ? "warn" : undefined}>
-            {e.version ?? "unknown"}
-            {e.tested === "yes" && " · tested"}
-            {e.tested === "newer" && " · newer than I've been tested with. It should still work, and if it doesn't, the error will say why."}
-            {e.tested === "older" && " · older than I've been tested with"}
-          </span>
-        }
-      >
-        <button className="btn-secondary sm" onClick={lookAgain} disabled={checking}>
-          {checking ? "Checking…" : "Check again"}
-        </button>
-      </Opt>
+      {e.kind === "ag-ui" ? (
+        <>
+          <AddressRow engine={e} />
+          <TokenRow engine={e} />
+          <Opt title="Check again" help={e.found ? "It answers." : (e.last_error ?? "I can't reach it.")}>
+            <button className="btn-secondary sm" onClick={lookAgain} disabled={checking}>
+              {checking ? "Checking…" : "Check again"}
+            </button>
+          </Opt>
+        </>
+      ) : (
+        <>
+          <Opt
+            title="Program"
+            help={
+              <>
+                <span className="mono" title={e.found_path ?? undefined}>
+                  {e.found_path ?? "not found"}
+                </span>
+                {e.shim && <span className="engines-tag">npm shim</span>}
+              </>
+            }
+          >
+            <button className="btn-secondary sm" onClick={change}>
+              Change…
+            </button>
+            {e.program && (
+              <button className="btn-text" onClick={() => save({ program: "" })}>
+                Reset
+              </button>
+            )}
+          </Opt>
+          <Opt
+            title="Version"
+            help={
+              <span className={e.tested === "newer" || e.tested === "older" ? "warn" : undefined}>
+                {e.version ?? "unknown"}
+                {e.tested === "yes" && " · tested"}
+                {e.tested === "newer" && " · newer than I've been tested with. It should still work, and if it doesn't, the error will say why."}
+                {e.tested === "older" && " · older than I've been tested with"}
+              </span>
+            }
+          >
+            <button className="btn-secondary sm" onClick={lookAgain} disabled={checking}>
+              {checking ? "Checking…" : "Check again"}
+            </button>
+          </Opt>
+        </>
+      )}
       <Opt
         title="Try it"
         help={
@@ -453,6 +489,129 @@ function ConnectionGroup({ engine: e, save }: { engine: EngineInfo; save: Save }
         <p className="engines-note">Sign in with the button on the row, then try again.</p>
       )}
     </section>
+  );
+}
+
+/** `AGU-UI-3`: where an agent on a server is. A new address is looked at at once. */
+function AddressRow({ engine: e }: { engine: EngineInfo }) {
+  const updateEngine = useAppStore((s) => s.updateEngine);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(e.url ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function commit() {
+    setBusy(true);
+    setError(null);
+    try {
+      await updateEngine(e.id, { url: draft.trim() });
+      setEditing(false);
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!editing) {
+    return (
+      <Opt title="Address" help={<span className="mono">{e.url}</span>}>
+        <button
+          className="btn-secondary sm"
+          onClick={() => {
+            setDraft(e.url ?? "");
+            setEditing(true);
+          }}
+        >
+          Change…
+        </button>
+      </Opt>
+    );
+  }
+  return (
+    <Opt
+      title="Address"
+      help={
+        error && (
+          <span className="bad" role="alert">
+            {error}
+          </span>
+        )
+      }
+    >
+      <input
+        className="field-input"
+        aria-label="Address"
+        value={draft}
+        onChange={(ev) => setDraft(ev.target.value)}
+        onKeyDown={(ev) => ev.key === "Enter" && !busy && draft.trim() && commit()}
+      />
+      <button className="btn-secondary sm" onClick={commit} disabled={busy || !draft.trim()}>
+        Save
+      </button>
+      <button className="btn-text" onClick={() => setEditing(false)}>
+        Cancel
+      </button>
+    </Opt>
+  );
+}
+
+/** `AGU-UI-3`: the token for an agent on a server. Write-only, like an API key. */
+function TokenRow({ engine: e }: { engine: EngineInfo }) {
+  const adoptEngines = useAppStore((s) => s.adoptEngines);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function run(job: () => Promise<EngineInfo[]>) {
+    setBusy(true);
+    setError(null);
+    try {
+      adoptEngines(await job());
+      setDraft("");
+      // The server may answer differently with or without it: look again.
+      probeEngine(e.id).then(adoptEngines).catch(() => {});
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Opt
+      title="Token"
+      help={
+        error ? (
+          <span className="bad" role="alert">
+            {error}
+          </span>
+        ) : e.has_key ? (
+          "A token is saved. I keep it in your system's password store and send it only to this address."
+        ) : (
+          "Only if the server asks for one. I keep it in your system's password store and send it only to this address."
+        )
+      }
+    >
+      <input
+        className="field-input"
+        type="password"
+        autoComplete="off"
+        aria-label={`${e.name} token`}
+        placeholder={e.has_key ? "Replace it" : "Paste a token"}
+        value={draft}
+        onChange={(ev) => setDraft(ev.target.value)}
+        onKeyDown={(ev) => ev.key === "Enter" && !busy && draft.trim() && run(() => setEngineKey(e.id, draft.trim()))}
+      />
+      <button className="btn-secondary sm" onClick={() => run(() => setEngineKey(e.id, draft.trim()))} disabled={busy || !draft.trim()}>
+        Save
+      </button>
+      {e.has_key && (
+        <button className="btn-text" onClick={() => run(() => clearEngineKey(e.id))} disabled={busy}>
+          Remove
+        </button>
+      )}
+    </Opt>
   );
 }
 
@@ -584,20 +743,24 @@ function BillingGroup({ engine: e, save }: { engine: EngineInfo; save: Save }) {
 }
 
 function PermissionsGroup({ engine: e, save }: { engine: EngineInfo; save: Save }) {
+  // `AGU-UI-3`: an agent on a server has no folder, and what it reads goes to its server.
+  const server = e.kind === "ag-ui";
   return (
     <section className="engines-group" aria-label="Permissions">
       <h3 className="engines-group-title">Permissions</h3>
-      <Opt
-        title="Most it may do"
-        help="Even in a folder where I may edit freely, it never gets more than this. Commands always ask."
-      >
-        <Select
-          label={`${e.name}: the most it may do`}
-          value={e.trust_ceiling}
-          options={TRUST_OPTIONS}
-          onChange={(v) => save({ trust_ceiling: v as EngineTrust })}
-        />
-      </Opt>
+      {!server && (
+        <Opt
+          title="Most it may do"
+          help="Even in a folder where I may edit freely, it never gets more than this. Commands always ask."
+        >
+          <Select
+            label={`${e.name}: the most it may do`}
+            value={e.trust_ceiling}
+            options={TRUST_OPTIONS}
+            onChange={(v) => save({ trust_ceiling: v as EngineTrust })}
+          />
+        </Opt>
+      )}
       <Opt
         as="label"
         title="In scheduled and background jobs"
@@ -610,7 +773,11 @@ function PermissionsGroup({ engine: e, save }: { engine: EngineInfo; save: Save 
         <Opt
           as="label"
           title="Let it use my memory"
-          help="It can search your past chats and saved memories, ask you a question, show a table or progress bar on its card, and suggest something for me to keep. What it finds goes to its model. It cannot save a memory by itself: you read each suggestion first."
+          help={
+            server
+              ? "It can search your past chats and saved memories. What it finds goes to its server, which I don't control."
+              : "It can search your past chats and saved memories, ask you a question, show a table or progress bar on its card, and suggest something for me to keep. What it finds goes to its model. It cannot save a memory by itself: you read each suggestion first."
+          }
         >
           <Toggle checked={e.memory_tools} onChange={(on) => save({ memory_tools: on })} />
         </Opt>
@@ -620,14 +787,19 @@ function PermissionsGroup({ engine: e, save }: { engine: EngineInfo; save: Save 
         <Opt
           as="label"
           title="Let it use my connected apps"
-          help="It can look things up in the apps I'm connected to, like my calendar, mail and chat, and ask to change them. I ask you before anything is changed or sent, and a job nobody is watching can only do what you've already said yes to. What it reads goes to its model. It never gets my Composio key or a sign-in, and which apps it may use follows the persona it runs under. This needs a Composio key under Apps."
+          help={
+            server
+              ? "It can look things up in the apps I'm connected to, like my calendar, mail and chat, and ask to change them. I ask you before anything is changed or sent. What it reads goes to its server, which I don't control. This needs a Composio key under Apps."
+              : "It can look things up in the apps I'm connected to, like my calendar, mail and chat, and ask to change them. I ask you before anything is changed or sent, and a job nobody is watching can only do what you've already said yes to. What it reads goes to its model. It never gets my Composio key or a sign-in, and which apps it may use follows the persona it runs under. This needs a Composio key under Apps."
+          }
         >
           <Toggle checked={e.app_tools} onChange={(on) => save({ app_tools: on })} />
         </Opt>
       )}
       <p className="engines-muted">
-        It runs outside my sandbox, in the folder of the conversation. Its own settings file may allow
-        some steps without asking me, and I'll tell you when that happens.
+        {server
+          ? "It runs on its own server. It can always ask you a question, show a table or progress bar on its card, and suggest something for me to keep; none of that sends your data to it. When it wants to act or needs an answer, it asks you here, and a no goes back to it as a no."
+          : "It runs outside my sandbox, in the folder of the conversation. Its own settings file may allow some steps without asking me, and I'll tell you when that happens."}
       </p>
     </section>
   );
@@ -679,6 +851,8 @@ function AdvancedGroup({ engine: e, save }: { engine: EngineInfo; save: Save }) 
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const custom = !e.builtin;
+  // `AGU-UI-3`: an agent on a server has no arguments and no environment, only Remove.
+  const server = e.kind === "ag-ui";
 
   const commitEnv = (next: { name: string; value: string }[]) => save({ env: envToMap(next) });
 
@@ -694,79 +868,87 @@ function AdvancedGroup({ engine: e, save }: { engine: EngineInfo; save: Save }) 
   return (
     <details className="engines-group engines-advanced">
       <summary className="engines-group-title">Advanced</summary>
-      <label className="engines-block">
-        <span className="engines-label">Extra arguments (one per line)</span>
-        <textarea
-          className="field-input"
-          rows={3}
-          spellCheck={false}
-          value={argsText}
-          onChange={(ev) => setArgsText(ev.target.value)}
-          onBlur={() => {
-            const next = linesToArgs(argsText);
-            if (JSON.stringify(next) !== JSON.stringify(e.extra_args)) save({ extra_args: next });
-          }}
-        />
-      </label>
-      <div className="engines-block">
-        <span className="engines-label">Environment</span>
-        {rows.map((r, i) => (
-          <div className="engines-envrow" key={i}>
-            <input
+      {!server && (
+        <>
+          <label className="engines-block">
+            <span className="engines-label">Extra arguments (one per line)</span>
+            <textarea
               className="field-input"
-              aria-label="Variable name"
-              placeholder="NAME"
-              value={r.name}
-              onChange={(ev) => setRows(rows.map((x, j) => (j === i ? { ...x, name: ev.target.value } : x)))}
-              onBlur={() => commitEnv(rows)}
-            />
-            <input
-              className="field-input"
-              aria-label="Variable value"
-              placeholder="value"
-              value={r.value}
-              onChange={(ev) => setRows(rows.map((x, j) => (j === i ? { ...x, value: ev.target.value } : x)))}
-              onBlur={() => commitEnv(rows)}
-            />
-            <button
-              className="btn-text"
-              aria-label="Remove variable"
-              onClick={() => {
-                const next = rows.filter((_, j) => j !== i);
-                setRows(next);
-                commitEnv(next);
+              rows={3}
+              spellCheck={false}
+              value={argsText}
+              onChange={(ev) => setArgsText(ev.target.value)}
+              onBlur={() => {
+                const next = linesToArgs(argsText);
+                if (JSON.stringify(next) !== JSON.stringify(e.extra_args)) save({ extra_args: next });
               }}
-            >
-              Remove
+            />
+          </label>
+          <div className="engines-block">
+            <span className="engines-label">Environment</span>
+            {rows.map((r, i) => (
+              <div className="engines-envrow" key={i}>
+                <input
+                  className="field-input"
+                  aria-label="Variable name"
+                  placeholder="NAME"
+                  value={r.name}
+                  onChange={(ev) => setRows(rows.map((x, j) => (j === i ? { ...x, name: ev.target.value } : x)))}
+                  onBlur={() => commitEnv(rows)}
+                />
+                <input
+                  className="field-input"
+                  aria-label="Variable value"
+                  placeholder="value"
+                  value={r.value}
+                  onChange={(ev) => setRows(rows.map((x, j) => (j === i ? { ...x, value: ev.target.value } : x)))}
+                  onBlur={() => commitEnv(rows)}
+                />
+                <button
+                  className="btn-text"
+                  aria-label="Remove variable"
+                  onClick={() => {
+                    const next = rows.filter((_, j) => j !== i);
+                    setRows(next);
+                    commitEnv(next);
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+            <button className="btn-text" onClick={() => setRows([...rows, { name: "", value: "" }])}>
+              + Add a variable
             </button>
+            <p className="engines-muted">
+              For keys, use Billing → An API key, so I keep them in the vault. A name that looks like a secret is
+              refused.
+            </p>
           </div>
-        ))}
-        <button className="btn-text" onClick={() => setRows([...rows, { name: "", value: "" }])}>
-          + Add a variable
-        </button>
-        <p className="engines-muted">
-          For keys, use Billing → An API key, so I keep them in the vault. A name that looks like a secret is
-          refused.
-        </p>
-      </div>
+        </>
+      )}
       {custom && (
         <div className="engines-block">
-          <span className="engines-label">Name</span>
-          <input
-            className="field-input"
-            aria-label="Name"
-            defaultValue={e.name}
-            onBlur={(ev) => ev.target.value.trim() !== e.name && save({ display_name: ev.target.value })}
-          />
-          <span className="engines-label">Start arguments (one per line)</span>
-          <textarea
-            className="field-input"
-            rows={2}
-            spellCheck={false}
-            aria-label="Start arguments"
-            defaultValue={e.args.join("\n")}
-            onBlur={(ev) => save({ args: linesToArgs(ev.target.value) })}
-          />
+          {!server && (
+            <>
+              <span className="engines-label">Name</span>
+              <input
+                className="field-input"
+                aria-label="Name"
+                defaultValue={e.name}
+                onBlur={(ev) => ev.target.value.trim() !== e.name && save({ display_name: ev.target.value })}
+              />
+              <span className="engines-label">Start arguments (one per line)</span>
+              <textarea
+                className="field-input"
+                rows={2}
+                spellCheck={false}
+                aria-label="Start arguments"
+                defaultValue={e.args.join("\n")}
+                onBlur={(ev) => save({ args: linesToArgs(ev.target.value) })}
+              />
+            </>
+          )}
           <button className="btn-text danger" onClick={() => setConfirming(true)}>
             Remove this agent
           </button>
@@ -780,7 +962,11 @@ function AdvancedGroup({ engine: e, save }: { engine: EngineInfo; save: Save }) 
       {confirming && (
         <ConfirmDialog
           title={`Remove ${e.name}?`}
-          body="I forget it and its saved settings. The app itself stays on your computer."
+          body={
+            server
+              ? "I forget its address, its token and its saved settings. Whatever it already did on its server stays there."
+              : "I forget it and its saved settings. The app itself stays on your computer."
+          }
           confirmLabel="Remove"
           onConfirm={remove}
           onCancel={() => setConfirming(false)}
@@ -861,6 +1047,86 @@ function AddAcp({
       )}
       <div className="engines-actions">
         <button className="btn-primary" onClick={add} disabled={busy || !name.trim() || !program.trim()}>
+          {busy ? "Checking…" : "Add and check"}
+        </button>
+        <button className="btn-text" onClick={() => onDone(null)}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** `AGU-UI-1`: an agent on a server, by its address. */
+function AddAgUi({
+  onDone,
+  known,
+  adopt,
+}: {
+  onDone: (newId: string | null) => void;
+  known: string[];
+  adopt: (list: EngineInfo[]) => void;
+}) {
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [token, setToken] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function add() {
+    setBusy(true);
+    setError(null);
+    try {
+      const list = await addAgUiEngine(name, url, token);
+      adopt(list);
+      onDone(list.find((x) => !known.includes(x.id))?.id ?? null);
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="engines-addcard">
+      <h3 className="engines-group-title">Add an agent on a server</h3>
+      <p className="engines-muted">
+        Any agent that speaks AG-UI, such as one built with LangGraph, CrewAI, Mastra or Pydantic AI. It
+        runs on its server, not on this computer: it can't see your files, and the task I give it leaves
+        this computer.
+      </p>
+      <label className="engines-block">
+        <span className="engines-label">Name</span>
+        <input className="field-input" value={name} onChange={(ev) => setName(ev.target.value)} />
+      </label>
+      <label className="engines-block">
+        <span className="engines-label">Address</span>
+        <input
+          className="field-input"
+          value={url}
+          placeholder="https://agents.example.com/research"
+          onChange={(ev) => setUrl(ev.target.value)}
+        />
+      </label>
+      <label className="engines-block">
+        <span className="engines-label">Token</span>
+        <input
+          className="field-input"
+          type="password"
+          autoComplete="off"
+          value={token}
+          placeholder="Only if the server asks for one"
+          onChange={(ev) => setToken(ev.target.value)}
+        />
+        <span className="engines-muted">Kept in your system's password store. I send it only to this address.</span>
+      </label>
+      {error && (
+        <p className="engines-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="engines-actions">
+        <button className="btn-primary" onClick={add} disabled={busy || !name.trim() || !url.trim()}>
           {busy ? "Checking…" : "Add and check"}
         </button>
         <button className="btn-text" onClick={() => onDone(null)}>

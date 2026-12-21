@@ -265,7 +265,7 @@ impl Security {
 /// accept. Loosening verification for **loopback only** is what makes those
 /// usable at all; for any other host this stays strict, because there the same
 /// switch would be the difference between private mail and an open door.
-fn is_loopback(host: &str) -> bool {
+pub(crate) fn is_loopback(host: &str) -> bool {
     let h = host.trim().trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
     h == "localhost" || h == "127.0.0.1" || h == "::1" || h.starts_with("127.")
 }

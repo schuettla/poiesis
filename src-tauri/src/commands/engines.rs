@@ -63,11 +63,11 @@ pub async fn engines_update_cmd(db: State<'_, Db>, id: String, patch: EnginePatc
     if patch.payment.as_deref() == Some("api-key") && !secrets::has_secret(secrets::SERVICE_ENGINES, &id) {
         return Err(msg("Paste a key first."));
     }
-    let program_before = row.program.clone();
+    let (program_before, url_before) = (row.program.clone(), row.url.clone());
     apply_patch(&mut row, &patch, catalog::find(&id)).map_err(msg)?;
     db.save_engine_settings(&row).map_err(msg)?;
-    if row.program != program_before {
-        // A new path: look at it now, so the row shows the truth.
+    // A new path or a new address: look at it now, so the row shows the truth.
+    if row.program != program_before || row.url != url_before {
         let roots = engines::locate::SearchRoots::from_system();
         engines::refresh(&db, &roots, &id, 0).await.map_err(msg)?;
     }
@@ -102,6 +102,35 @@ pub async fn engines_add_acp_cmd(
     engines::list_infos(&db).map_err(msg)
 }
 
+/// `AGU-2`: add an agent on a server by its address. The token, if there is one,
+/// goes to the credential store and nowhere else.
+#[tauri::command]
+pub async fn engines_add_agui_cmd(db: State<'_, Db>, display_name: String, url: String, token: String) -> Cmd<Vec<EngineInfo>> {
+    let name = display_name.trim();
+    if name.is_empty() {
+        return Err(msg("Give it a name."));
+    }
+    // Its cards are matched to it by name, so two agents may not share one.
+    if engines::list_infos(&db).map_err(msg)?.iter().any(|e| e.name.trim().eq_ignore_ascii_case(name)) {
+        return Err(msg("Another agent already has that name."));
+    }
+    let url = engines::agui::check_url(&url).map_err(msg)?;
+    let token = token.trim();
+    if token.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(msg("That doesn't look like a token."));
+    }
+    let id = format!("ag-ui:custom-{}", uuid::Uuid::new_v4().simple());
+    let mut row = crate::db::engines::EngineRow::new(&id, "ag-ui", name);
+    row.url = Some(url);
+    if !token.is_empty() {
+        secrets::set_secret(secrets::SERVICE_ENGINES, &id, token).map_err(msg)?;
+    }
+    db.insert_engine_if_absent(&row).map_err(msg)?;
+    let roots = engines::locate::SearchRoots::from_system();
+    engines::refresh(&db, &roots, &id, 0).await.map_err(msg)?;
+    engines::list_infos(&db).map_err(msg)
+}
+
 /// Forget an agent that was added by hand, and its key.
 #[tauri::command]
 pub fn engines_remove_cmd(db: State<'_, Db>, id: String) -> Cmd<Vec<EngineInfo>> {
@@ -116,15 +145,21 @@ pub fn engines_remove_cmd(db: State<'_, Db>, id: String) -> Cmd<Vec<EngineInfo>>
 /// Save an API key for an agent. Write-only: nothing returns it.
 #[tauri::command]
 pub fn engines_set_key_cmd(db: State<'_, Db>, id: String, key: String) -> Cmd<Vec<EngineInfo>> {
-    let entry = catalog::find(&id).ok_or_else(|| msg("I don't know an API-key mode for this app."))?;
-    if entry.api_key_env.is_none() {
-        return Err(msg("I don't know an API-key mode for this app yet."));
+    // `AGU-UI-3`: the token of an agent on a server is kept in the same place.
+    let on_server = db.get_engine(&id).map_err(msg)?.is_some_and(|r| r.kind == "ag-ui");
+    if !on_server {
+        let entry = catalog::find(&id).ok_or_else(|| msg("I don't know an API-key mode for this app."))?;
+        if entry.api_key_env.is_none() {
+            return Err(msg("I don't know an API-key mode for this app yet."));
+        }
     }
     let key = key.trim();
     if key.is_empty() || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(msg("That doesn't look like a key."));
     }
-    engines::ensure_row(&db, &id).map_err(msg)?;
+    if !on_server {
+        engines::ensure_row(&db, &id).map_err(msg)?;
+    }
     secrets::set_secret(secrets::SERVICE_ENGINES, &id, key).map_err(msg)?;
     engines::list_infos(&db).map_err(msg)
 }

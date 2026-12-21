@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useAppStore } from "../../lib/store";
 import type { AppTool, CallKind, Decision, PermissionRequest, ToolView } from "../../lib/api";
-import { matchedTitle, ruleLine } from "../../lib/engines";
+import { matchedTitle, planWhen, ruleLine } from "../../lib/engines";
 import { capabilityChoices } from "../../lib/permissionChoices";
 import { ToolChips } from "../Apps/ConnectorGate";
 import ImageByPath from "../Conversation/ImageByPath";
@@ -239,6 +239,7 @@ function useEngineId(name: string | undefined): string | undefined {
 function EnginePrompt({ request, onResolve }: { request: PermissionRequest; onResolve: (d: Decision) => void }) {
   const openEngines = useAppStore((s) => s.openEngines);
   const engineId = useEngineId(request.engine);
+  const onServer = useAppStore((s) => s.engines.find((e) => e.name === request.engine)?.kind === "ag-ui");
   const argv = request.argv ?? [];
   return (
     <>
@@ -254,7 +255,11 @@ function EnginePrompt({ request, onResolve }: { request: PermissionRequest; onRe
         </ol>
       )}
       {request.diff && <pre className="permission-diff">{request.diff}</pre>}
-      <p className="permission-where">It runs outside my sandbox, in {request.path}</p>
+      <p className="permission-where">
+        {onServer ? "It runs on its own server, not on this computer." : `It runs outside my sandbox, in ${request.path}`}
+        {/* `ASK-UI-1`: a server agent's request has an end. */}
+        {request.expires_at_ms != null && ` · I'll stop waiting at ${planWhen(request.expires_at_ms)}`}
+      </p>
       <div className="permission-actions">
         <button className="permission-btn primary" onClick={() => onResolve("once")}>
           Allow once

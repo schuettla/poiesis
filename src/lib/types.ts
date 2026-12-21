@@ -703,6 +703,8 @@ export interface PendingQuestion {
   /** `TEAM-12`: the card's own heading, and the words of a checkbox beside its buttons. */
   title?: string;
   check?: string;
+  /** `ASK-1`: when Poiesis stops waiting for an answer, in ms since 1970. */
+  expiresAtMs?: number;
 }
 
 /** `AGC-2`: the one suggestion on screen. Replaced, never stacked. */

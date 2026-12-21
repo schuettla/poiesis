@@ -45,6 +45,7 @@ pub mod log;
 pub mod mail;
 pub mod mail_sync;
 pub mod memory_skill;
+pub mod patch;
 pub mod phash;
 pub mod plan;
 pub mod present;
@@ -186,11 +187,16 @@ pub enum AgentEvent {
         data: serde_json::Value,
     },
     /// An in-place update of an existing block (e.g. mark plan steps done, refresh
-    /// a progress meter). The renderer patches the block matching `id`.
+    /// a progress meter). The renderer patches the block matching `id`. Exactly
+    /// one of `data` (the whole block) and `patch` (RFC 6902 changes to what the
+    /// window holds) is set.
     BlockUpdate {
         id: String,
         title: String,
-        data: serde_json::Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        data: Option<serde_json::Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        patch: Option<serde_json::Value>,
     },
     /// The per-conversation durable session state changed (Phase C `remember`).
     StateUpdate { state: serde_json::Value },
@@ -559,6 +565,10 @@ pub enum AgentEvent {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         check: Option<String>,
+        /// `ASK-1`: when Poiesis stops waiting for an answer (ms since 1970). The
+        /// lead's own questions wait for as long as it takes and have none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expires_at_ms: Option<i64>,
     },
     /// `MCPS-2`: a question an agent app put to the person is no longer wanted
     /// (it hung up, was stopped, or nobody answered), so its card comes off.

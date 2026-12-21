@@ -1,0 +1,14 @@
+data: {"type":"RUN_STARTED","threadId":"THREADID","runId":"RUNID"}
+
+data: {"type":"TOOL_CALL_START","toolCallId":"u1","toolCallName":"launch_missiles"}
+
+data: {"type":"TOOL_CALL_END","toolCallId":"u1"}
+
+data: {"type":"TOOL_CALL_START","toolCallId":"b1","toolCallName":"present"}
+
+data: {"type":"TOOL_CALL_ARGS","toolCallId":"b1","delta":"{not json"}
+
+data: {"type":"TOOL_CALL_END","toolCallId":"b1"}
+
+data: {"type":"RUN_FINISHED","threadId":"THREADID","runId":"RUNID","outcome":{"type":"success","pendingToolCallIds":["u1","b1","zz"]}}
+

@@ -1,0 +1,10 @@
+data: {"type":"RUN_STARTED","threadId":"THREADID","runId":"RUNID"}
+
+data: {"type":"TOOL_CALL_START","toolCallId":"r1","toolCallName":"recall"}
+
+data: {"type":"TOOL_CALL_ARGS","toolCallId":"r1","delta":"{\"query\": \"pnpm\"}"}
+
+data: {"type":"TOOL_CALL_END","toolCallId":"r1"}
+
+data: {"type":"RUN_FINISHED","threadId":"THREADID","runId":"RUNID","outcome":{"type":"success","pendingToolCallIds":["r1"]}}
+

@@ -7,7 +7,8 @@
  * would read three agents' work as one agent's — which is exactly the
  * confusion the `Sub` wrapper exists to prevent.
  */
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as api from "./api";
 import { stillWorking } from "./api";
 import { applySubEvent, useAppStore, withSubRuns } from "./store";
 import type { Conversation, SubRun } from "./types";
@@ -144,6 +145,33 @@ describe("a child's events", () => {
     // A workspace surface is a chat's, never a job card's.
     applySubEvent(set, RUN, { type: "block", id: "s1", message_id: null, kind: "surface", title: "Workspace", data: {} });
     expect(useAppStore.getState().subRuns[RUN].blocks).toHaveLength(1);
+  });
+
+  /// `WIRE-2`: an update can be changes to the table the card holds, not the whole table.
+  it("apply an update that is a patch to the block the card holds", () => {
+    const rows = [["a.rs", "boom"], ["b.rs", "boom"]];
+    applySubEvent(set, RUN, { type: "block", id: "b1", message_id: null, kind: "table", title: "Failing", data: { columns: ["file", "error"], rows } });
+    applySubEvent(set, RUN, { type: "block_update", id: "b1", title: "Failing", patch: [{ op: "replace", path: "/rows/1/1", value: "fixed" }] });
+    const blocks = useAppStore.getState().subRuns[RUN].blocks!;
+    expect(blocks[0].data).toEqual({ columns: ["file", "error"], rows: [["a.rs", "boom"], ["b.rs", "fixed"]] });
+    expect(rows[1][1]).toBe("boom");
+  });
+
+  it("read the block again when a patch does not fit, or the card holds nothing to patch", async () => {
+    const whole = { columns: ["file"], rows: [["c.rs"]] };
+    const read = vi.spyOn(api, "listBlocks").mockResolvedValue([
+      { id: "b1", kind: "table", title: "Failing", data_json: JSON.stringify(whole), state_json: null, message_id: null } as never,
+    ]);
+    applySubEvent(set, RUN, { type: "block", id: "b1", message_id: null, kind: "table", title: "Failing", data: { columns: ["file"], rows: [] } });
+    applySubEvent(set, RUN, { type: "block_update", id: "b1", title: "Failing", patch: [{ op: "replace", path: "/nope/0", value: 1 }] });
+    await vi.waitFor(() => expect(useAppStore.getState().subRuns[RUN].blocks![0].data).toEqual(whole));
+    expect(read).toHaveBeenCalledWith("conv-child");
+
+    // A patch for a block the card never saw: the same.
+    useAppStore.setState({ subRuns: { [RUN]: child() } });
+    applySubEvent(set, RUN, { type: "block_update", id: "b1", title: "Failing", patch: [{ op: "replace", path: "/rows/0", value: [] }] });
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    read.mockRestore();
   });
 
   it("are dropped for a run this session never saw, rather than inventing one", () => {

@@ -169,6 +169,15 @@ pub async fn flush<T>(asks: &mut Asks<'_, T>) {
     let _ = tokio::time::timeout(std::time::Duration::from_millis(800), async { while asks.next().await.is_some() {} }).await;
 }
 
+/// What the user (or the lead) typed while the agent worked, as one message.
+pub fn steers_of(job: &Job<'_>) -> Option<String> {
+    let all = job.run.drain_steers();
+    if all.is_empty() {
+        return None;
+    }
+    Some(all.iter().map(steer_text).collect::<Vec<_>>().join("\n\n"))
+}
+
 /// What a message typed while the agent works says to it. The lead's words are
 /// marked, so the agent can tell an instruction from the user's own message.
 pub fn steer_text(steer: &Steer) -> String {

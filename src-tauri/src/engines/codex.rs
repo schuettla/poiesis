@@ -568,7 +568,7 @@ async fn begin_turn(
 /// or `cancel`.
 async fn decide(port: &Port<'_>, id: Value, ask: Ask, stop: &CancelFlag) -> AskReply {
     let gone = CancelFlag::new();
-    let verdict = port.decide(&ask.tool, &ask.input, &gone, stop).await;
+    let verdict = port.decide(&ask.tool, &ask.input, &gone, stop, None).await;
     // Stop: the question is withdrawn and Codex is told so.
     if stop.is_cancelled() {
         return AskReply { id, result: json!({"decision": "cancel"}), refused: None };
@@ -1417,7 +1417,7 @@ mod tests {
     /// timeout longer than a question waits; no `config` without the switch.
     #[test]
     fn our_server_is_mounted_in_the_thread_config_only_when_asked_for() {
-        let launch = Launch { program: "codex".into(), base_args: vec![], extra_args: vec![], env: vec![], auto_env: vec![], model: None, expect_name: None };
+        let launch = Launch { program: "codex".into(), base_args: vec![], extra_args: vec![], env: vec![], auto_env: vec![], model: None, expect_name: None, endpoint: None };
         let turn = ExternalTurn { launch: &launch, task: String::new(), cwd: PathBuf::from(CWD), tool_free: false, cancel: CancelFlag::new(), timeout: Duration::from_secs(5), job: None };
         let with = thread_params(&turn, Some(Trust::Confirm), Some("http://127.0.0.1:9/tok/mcp"));
         assert_eq!(with["config"]["mcp_servers"]["poiesis"]["url"], "http://127.0.0.1:9/tok/mcp");

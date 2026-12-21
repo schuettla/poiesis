@@ -39,6 +39,11 @@
 .question-card-text .run-text > :last-child {
   margin-bottom: 0;
 }
+.question-card-until {
+  margin: 0;
+  font-size: var(--fs-footnote);
+  color: var(--ink-muted);
+}
 .question-card-options {
   display: flex;
   flex-direction: column;

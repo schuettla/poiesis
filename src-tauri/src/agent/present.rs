@@ -182,7 +182,8 @@ fn render_ui(ctx: &ToolContext<'_>, args: &serde_json::Value) -> Result<String, 
         ctx.db
             .update_block_data(&block.id, SURFACE_TITLE, &data_json)
             .map_err(|e| format!("couldn't update the surface: {e}"))?;
-        ctx.sink.block_update(&block.id, SURFACE_TITLE, &tree);
+        let old: Option<serde_json::Value> = serde_json::from_str(&block.data_json).ok();
+        ctx.sink.block_update(&block.id, SURFACE_TITLE, old.as_ref(), &tree);
         let _ = ctx
             .db
             .log_activity(Some(ctx.conversation_id), "surface", "revised the workspace");

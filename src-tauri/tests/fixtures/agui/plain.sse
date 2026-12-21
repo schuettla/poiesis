@@ -1,0 +1,12 @@
+data: {"type":"RUN_STARTED","threadId":"THREADID","runId":"RUNID"}
+
+data: {"type":"TEXT_MESSAGE_START","messageId":"m1","role":"assistant"}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"Hello "}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"world"}
+
+data: {"type":"TEXT_MESSAGE_END","messageId":"m1"}
+
+data: {"type":"RUN_FINISHED","threadId":"THREADID","runId":"RUNID","usage":[{"model":"model-x","inputTokens":10,"outputTokens":5}]}
+

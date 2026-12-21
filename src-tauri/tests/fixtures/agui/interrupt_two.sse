@@ -1,0 +1,4 @@
+data: {"type":"RUN_STARTED","threadId":"THREADID","runId":"RUNID"}
+
+data: {"type":"RUN_FINISHED","threadId":"THREADID","runId":"RUNID","outcome":{"type":"interrupt","interrupts":[{"id":"i1","reason":"confirmation","message":"Go on?"},{"id":"i2","reason":"input_required","message":"Which colour?","responseSchema":{"type":"string","enum":["red","blue"]}}]}}
+

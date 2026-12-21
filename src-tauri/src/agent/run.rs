@@ -864,11 +864,16 @@ impl AgentEventSink {
             data: data.clone(),
         });
     }
-    pub fn block_update(&self, id: &str, title: &str, data: &serde_json::Value) {
+    /// `old` is the block's data before this change. With it, and when the
+    /// change is much shorter than `new`, the window gets the change.
+    pub fn block_update(&self, id: &str, title: &str, old: Option<&serde_json::Value>, new: &serde_json::Value) {
+        let patch = old.and_then(|o| super::patch::delta(o, new));
+        let data = if patch.is_some() { None } else { Some(new.clone()) };
         self.send(AgentEvent::BlockUpdate {
             id: id.to_string(),
             title: title.to_string(),
-            data: data.clone(),
+            data,
+            patch,
         });
     }
     pub fn state_update(&self, state: &serde_json::Value) {
@@ -5653,6 +5658,7 @@ impl TurnCtx<'_> {
             multi,
             title,
             check,
+            expires_at_ms: None,
         });
         match crate::runtime::proxy::until_cancelled(&self.cancel, waiting).await {
             Some(Ok(answer)) => Ok(answer),
@@ -6704,6 +6710,32 @@ mod tests {
             Ok(())
         });
         (AgentEventSink::new(channel), seen)
+    }
+
+    /// `WIRE-2`: a small change to a large block goes out as a patch, anything
+    /// else goes out whole, and a patch applied to the old block gives the new one.
+    #[test]
+    fn a_block_update_is_a_patch_only_when_the_old_data_is_known_and_the_change_is_small() {
+        let (sink, seen) = recording_sink();
+        let rows: Vec<serde_json::Value> = (0..30).map(|i| serde_json::json!([format!("file{i}.rs"), "boom boom boom"])).collect();
+        let old = serde_json::json!({ "columns": ["file", "error"], "rows": rows });
+        let mut new = old.clone();
+        new["rows"][7][1] = serde_json::json!("fixed");
+
+        sink.block_update("b1", "Failing", Some(&old), &new);
+        sink.block_update("b1", "Failing", None, &new);
+        sink.block_update("b1", "Failing", Some(&serde_json::json!({"a": 1})), &serde_json::json!({"b": 2}));
+
+        let events = seen.lock().unwrap().clone();
+        let updates: Vec<_> = events.iter().filter(|e| e["type"] == "block_update").collect();
+        assert_eq!(updates.len(), 3);
+        assert!(updates[0].get("data").is_none(), "{}", updates[0]);
+        assert_eq!(updates[0]["patch"].as_array().unwrap().len(), 1);
+        let mut held = old.clone();
+        crate::agent::patch::apply(&mut held, &updates[0]["patch"]).unwrap();
+        assert_eq!(held, new);
+        assert!(updates[1].get("patch").is_none() && updates[1]["data"] == new, "no old data: whole");
+        assert!(updates[2].get("patch").is_none() && updates[2]["data"] == serde_json::json!({"b": 2}), "no gain: whole");
     }
 
     fn binding_at(url: String) -> McpBinding {

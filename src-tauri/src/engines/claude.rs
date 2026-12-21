@@ -267,7 +267,7 @@ async fn answer(job: &Job<'_>, call: McpCall, stop: &CancelFlag) {
         // each one only suggests or shows, so the question would be noise.
         approve::Verdict::Allow
     } else {
-        job.port.decide(&tool, &input, &call.gone, stop).await
+        job.port.decide(&tool, &input, &call.gone, stop, None).await
     };
     let _ = call.reply.send(verdict.to_claude_json(&input));
 }
