@@ -1,0 +1,15 @@
+{
+  "_comment": "hand-written from plans/CHATGPT_PLAN_PLAN.md 0.3, not recorded from OpenAI",
+  "models": [
+    {
+      "slug": "gpt-5.2",
+      "display_name": "GPT-5.2",
+      "visibility": "list"
+    },
+    {
+      "slug": "internal-tool-model",
+      "display_name": "Internal",
+      "visibility": "hide"
+    }
+  ]
+}

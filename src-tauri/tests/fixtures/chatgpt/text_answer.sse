@@ -1,0 +1,14 @@
+: hand-written from plans/CHATGPT_PLAN_PLAN.md 0.3, not recorded from OpenAI
+
+event: response.created
+data: {"type":"response.created","response":{"id":"resp_1"}}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","item_id":"msg_1","delta":"Hel"}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","item_id":"msg_1","delta":"lo"}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","usage":{"input_tokens":12,"output_tokens":3,"input_tokens_details":{"cached_tokens":4}}}}
+

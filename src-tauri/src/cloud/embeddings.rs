@@ -409,7 +409,7 @@ pub fn facts(db: &Db, source: &Source) -> Option<CloudEmbedModel> {
     match source.provider()? {
         Provider::OpenAi => openai_models().into_iter().find(|m| m.source == id),
         Provider::OpenRouter => cached_catalog(db)?.models.into_iter().find(|m| m.source == id),
-        Provider::Anthropic => None,
+        Provider::Anthropic | Provider::ChatGpt => None,
     }
 }
 

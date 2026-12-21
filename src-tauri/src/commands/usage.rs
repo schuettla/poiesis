@@ -19,6 +19,9 @@ pub struct PricedBucket {
     /// `None` means the price is unknown, which is never the same as free. The
     /// UI shows the token count in that case.
     pub cost_usd: Option<f64>,
+    /// `CGP-8`: a run on the person's ChatGPT plan. It has no price, and that is not a gap in
+    /// the price table.
+    pub on_plan: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -41,13 +44,20 @@ pub struct PricedUsage {
 /// and adding a known price to an unknown one would read as a total when it is
 /// a floor. Those keep `None` and show tokens.
 fn price(db: &Db, bucket: UsageBucket, by_model: bool) -> PricedBucket {
-    let cost_usd = if by_model && bucket.provenance != "local" {
+    let on_plan = by_model && bucket.key.starts_with("chatgpt:");
+    let cost_usd = if by_model && bucket.provenance != "local" && !on_plan {
         pricing::cost_usd(&bucket.key, bucket.prompt_tokens, bucket.output_tokens)
             .or_else(|| embedding_price(db, &bucket))
     } else {
         None
     };
-    PricedBucket { bucket, cost_usd }
+    PricedBucket { bucket, cost_usd, on_plan }
+}
+
+/// Whether a model row has no price for a reason that is a gap: a local run costs nothing and a
+/// run on the person's ChatGPT plan has no price by design (`CGP-8`), so neither is one.
+fn some_prices_unknown(by_model: &[PricedBucket]) -> bool {
+    by_model.iter().any(|b| b.cost_usd.is_none() && b.bucket.provenance != "local" && !b.on_plan)
 }
 
 /// An embedding model the price table doesn't know (`EMR-2`): its bucket is
@@ -82,9 +92,7 @@ pub fn usage_summary_cmd(db: State<'_, Db>, days: Option<i64>) -> Result<PricedU
         .map_err(|e| PoiesisError::Message(e.to_string()))?;
 
     let by_model: Vec<PricedBucket> = by_model.into_iter().map(|b| price(&db, b, true)).collect();
-    let some_prices_unknown = by_model
-        .iter()
-        .any(|b| b.cost_usd.is_none() && b.bucket.provenance != "local");
+    let some_prices_unknown = some_prices_unknown(&by_model);
     // The total is the sum of the model rows we could price. Saying so is the
     // point: a run on a model we have no price for is real spend that this
     // number does not contain.
@@ -94,6 +102,7 @@ pub fn usage_summary_cmd(db: State<'_, Db>, days: Option<i64>) -> Result<PricedU
         total: PricedBucket {
             bucket: total,
             cost_usd: (priced_total > 0.0).then_some(priced_total),
+            on_plan: false,
         },
         by_day: by_day.into_iter().map(|b| price(&db, b, false)).collect(),
         by_model,
@@ -137,6 +146,33 @@ mod tests {
         let usd = price(&db, row("openrouter:qwen/qwen3-embedding-8b@4096"), true).cost_usd.unwrap();
         assert!((usd - 0.02).abs() < 1e-9, "got {usd}");
         assert!(price(&db, row("openrouter:someone/unlisted-embed@768"), true).cost_usd.is_none());
+    }
+
+    /// `CGP-8`: a plan run has tokens and no price, and it is not a hole in the price table.
+    #[test]
+    fn a_plan_row_is_on_plan_and_not_an_unknown_price() {
+        let db = Db::open_in_memory().unwrap();
+        let row = |key: &str| UsageBucket {
+            key: key.into(),
+            provenance: "cloud".into(),
+            prompt_tokens: 1_000_000,
+            ..Default::default()
+        };
+        // The model it runs has a price on an API key; on the plan it has none.
+        let plan = price(&db, row("chatgpt:gpt-4o"), true);
+        assert!(plan.on_plan && plan.cost_usd.is_none());
+        let paid = price(&db, row("gpt-4o"), true);
+        assert!(!paid.on_plan && paid.cost_usd.is_some());
+
+        let rows = vec![plan, paid];
+        assert!(!some_prices_unknown(&rows));
+        let total: f64 = rows.iter().filter_map(|b| b.cost_usd).sum();
+        assert_eq!(Some(total), rows[1].cost_usd, "the total is the priced row alone");
+        // An unpriced API model still is a gap.
+        let unknown = price(&db, row("no-such-model-xyz"), true);
+        assert!(some_prices_unknown(&[unknown]));
+        // A day or a conversation is never on the plan: it may mix models.
+        assert!(!price(&db, row("chatgpt:gpt-4o"), false).on_plan);
     }
 
     fn bucket(name: &str) -> AgentAppBucket {

@@ -1373,6 +1373,11 @@ fn run_cost(provenance: &str, model_name: &str, usage: Option<Usage>) -> Option<
     if provenance == "local" {
         return None;
     }
+    // `CGP-8`: a run on a ChatGPT plan costs the plan's room, not money (D5), so an allowance
+    // charges it nothing.
+    if model_name.starts_with("chatgpt:") {
+        return None;
+    }
     let usage = usage?;
     crate::cloud::pricing::cost_usd(model_name, usage.prompt_tokens, usage.output_tokens)
 }
@@ -6413,6 +6418,14 @@ mod tests {
         assert_eq!(run_cost("cloud", "no-such-model-xyz", used), None, "no price");
         let priced = run_cost("cloud", "claude-sonnet-4-5", used).expect("priced");
         assert!(priced > 0.0);
+    }
+
+    /// `CGP-8`: the same model on the person's ChatGPT plan is not money, so an allowance charges 0.
+    #[test]
+    fn a_plan_run_costs_no_money() {
+        let used = Some(Usage { prompt_tokens: 1_000_000, output_tokens: 1_000_000, cached_tokens: None });
+        assert!(run_cost("cloud", "gpt-4o", used).is_some(), "on an API key it has a price");
+        assert_eq!(run_cost("cloud", "chatgpt:gpt-4o", used), None);
     }
 
     /// A result store in a throwaway directory, as `results.rs`'s own tests do.

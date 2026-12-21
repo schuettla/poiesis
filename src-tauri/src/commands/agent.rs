@@ -81,7 +81,10 @@ pub(crate) async fn resolve_turn(
     // Key for per-model tool reliability stats (GRM-4): the cloud/endpoint
     // model id, or the running local model's file stem.
     let model_name = if is_remote {
-        target.model.clone().unwrap_or_else(|| "cloud".to_string())
+        let model = target.model.clone().unwrap_or_else(|| "cloud".to_string());
+        // `CGP-4`: a plan run is kept apart in Usage and in tool stats, and the price table
+        // finds nothing for it (D5).
+        if target.provider.as_deref() == Some("chatgpt") { format!("chatgpt:{model}") } else { model }
     } else {
         mgr.engine_model_name().await.unwrap_or_else(|| "local".to_string())
     };
@@ -718,6 +721,14 @@ pub(crate) fn build_cloud_endpoint(target: &ChatTarget) -> Result<ChatEndpoint, 
         .model
         .clone()
         .ok_or("This cloud model is missing its model id.")?;
+    // `CGP-4`: a plan holds no key. The adapter asks for a token when it sends.
+    if provider.signs_in() {
+        return if cloud::has_key(provider) {
+            Ok(ChatEndpoint::ChatGpt { model })
+        } else {
+            Err("Not signed in to ChatGPT. Continue with ChatGPT in Settings → Providers to use your plan.".to_string())
+        };
+    }
     let key = cloud::get_key(provider).ok_or_else(|| {
         format!(
             "No API key for {}. Connect it in Settings → Providers to use its models.",

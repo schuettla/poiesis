@@ -40,6 +40,7 @@ function money(usd: number): string {
  * measurement rather than as the point. */
 function priceLine(row: api.UsageBucket): string {
   if (row.provenance === "local") return "on your device, no cost";
+  if (row.on_plan) return "on your ChatGPT plan";
   if (row.cost_usd !== null) return money(row.cost_usd);
   return "price unknown";
 }

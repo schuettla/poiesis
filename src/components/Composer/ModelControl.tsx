@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useAppStore, useSelectedModel } from "../../lib/store";
+import { CHATGPT_USAGE_URL } from "../../lib/api";
 import { LEVEL_EFFORT, LEVEL_NAMES, chatLevel, chatNeedsPick } from "../../lib/autoModel";
 import { isMediaModel } from "../../lib/modelPrefs";
 import { ModelList } from "../ModelPicker/ModelPicker";
@@ -100,6 +102,9 @@ export default function ModelControl({
   }, [open]);
 
   const showRing = !!usage && usage.fill >= 0.5;
+  // `CGP-UI-3`: OpenAI asks that a plan in use says so, with a way to see and cap it. Auto has not
+  // chosen yet while the trigger says "Auto"; once it has, the chat's model is the one shown.
+  const onPlan = !media && !auto && selected.provider === "chatgpt";
   const effortLabel = `${current.label}${byAuto ? " (set by Auto)" : chipped ? " (just this message)" : ""}`;
 
   return (
@@ -113,6 +118,7 @@ export default function ModelControl({
           `Model: ${name}`,
           media ? null : `Effort: ${effortLabel}`,
           usage ? `Context: ${usage.label}` : null,
+          onPlan ? "Using ChatGPT plan" : null,
         ]
           .filter(Boolean)
           .join("\n")}
@@ -171,6 +177,17 @@ export default function ModelControl({
                     <span>{e.label}</span>
                   </button>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {onPlan && (
+            <div className="mc-section">
+              <div className="mc-section-head">
+                <span>Using ChatGPT plan</span>
+                <button className="link-button mc-section-hint" onClick={() => openUrl(CHATGPT_USAGE_URL)}>
+                  Manage usage ↗
+                </button>
               </div>
             </div>
           )}

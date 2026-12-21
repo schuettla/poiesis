@@ -1,0 +1,5 @@
+: hand-written from plans/CHATGPT_PLAN_PLAN.md 0.3, not recorded from OpenAI
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","item_id":"msg_1","delta":"Half an ans"}
+

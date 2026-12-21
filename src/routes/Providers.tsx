@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
+  CHATGPT_USAGE_URL,
+  chatgptSignIn,
+  chatgptSignInCancel,
+  chatgptSignOut,
   decideCloudStatus,
+  getSetting,
   inTauri,
+  setSetting,
   verifyProviderKey,
   clearProviderKey,
   mediaSpend as mediaSpendApi,
@@ -35,6 +41,21 @@ function unlockedSentence(p: ProviderInfo, chatCount: number): string {
   if (media.length) parts.push(media.join(" and "));
   if (parts.length === 0) return "Connected.";
   return `Connected — ${parts.join(", ")} ${parts.length === 1 && chatCount === 1 ? "is" : "are"} now available.`;
+}
+
+/** `CGP-UI-2`: set once the welcome dialog was answered. Never cleared, so a second sign-in
+ * stays quiet. */
+const WELCOME_KEY = "chatgpt.welcome_seen";
+
+/** OpenAI's mark, in the colour that reads on the current theme. Both files ship in the repo. */
+function ChatGptMark() {
+  const base = import.meta.env.BASE_URL;
+  return (
+    <span className="chatgpt-mark" aria-hidden="true">
+      <img className="for-light" src={`${base}provider-logos/chatgpt-black.svg`} alt="" />
+      <img className="for-dark" src={`${base}provider-logos/chatgpt-white.svg`} alt="" />
+    </span>
+  );
 }
 
 /** The first of the month, as a day count `usageSummary` understands. */
@@ -147,6 +168,11 @@ function ProviderCard({ provider: p }: { provider: ProviderInfo }) {
   const [success, setSuccess] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  // `CGP-UI-1`: a provider you sign in to has no key field. It waits for the browser instead.
+  const signIn = p.auth === "sign-in";
+  const [waiting, setWaiting] = useState(false);
+  const cancelled = useRef(false);
+  const [welcome, setWelcome] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   const chatCount = models.filter((m) => m.provenance === "cloud" && !m.modality && m.provider === p.id).length;
@@ -158,9 +184,25 @@ function ProviderCard({ provider: p }: { provider: ProviderInfo }) {
   useEffect(() => {
     if (providerFocus !== p.id) return;
     ref.current?.scrollIntoView({ block: "center" });
-    if (!p.key_set) setFormOpen(true);
+    if (!p.key_set && !signIn) setFormOpen(true);
     useAppStore.setState({ providerFocus: null });
-  }, [providerFocus, p.id, p.key_set]);
+  }, [providerFocus, p.id, p.key_set, signIn]);
+
+  // `CGP-UI-2`: welcome once, when the card first shows the plan signed in. That is also right for
+  // a sign-in finished while the person was on another page, whose wait this card never saw end.
+  useEffect(() => {
+    if (!signIn || !p.key_set) return;
+    let live = true;
+    // A failed read counts as seen: a dialog that cannot be remembered would come back every time.
+    getSetting(WELCOME_KEY)
+      .catch(() => "1")
+      .then((seen) => {
+        if (live && (seen === null || seen === undefined)) setWelcome(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [signIn, p.key_set]);
 
   async function connect() {
     const key = draft.trim();
@@ -185,6 +227,48 @@ function ProviderCard({ provider: p }: { provider: ProviderInfo }) {
     }
   }
 
+  /** `CGP-UI-1`: Continue with ChatGPT. The sentence from Rust is shown as it is. */
+  async function continueWithChatGpt() {
+    cancelled.current = false;
+    setWaiting(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      await chatgptSignIn();
+      await Promise.all([refreshCloud(), refreshMediaModels()]);
+    } catch (e) {
+      if (!cancelled.current) setError(String(e).replace(/^Error:\s*/, ""));
+    } finally {
+      setWaiting(false);
+    }
+  }
+
+  function cancelSignIn() {
+    cancelled.current = true;
+    chatgptSignInCancel().catch(() => {});
+  }
+
+  async function closeWelcome(openUsage: boolean) {
+    setWelcome(false);
+    await setSetting(WELCOME_KEY, "1").catch(() => {});
+    if (openUsage) openUrl(CHATGPT_USAGE_URL);
+  }
+
+  /** An `Err` here still means signed out on this computer; its sentence tells what OpenAI said. */
+  async function signOut() {
+    setConfirming(false);
+    setBusy(true);
+    setSuccess(null);
+    try {
+      await chatgptSignOut();
+    } catch (e) {
+      setSuccess(String(e).replace(/^Error:\s*/, ""));
+    } finally {
+      await Promise.all([refreshCloud(), refreshMediaModels()]);
+      setBusy(false);
+    }
+  }
+
   async function disconnect() {
     setConfirming(false);
     setBusy(true);
@@ -199,7 +283,7 @@ function ProviderCard({ provider: p }: { provider: ProviderInfo }) {
 
   const defaultHere = defaultChat?.startsWith(`cloud:${p.id}:`) ?? false;
   const disconnectBody =
-    `${p.name}'s models stop working in Poiesis. Chats that use them fall back to your default.` +
+    `${signIn ? "Its" : `${p.name}'s`} models stop working in Poiesis. Chats that use them fall back to your default.` +
     (defaultHere
       ? ` ${labels[defaultChat!] ?? "Your default model"} is one of them, so your next favorite takes over.`
       : "");
@@ -214,6 +298,14 @@ function ProviderCard({ provider: p }: { provider: ProviderInfo }) {
         </span>
       </div>
       <p className="provider-card-unlocks">{unlocksLine(p, p.key_set ? chatCount : 0)}</p>
+      {signIn && !p.key_set && (
+        <p className="provider-card-unlocks">
+          Uses your ChatGPT Go, Plus, Pro or Business plan. Nothing is billed to an API key.
+        </p>
+      )}
+      {signIn && p.key_set && p.account && (
+        <p className="provider-card-unlocks">Signed in as {p.account}</p>
+      )}
       {p.id === "openrouter" && quickDecisions && (
         <p className="provider-card-unlocks">Also used for: quick decisions (chosen in Runtime)</p>
       )}
@@ -222,7 +314,7 @@ function ProviderCard({ provider: p }: { provider: ProviderInfo }) {
           {p.last_error}{" "}
           {p.console_url && (
             <button className="link-button inline" onClick={() => openUrl(p.console_url)}>
-              Open {p.name} →
+              {signIn ? "Manage usage →" : `Open ${p.name} →`}
             </button>
           )}
         </p>
@@ -230,7 +322,7 @@ function ProviderCard({ provider: p }: { provider: ProviderInfo }) {
       {success && (
         <p className="provider-card-ok">
           {success}{" "}
-          {p.unlocks.includes("chat") && (
+          {p.unlocks.includes("chat") && p.key_set && (
             <button className="link-button inline" onClick={seeModels}>
               See models →
             </button>
@@ -276,7 +368,28 @@ function ProviderCard({ provider: p }: { provider: ProviderInfo }) {
         </div>
       )}
 
-      {!formOpen && (
+      {signIn && !p.key_set && (
+        <>
+          {error && (
+            <p className="provider-card-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="provider-card-actions">
+            <button className="btn-secondary provider-signin" onClick={continueWithChatGpt} disabled={waiting || busy}>
+              <ChatGptMark />
+              {waiting ? "Waiting for ChatGPT…" : "Continue with ChatGPT"}
+            </button>
+            {waiting && (
+              <button className="btn-text" onClick={cancelSignIn}>
+                Cancel
+              </button>
+            )}
+          </div>
+        </>
+      )}
+
+      {!formOpen && !(signIn && !p.key_set) && (
         <div className="provider-card-actions">
           {!p.key_set ? (
             <button className="btn-secondary" onClick={() => setFormOpen(true)} disabled={busy}>
@@ -288,6 +401,11 @@ function ProviderCard({ provider: p }: { provider: ProviderInfo }) {
                 See models
               </button>
             )
+          )}
+          {signIn && p.key_set && p.console_url && (
+            <button className="link-button" onClick={() => openUrl(p.console_url)}>
+              Manage usage ↗
+            </button>
           )}
           {p.key_set ? (
             <div className="provider-manage">
@@ -302,17 +420,19 @@ function ProviderCard({ provider: p }: { provider: ProviderInfo }) {
               </button>
               {menuOpen && (
                 <div className="provider-menu" role="menu" onMouseLeave={() => setMenuOpen(false)}>
-                  <button
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setFormOpen(true);
-                      setSuccess(null);
-                    }}
-                  >
-                    Replace key
-                  </button>
-                  {p.console_url && (
+                  {!signIn && (
+                    <button
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setFormOpen(true);
+                        setSuccess(null);
+                      }}
+                    >
+                      Replace key
+                    </button>
+                  )}
+                  {p.console_url && !signIn && (
                     <button
                       role="menuitem"
                       onClick={() => {
@@ -331,7 +451,7 @@ function ProviderCard({ provider: p }: { provider: ProviderInfo }) {
                       setConfirming(true);
                     }}
                   >
-                    Disconnect
+                    {signIn ? "Sign out" : "Disconnect"}
                   </button>
                 </div>
               )}
@@ -348,11 +468,23 @@ function ProviderCard({ provider: p }: { provider: ProviderInfo }) {
 
       {confirming && (
         <ConfirmDialog
-          title={`Disconnect ${p.name}?`}
+          title={signIn ? "Sign out of ChatGPT?" : `Disconnect ${p.name}?`}
           body={disconnectBody}
-          confirmLabel="Disconnect"
-          onConfirm={disconnect}
+          confirmLabel={signIn ? "Sign out" : "Disconnect"}
+          onConfirm={signIn ? signOut : disconnect}
           onCancel={() => setConfirming(false)}
+        />
+      )}
+      {welcome && (
+        <ConfirmDialog
+          tone="primary"
+          title="You're using your ChatGPT plan"
+          body="Chats with ChatGPT plan models use your plan's limits, the same limits as ChatGPT and Codex. You can see and cap what Poiesis uses on ChatGPT's usage page."
+          confirmLabel="Got it"
+          cancelLabel="Manage usage"
+          onConfirm={() => closeWelcome(false)}
+          onCancel={() => closeWelcome(true)}
+          onDismiss={() => closeWelcome(false)}
         />
       )}
     </div>

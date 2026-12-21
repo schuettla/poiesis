@@ -464,6 +464,20 @@ pub(crate) async fn send_turn(
     cancel: &CancelFlag,
     clocks: Clocks,
 ) -> Result<Option<reqwest::Response>, ProxyError> {
+    let Some(resp) = send_unchecked(req, cancel, clocks).await? else { return Ok(None) };
+    if resp.status().is_client_error() || resp.status().is_server_error() {
+        return Err(api_error(resp).await);
+    }
+    Ok(Some(resp))
+}
+
+/// As [`send_turn`], but an error status is handed back with its body unread, for an adapter
+/// whose provider says why in a field of its own (`error.code`).
+pub(crate) async fn send_unchecked(
+    req: reqwest::RequestBuilder,
+    cancel: &CancelFlag,
+    clocks: Clocks,
+) -> Result<Option<reqwest::Response>, ProxyError> {
     // The wait for response headers is the longest part of a slow turn, and
     // used to be the part Stop could not interrupt (`CHT-2b`). It also used to
     // have no clock at all, which is the hang that survived the idle timeout.
@@ -474,9 +488,6 @@ pub(crate) async fn send_turn(
         Ok(r) => r?,
         Err(_) => return Err(stalled(clocks.first_word.as_secs(), "never started answering")),
     };
-    if resp.status().is_client_error() || resp.status().is_server_error() {
-        return Err(api_error(resp).await);
-    }
     Ok(Some(resp))
 }
 

@@ -42,6 +42,9 @@ pub fn set_provider_key_cmd(provider: String, key: String) -> Cmd<()> {
 }
 
 fn save_key(id: &str, key: &str) -> Cmd<()> {
+    if Provider::from_id(id).is_some_and(|p| p.signs_in()) {
+        return Err(PoiesisError::Message(cloud::NO_KEY_FOR_PLAN.into()));
+    }
     let out = if let Some(p) = Provider::from_id(id) {
         cloud::set_key(p, key)
     } else if Registry::new().media_keyed(id).is_some() {
@@ -73,6 +76,33 @@ pub async fn verify_provider_key_cmd(
     };
     checked.map_err(PoiesisError::Message)?;
     save_key(&provider, key)
+}
+
+/// `CGP-3`: Continue with ChatGPT. Opens the browser on OpenAI's sign-in and waits for the answer.
+/// Gives the email of the account; the window refreshes the cards after.
+#[tauri::command]
+pub async fn chatgpt_sign_in_cmd(
+    app: tauri::AppHandle,
+    mgr: State<'_, RuntimeManager>,
+    db: State<'_, Db>,
+) -> Cmd<String> {
+    use tauri_plugin_opener::OpenerExt;
+    let open = |url: &str| app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string());
+    let account = cloud::chatgpt_auth::sign_in(&mgr.client, &db, open).await.map_err(PoiesisError::Message)?;
+    Ok(account.email)
+}
+
+/// Stop waiting for the sign-in the Cancel button was pressed on.
+#[tauri::command]
+pub fn chatgpt_sign_in_cancel_cmd() {
+    cloud::chatgpt_auth::cancel_sign_in();
+}
+
+/// `CGP-3`: revoke the sign-in at OpenAI and forget it here. An `Err` is a sentence for the card:
+/// it did sign out here, but OpenAI did not confirm it.
+#[tauri::command]
+pub async fn chatgpt_sign_out_cmd(mgr: State<'_, RuntimeManager>, db: State<'_, Db>) -> Cmd<()> {
+    cloud::chatgpt_auth::sign_out(&mgr.client, &db).await.map_err(PoiesisError::Message)
 }
 
 /// Remove a stored provider key.

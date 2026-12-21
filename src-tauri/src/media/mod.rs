@@ -261,6 +261,8 @@ impl Registry {
                     console_url: d.console_url.unwrap_or_default().to_string(),
                     unlocks: d.modalities.iter().map(|m| m.as_kind().to_string()).collect(),
                     last_error: crate::cloud::last_error(d.id),
+                    auth: "key".to_string(),
+                    account: None,
                 });
             }
         }

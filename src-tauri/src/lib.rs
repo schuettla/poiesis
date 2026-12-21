@@ -126,6 +126,8 @@ pub fn run() {
                     return Err(e.into());
                 }
             };
+            // `CGP-3`: a refresh after a restart needs the client id the sign-in was saved with.
+            cloud::chatgpt_auth::load_account(&db);
             // Content-free, opt-in only (no-ops unless the user enabled it).
             telemetry::record(&db, "app_open");
 
@@ -617,6 +619,9 @@ pub fn run() {
             commands::cloud::set_provider_key_cmd,
             commands::cloud::verify_provider_key_cmd,
             commands::cloud::clear_provider_key_cmd,
+            commands::cloud::chatgpt_sign_in_cmd,
+            commands::cloud::chatgpt_sign_in_cancel_cmd,
+            commands::cloud::chatgpt_sign_out_cmd,
             commands::cloud::list_cloud_models_cmd,
             commands::endpoints::list_endpoints_cmd,
             commands::endpoints::add_endpoint_cmd,

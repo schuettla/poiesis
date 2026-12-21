@@ -150,3 +150,28 @@
 .providers-servers-hint {
   margin-top: 4px;
 }
+
+/* `CGP-UI-1`: Continue with ChatGPT. OpenAI's mark in the colour the theme reads, both files ship in
+   public/provider-logos/. */
+.provider-signin {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.chatgpt-mark {
+  display: inline-flex;
+  flex: none;
+}
+.chatgpt-mark img {
+  width: 16px;
+  height: 16px;
+}
+.chatgpt-mark .for-dark {
+  display: none;
+}
+[data-mode="dark"] .chatgpt-mark .for-light {
+  display: none;
+}
+[data-mode="dark"] .chatgpt-mark .for-dark {
+  display: inline;
+}

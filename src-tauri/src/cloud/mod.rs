@@ -10,8 +10,12 @@
 //! [`ChatEndpoint`] + [`drive_turn`], so the agent loop is provider-agnostic.
 
 pub mod anthropic;
+pub mod chatgpt;
+pub mod chatgpt_auth;
 pub mod embeddings;
 pub mod endpoints;
+#[cfg(test)]
+mod mock_http;
 pub mod pricing;
 
 use std::sync::Mutex;
@@ -29,16 +33,22 @@ pub enum Provider {
     OpenAi,
     OpenRouter,
     Anthropic,
+    /// A person's ChatGPT plan, reached through OpenAI's "Sign in with ChatGPT" (`CGP-1`).
+    /// Last on purpose: it shares `api.openai.com` with `OpenAi`, and [`provider_of`]
+    /// takes the first provider whose base URL fits.
+    ChatGpt,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 3] = [Provider::OpenAi, Provider::OpenRouter, Provider::Anthropic];
+    pub const ALL: [Provider; 4] =
+        [Provider::OpenAi, Provider::OpenRouter, Provider::Anthropic, Provider::ChatGpt];
 
     pub fn id(&self) -> &'static str {
         match self {
             Provider::OpenAi => "openai",
             Provider::OpenRouter => "openrouter",
             Provider::Anthropic => "anthropic",
+            Provider::ChatGpt => "chatgpt",
         }
     }
 
@@ -51,6 +61,7 @@ impl Provider {
             Provider::OpenAi => "OpenAI",
             Provider::OpenRouter => "OpenRouter",
             Provider::Anthropic => "Anthropic",
+            Provider::ChatGpt => "ChatGPT plan",
         }
     }
 
@@ -60,11 +71,17 @@ impl Provider {
             Provider::OpenAi => "https://api.openai.com",
             Provider::OpenRouter => "https://openrouter.ai/api",
             Provider::Anthropic => "https://api.anthropic.com",
+            Provider::ChatGpt => "https://api.openai.com",
         }
     }
 
     pub fn uses_anthropic_api(&self) -> bool {
         matches!(self, Provider::Anthropic)
+    }
+
+    /// Whether the person connects by signing in, not by pasting a key.
+    pub fn signs_in(&self) -> bool {
+        matches!(self, Provider::ChatGpt)
     }
 
     /// A short hint shown by the key-entry field (§5.4.5).
@@ -73,15 +90,17 @@ impl Provider {
             Provider::OpenAi => "Starts with “sk-…”",
             Provider::OpenRouter => "Starts with “sk-or-…”",
             Provider::Anthropic => "Starts with “sk-ant-…”",
+            Provider::ChatGpt => "",
         }
     }
 
-    /// Where to get a key.
+    /// Where to get a key. For ChatGPT plan: where its usage is seen and capped.
     pub fn console_url(&self) -> &'static str {
         match self {
             Provider::OpenAi => "https://platform.openai.com/api-keys",
             Provider::OpenRouter => "https://openrouter.ai/keys",
             Provider::Anthropic => "https://console.anthropic.com/settings/keys",
+            Provider::ChatGpt => "https://chatgpt.com/settings/usage",
         }
     }
 }
@@ -102,6 +121,10 @@ pub struct ProviderInfo {
     pub unlocks: Vec<String>,
     /// The last real request's auth/billing failure, if it had one (`PRV-4`).
     pub last_error: Option<String>,
+    /// How it connects: "key" (paste one) or "sign-in" (`CGP-1`).
+    pub auth: String,
+    /// The signed-in account's email, for a "sign-in" provider that has one.
+    pub account: Option<String>,
 }
 
 // ---- last request status (`PRV-4`) ----
@@ -136,6 +159,10 @@ pub fn last_error(provider_id: &str) -> Option<String> {
 /// status says nothing about the account.
 pub(crate) fn account_problem(provider: Provider, status: u16) -> Option<String> {
     match status {
+        // A plan has no key to replace: say what the person can do (`CGP-1`).
+        401 if provider == Provider::ChatGpt => Some(chatgpt_auth::SIGNED_OUT_LINE.into()),
+        403 if provider == Provider::ChatGpt => Some(chatgpt_auth::NOT_ELIGIBLE_LINE.into()),
+        429 if provider == Provider::ChatGpt => Some(chatgpt_auth::NO_ROOM_LINE.into()),
         401 | 403 => Some(format!("{} rejected the key. Replace it to keep using its models.", provider.name())),
         402 => Some(format!("Out of credits. Top up at {} to keep using its models.", provider.name())),
         _ => None,
@@ -146,6 +173,7 @@ pub(crate) fn account_problem(provider: Provider, status: u16) -> Option<String>
 fn provider_of(endpoint: &ChatEndpoint) -> Option<Provider> {
     match endpoint {
         ChatEndpoint::Anthropic { .. } => Some(Provider::Anthropic),
+        ChatEndpoint::ChatGpt { .. } => Some(Provider::ChatGpt),
         ChatEndpoint::OpenAi { base_url, model: Some(_), .. } => {
             Provider::ALL.into_iter().find(|p| base_url.starts_with(p.base_url()))
         }
@@ -239,6 +267,10 @@ pub fn tier_facts(provider: &str, model: &str) -> Option<TierFacts> {
 // ---- key management (keyring-backed) ----
 
 pub fn set_key(provider: Provider, key: &str) -> Result<(), secrets::SecretError> {
+    // A plan is signed in to, never keyed (`CGP-1`): its entry holds the refresh token.
+    if provider.signs_in() {
+        return Ok(());
+    }
     let out = secrets::set_secret(SERVICE_CLOUD, provider.id(), key);
     // A new OpenRouter key is a fresh start for quick decisions in the cloud.
     if provider == Provider::OpenRouter {
@@ -251,6 +283,10 @@ pub fn set_key(provider: Provider, key: &str) -> Result<(), secrets::SecretError
 }
 
 pub fn clear_key(provider: Provider) -> Result<(), secrets::SecretError> {
+    // Signing out (`chatgpt_auth::sign_out`) is how a plan is let go, with a revoke.
+    if provider.signs_in() {
+        return Ok(());
+    }
     let out = secrets::delete_secret(SERVICE_CLOUD, provider.id());
     if provider == Provider::OpenRouter {
         crate::agent::decide::cloud::forget_faults();
@@ -260,9 +296,14 @@ pub fn clear_key(provider: Provider) -> Result<(), secrets::SecretError> {
 }
 
 pub fn get_key(provider: Provider) -> Option<String> {
+    // What a plan keeps is a refresh token in pieces, never a bearer for a request.
+    if provider.signs_in() {
+        return None;
+    }
     secrets::get_secret(SERVICE_CLOUD, provider.id()).ok().flatten()
 }
 
+/// For a plan: whether it is signed in (a refresh token is stored).
 pub fn has_key(provider: Provider) -> bool {
     secrets::has_secret(SERVICE_CLOUD, provider.id())
 }
@@ -285,6 +326,8 @@ pub fn provider_infos(media_unlocks: impl Fn(Provider) -> Vec<String>) -> Vec<Pr
                 console_url: p.console_url().to_string(),
                 unlocks,
                 last_error: last_error(p.id()),
+                auth: if p.signs_in() { "sign-in" } else { "key" }.to_string(),
+                account: if p.signs_in() { chatgpt_auth::account_email() } else { None },
             }
         })
         .collect()
@@ -292,10 +335,14 @@ pub fn provider_infos(media_unlocks: impl Fn(Provider) -> Vec<String>) -> Vec<Pr
 
 // ---- key verification (`PRV-3`) ----
 
+/// What a person is told who tries to give a key to the ChatGPT plan.
+pub const NO_KEY_FOR_PLAN: &str = "ChatGPT plan has no key. Use Continue with ChatGPT.";
+
 /// Make one cheap authenticated call with `key` and say, in words, why it
 /// failed if it did. Nothing is stored here; the caller saves on `Ok`.
 pub async fn verify_key(client: &reqwest::Client, provider: Provider, key: &str) -> Result<(), String> {
     let req = match provider {
+        Provider::ChatGpt => return Err(NO_KEY_FOR_PLAN.to_string()),
         // OpenRouter's catalog is public, so listing models proves nothing
         // about the key. `/key` describes the key itself and 401s without one.
         Provider::OpenRouter => client.get("https://openrouter.ai/api/v1/key").bearer_auth(key),
@@ -334,6 +381,7 @@ pub async fn discover_models(
         Provider::OpenRouter => discover_openrouter(client).await,
         Provider::OpenAi => discover_openai(client, provider).await,
         Provider::Anthropic => Ok(discover_anthropic(client).await.unwrap_or_else(|_| curated_anthropic())),
+        Provider::ChatGpt => chatgpt::discover(client).await,
     }
 }
 
@@ -639,6 +687,8 @@ pub enum ChatEndpoint {
     },
     /// Anthropic Messages API.
     Anthropic { api_key: String, model: String },
+    /// A ChatGPT plan (`CGP-4`). It holds no token: the adapter asks for one when it sends.
+    ChatGpt { model: String },
 }
 
 /// Does this provider error mean "I can't take a `tools` array for this model"?
@@ -876,6 +926,10 @@ where
             anthropic::stream_turn(client, api_key, model, messages, tools, temperature, cancel, on_token)
                 .await
         }
+        // No `temperature`: the plan route rejects it (`CGP-5`).
+        ChatEndpoint::ChatGpt { model } => {
+            chatgpt::stream_turn(client, model, messages, tools, effort, cancel, on_token).await
+        }
     }
 }
 
@@ -1041,6 +1095,49 @@ mod tests {
         assert_eq!(provider_of(&or), Some(Provider::OpenRouter));
         let local = ChatEndpoint::OpenAi { base_url: "http://127.0.0.1:8080".into(), api_key: None, model: None };
         assert_eq!(provider_of(&local), None);
+    }
+
+    /// `CGP-1`: the plan is one more provider and one more endpoint. It shares `api.openai.com`
+    /// with the OpenAI key, so an OpenAI endpoint must still be OpenAI.
+    #[test]
+    fn the_chatgpt_plan_is_its_own_provider_behind_openai() {
+        let openai = ChatEndpoint::OpenAi {
+            base_url: "https://api.openai.com".into(),
+            api_key: Some("k".into()),
+            model: Some("gpt-4o".into()),
+        };
+        assert_eq!(provider_of(&openai), Some(Provider::OpenAi));
+        assert_eq!(provider_of(&ChatEndpoint::ChatGpt { model: "gpt-5".into() }), Some(Provider::ChatGpt));
+        assert_eq!(Provider::ALL.last(), Some(&Provider::ChatGpt), "after OpenAi, which shares its host");
+        assert_eq!(Provider::from_id("chatgpt"), Some(Provider::ChatGpt));
+        assert_eq!((Provider::ChatGpt.id(), Provider::ChatGpt.name()), ("chatgpt", "ChatGPT plan"));
+        assert!(Provider::ALL.iter().all(|p| p.signs_in() == (*p == Provider::ChatGpt)));
+        assert_eq!(Provider::ChatGpt.console_url(), "https://chatgpt.com/settings/usage");
+    }
+
+    /// `CGP-1`: a plan has no key, whatever asks for one.
+    #[tokio::test]
+    async fn the_plan_takes_no_key() {
+        assert_eq!(get_key(Provider::ChatGpt), None);
+        let client = reqwest::Client::new();
+        assert_eq!(verify_key(&client, Provider::ChatGpt, "sk-x").await.unwrap_err(), NO_KEY_FOR_PLAN);
+        let cards = provider_infos(|_| Vec::new());
+        let card = cards.iter().find(|c| c.id == "chatgpt").expect("a card");
+        assert_eq!(card.auth, "sign-in");
+        assert!(cards.iter().filter(|c| c.id != "chatgpt").all(|c| c.auth == "key" && c.account.is_none()));
+    }
+
+    /// `CGP-1`: what the card says when the plan says no.
+    #[test]
+    fn the_plan_card_says_what_to_do_not_to_replace_a_key() {
+        let said = |s| account_problem(Provider::ChatGpt, s);
+        assert_eq!(said(401).unwrap(), "ChatGPT signed you out. Continue with ChatGPT to sign in again.");
+        assert_eq!(said(403).unwrap(), "Your ChatGPT plan can't be used in other apps. Go, Plus, Pro and Business can.");
+        assert_eq!(said(429).unwrap(), "Your ChatGPT plan has no room left for Poiesis right now.");
+        assert!(said(500).is_none());
+        // The key providers are as they were.
+        assert!(account_problem(Provider::OpenAi, 401).unwrap().contains("rejected the key"));
+        assert!(account_problem(Provider::OpenAi, 429).is_none());
     }
 
     /// `PRV-7`: Anthropic's own list, read as the picker needs it.

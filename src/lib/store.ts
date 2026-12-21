@@ -1412,6 +1412,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   openai: "OpenAI",
   openrouter: "OpenRouter",
   anthropic: "Anthropic",
+  chatgpt: "ChatGPT plan",
 };
 
 function localToModels(lib: api.ModelEntry[]): Model[] {

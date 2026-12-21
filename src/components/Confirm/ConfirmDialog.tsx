@@ -13,6 +13,7 @@ export default function ConfirmDialog({
   cancelLabel = "Cancel",
   onConfirm,
   onCancel,
+  onDismiss,
   children,
   className,
   tone = "danger",
@@ -23,6 +24,9 @@ export default function ConfirmDialog({
   cancelLabel?: string;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Escape and a click outside. Defaults to `onCancel`; a dialog whose cancel button does
+   * something (such as opening a page) gives its own, so those two stay harmless. */
+  onDismiss?: () => void;
   /** Extra controls between the sentence and the buttons, such as a checkbox. */
   children?: ReactNode;
   /** For a dialog with its own size. */
@@ -32,20 +36,21 @@ export default function ConfirmDialog({
 }) {
   const confirmRef = useRef<HTMLButtonElement>(null);
 
+  const dismiss = onDismiss ?? onCancel;
   useEffect(() => {
     confirmRef.current?.focus();
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
         e.preventDefault();
-        onCancel();
+        dismiss();
       }
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onCancel]);
+  }, [dismiss]);
 
   return (
-    <div className="confirm-backdrop" onClick={onCancel}>
+    <div className="confirm-backdrop" onClick={dismiss}>
       <div
         className={className ? `confirm-card ${className}` : "confirm-card"}
         role="alertdialog"

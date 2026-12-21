@@ -1689,6 +1689,8 @@ export interface UsageBucket {
   agents_runs?: number;
   /** `null` means the price is unknown, which is never the same as free. */
   cost_usd: number | null;
+  /** `CGP-8`: the run used the person's ChatGPT plan. It has tokens and no price, by design. */
+  on_plan?: boolean;
 }
 
 /** `XA-10`: what an agent app last said about the person's plan. */
@@ -3526,6 +3528,10 @@ export interface ProviderInfo {
   unlocks: string[];
   /** The last real request's account problem (bad key, no credit), if any. */
   last_error: string | null;
+  /** How this account connects: with a pasted key, or by signing in (`CGP-1`). */
+  auth: "key" | "sign-in" | string;
+  /** The signed-in account's email, while one is. Sign-in providers only. */
+  account: string | null;
 }
 export interface CloudModel {
   id: string;
@@ -3559,6 +3565,14 @@ export const verifyProviderKey = (provider: string, key: string) =>
 export const clearProviderKey = (provider: string) =>
   invoke<void>("clear_provider_key_cmd", { provider });
 export const listCloudModels = () => invoke<CloudModel[]>("list_cloud_models_cmd");
+/** Where a person sees and caps what apps use of their ChatGPT plan. */
+export const CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
+/** `CGP-3`: Continue with ChatGPT. Opens the browser and waits; resolves with the email. */
+export const chatgptSignIn = () => invoke<string>("chatgpt_sign_in_cmd");
+/** Stop waiting for the browser (the sign-in call then rejects with "Sign-in cancelled."). */
+export const chatgptSignInCancel = () => invoke<void>("chatgpt_sign_in_cancel_cmd");
+/** Revoke at OpenAI and forget here. A rejection is a sentence: it did sign out here. */
+export const chatgptSignOut = () => invoke<void>("chatgpt_sign_out_cmd");
 
 // ---- your own model servers (Ollama / LM Studio) ----
 

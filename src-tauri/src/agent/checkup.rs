@@ -88,6 +88,13 @@ pub fn provider_lines(infos: &[ProviderInfo]) -> Vec<CheckupLine> {
         .filter(|p| p.key_set)
         .map(|p| match &p.last_error {
             None => line("provider", "fine", format!("I can reach {}.", p.name), None),
+            // A plan has no key: its problem is room or eligibility (`CGP-1`).
+            Some(_) if p.auth == "sign-in" => line(
+                "provider",
+                "needs_you",
+                format!("I can't use your {} right now.", p.name),
+                Some(("Open Providers", "providers")),
+            ),
             Some(_) => line(
                 "provider",
                 "needs_you",
@@ -279,6 +286,8 @@ mod tests {
             console_url: String::new(),
             unlocks: vec!["chat".into()],
             last_error: error.map(str::to_string),
+            auth: "key".into(),
+            account: None,
         }
     }
 
@@ -308,6 +317,14 @@ mod tests {
         assert_eq!((lines[0].state.as_str(), lines[0].text.as_str()), ("fine", "I can reach OpenRouter."));
         assert_eq!(lines[1].text, "My key for Anthropic no longer works.");
         assert_eq!(lines[1].action.as_ref().unwrap().target, "providers");
+    }
+
+    /// A ChatGPT plan has no key, so its line does not speak of one.
+    #[test]
+    fn a_plan_with_a_problem_is_not_called_a_key() {
+        let plan = ProviderInfo { auth: "sign-in".into(), ..provider("ChatGPT plan", true, Some("no room")) };
+        let lines = provider_lines(&[plan]);
+        assert_eq!((lines[0].state.as_str(), lines[0].text.as_str()), ("needs_you", "I can't use your ChatGPT plan right now."));
     }
 
     #[test]

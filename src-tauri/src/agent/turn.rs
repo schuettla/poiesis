@@ -372,7 +372,7 @@ pub fn context_budget(model: &TurnModel, target: &ChatTarget, engine_ctx: Option
                 .and_then(|f| f.window)
                 .unwrap_or(match provider {
                     "anthropic" => 200_000,
-                    "openai" => 128_000,
+                    "openai" | "chatgpt" => 128_000,
                     _ => DEFAULT_CLOUD_CTX,
                 })
         }

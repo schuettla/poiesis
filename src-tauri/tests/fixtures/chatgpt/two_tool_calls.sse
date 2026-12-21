@@ -1,0 +1,23 @@
+: hand-written from plans/CHATGPT_PLAN_PLAN.md 0.3, not recorded from OpenAI
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","item":{"id":"fc_a","type":"function_call","call_id":"call_two_a","name":"read_file","namespace":"poiesis","arguments":""}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","item":{"id":"fc_b","type":"function_call","call_id":"call_two_b","name":"list_files","namespace":"poiesis","arguments":""}}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","item_id":"fc_a","delta":"{\"path\":\"a.txt\"}"}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","item_id":"fc_b","delta":"{\"path\":\".\"}"}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"id":"fc_a","type":"function_call","call_id":"call_two_a","name":"read_file","namespace":"poiesis","arguments":"{\"path\":\"a.txt\"}"}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"id":"fc_b","type":"function_call","call_id":"call_two_b","name":"list_files","namespace":"poiesis","arguments":"{\"path\":\".\"}"}}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","usage":{"input_tokens":12,"output_tokens":3,"input_tokens_details":{"cached_tokens":4}}}}
+
