@@ -1,9 +1,8 @@
 /**
  * @vitest-environment jsdom
  *
- * `TEAM-20`: a session shows a dot when a run changed it while the person was not looking, and
- * opening it clears the dot. Only a session a team leads gets one from a turn; a chat the person
- * watched to the end, or that no team leads, never does.
+ * `TEAM-20`/`OVR-4`: a session shows a dot when a run changed it while the person was not looking,
+ * and looking at it clears the dot. A chat they watched to the end never gets one.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -23,7 +22,8 @@ vi.mock("./api", async (importOriginal) => ({
   unreadSessions: async () => [...calls.unread],
 }));
 
-import { markAwayIfElsewhere, useAppStore, waitingAnswersMessage } from "./store";
+import { chatState } from "./chatState";
+import { markAwayIfElsewhere, seeActive, useAppStore, waitingAnswersMessage } from "./store";
 
 const conv = (id: string, leader: string | null) => ({ id, title: id, updatedAt: 0, messages: [], leader, personaId: null });
 
@@ -43,7 +43,7 @@ const get = () => useAppStore.getState();
 
 beforeEach(() => put("team-chat"));
 
-describe("a team's run that ended while the person looked elsewhere", () => {
+describe("a run that ended while the person looked elsewhere", () => {
   it("leaves its session unread when another chat is open", async () => {
     put("plain");
     await markAwayIfElsewhere(get, "team-chat");
@@ -64,12 +64,34 @@ describe("a team's run that ended while the person looked elsewhere", () => {
     expect(get().unreadIds).toEqual([]);
   });
 
-  it("does nothing for a chat no team leads, however it ended", async () => {
+  it("marks a plain chat and a persona's chat like a team's", async () => {
     put("team-chat");
     await markAwayIfElsewhere(get, "plain");
     await markAwayIfElsewhere(get, "mira-chat");
-    expect(calls.away).toEqual([]);
+    expect(get().unreadIds).toEqual(["plain", "mira-chat"]);
+  });
+
+  it("is cleared by looking at the chat again, and not while something else is on screen", async () => {
+    put("plain", "settings");
+    await markAwayIfElsewhere(get, "plain");
+    seeActive(useAppStore.setState, get);
+    expect(get().unreadIds).toEqual(["plain"]);
+    useAppStore.setState({ view: "chat" } as never);
+    seeActive(useAppStore.setState, get);
     expect(get().unreadIds).toEqual([]);
+    expect(calls.seen).toEqual(["plain"]);
+  });
+});
+
+describe("a plan that waits for Go ahead", () => {
+  const plan = (waiting: boolean) => [{ id: "a", role: "assistant", text: "", plan: { items: [], awaiting_approval: waiting } }];
+
+  it("counts as waiting for the person", () => {
+    put("plain");
+    useAppStore.setState({ conversations: [{ ...conv("plain", null), messages: plan(true) }] } as never);
+    expect(chatState(get(), "plain")).toBe("needs-you");
+    useAppStore.setState({ conversations: [{ ...conv("plain", null), messages: plan(false) }] } as never);
+    expect(chatState(get(), "plain")).toBe("idle");
   });
 });
 

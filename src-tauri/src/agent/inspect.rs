@@ -278,6 +278,18 @@ fn build(
     }))
 }
 
+/// What this usage cost at list prices, over the rows a price is known for. `None` when none is.
+pub fn cost_of(usage: &[RunUsageRow]) -> Option<f64> {
+    let costs: Vec<f64> = usage
+        .iter()
+        // A local run costs nothing to ask for, and an agent app's price is its own.
+        .filter(|u| u.provenance != "local" && u.provenance != crate::db::AGENT_APP)
+        .filter(|u| u.prompt_tokens + u.output_tokens > 0)
+        .filter_map(|u| crate::cloud::pricing::cost_usd(&u.model_name, u.prompt_tokens, u.output_tokens))
+        .collect();
+    (!costs.is_empty()).then(|| costs.iter().sum())
+}
+
 /// The runs of a conversation, oldest first: what the log says each did, and what each
 /// reported spending. A job with usage and no log (an agent app's) is listed too.
 fn runs(rows: &[SessionEvent], run_of: &HashMap<i64, String>, usage: &[RunUsageRow]) -> Vec<RunReport> {
@@ -348,15 +360,7 @@ fn runs(rows: &[SessionEvent], run_of: &HashMap<i64, String>, usage: &[RunUsageR
         run.model = billed.map(|u| u.model_name.clone()).or_else(|| setup("model"));
         run.provenance = billed.map(|u| u.provenance.clone()).or_else(|| setup("provenance"));
         run.steps = run.steps.or_else(|| billed.map(|u| u.turns));
-        let costs: Vec<f64> = run
-            .usage
-            .iter()
-            // A local run costs nothing to ask for, and an agent app's price is its own.
-            .filter(|u| u.provenance != "local" && u.provenance != crate::db::AGENT_APP)
-            .filter(|u| u.prompt_tokens + u.output_tokens > 0)
-            .filter_map(|u| crate::cloud::pricing::cost_usd(&u.model_name, u.prompt_tokens, u.output_tokens))
-            .collect();
-        run.cost_usd = (!costs.is_empty()).then(|| costs.iter().sum());
+        run.cost_usd = cost_of(&run.usage);
     }
     runs.sort_by_key(|r| r.started_at);
     runs

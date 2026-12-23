@@ -651,7 +651,7 @@ function MenuItem({ onPick, close, children }: { onPick: () => void; close: (ope
 }
 
 /** Which filter a card belongs to, and so which colour it wears. */
-function kindGroup(kind: string): "image" | "video" | "docs" {
+export function kindGroup(kind: string): "image" | "video" | "docs" {
   return kind === "image" || kind === "video" ? kind : "docs";
 }
 
@@ -747,7 +747,7 @@ export function ArtifactCard({
   );
 }
 
-function ArtifactPreview({ kind, content }: { kind: string; content: string }) {
+export function ArtifactPreview({ kind, content }: { kind: string; content: string }) {
   if (kind === "image") return <ImagePreview path={content} />;
   if (kind === "video") return <VideoPreview path={content} />;
   // Out of the tab order: a card is one stop, not one and the page inside it.

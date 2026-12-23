@@ -208,13 +208,20 @@ pub async fn library_sessions_cmd(db: State<'_, Db>, query: SessionQuery) -> Cmd
 }
 
 #[tauri::command]
-pub fn list_artifacts_cmd(db: State<'_, Db>, conversation_id: String) -> Cmd<Vec<Artifact>> {
-    db.list_artifacts(&conversation_id).map_err(err)
+pub fn list_artifacts_cmd(db: State<'_, Db>, conversation_id: String) -> Cmd<Vec<crate::db::ListedArtifact>> {
+    db.session_artifacts(&conversation_id).map_err(err)
 }
 
 #[tauri::command]
 pub fn list_all_artifacts_cmd(db: State<'_, Db>) -> Cmd<Vec<Artifact>> {
     db.list_all_artifacts().map_err(err)
+}
+
+/// `OVR-5`: the control center's cards, for the sessions the window names and for waiting plans.
+/// Off the main thread: it reads changed files of many sessions, again every few seconds.
+#[tauri::command(async)]
+pub fn session_board_cmd(db: State<'_, Db>, ids: Vec<String>) -> Cmd<Vec<crate::agent::board::Card>> {
+    Ok(crate::agent::board::cards(&db, &ids))
 }
 
 /// What the Rail's hover card shows for a session, read when the pointer rests on its row.

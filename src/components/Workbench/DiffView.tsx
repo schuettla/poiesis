@@ -29,6 +29,9 @@ export default function DiffView({ file }: { file: FileChange }) {
     const lang = await languageForPath(file.path);
     return lang ? tokenizeDiff(file, lang) : null;
   }, [file.path, file.hunks]);
+  if (file.no_undo) {
+    return <p className="chg-note">I saved no copy of this file before it changed, so there is no patch and no Undo.</p>;
+  }
   if (file.binary || file.too_large) {
     return (
       <p className="chg-note">

@@ -258,6 +258,13 @@ The one way to pick one of a few (`.segmented`, and the legacy names `.model-tab
 - **Chats:** one line a chat, under the rail's date headings, with the rail's faces, state marks and `⋯` menu (`ChatMenu`). A search adds the matching words as a second line.
 - **Keys:** Ctrl+F to search, arrows to walk the cards or rows, Enter to open, F2 to rename a chat. Lists load a page at a time while scrolling, and keep their place when you come back.
 
+### Control center
+- **Two weights:** the list is the instrument, compact and on the canvas; the result is what you read, alone on paper in one centred column of `--chat-width`. So the list's title is Display (21px) and the result's title is Page (28px). "Looks good" is the only ink button of the result and stays in reach while it scrolls.
+- **Cards:** title, one line of outcome, then who worked and what it took in Footnote. Everything under the title starts where the title starts. Under the pointer the card's action takes the place of its time.
+- **The frame:** the chosen card has a 1px ink frame that is not part of the card. It glides to the next one (`--dur-slow`, `--ease-out`). Cards that change place glide too, a new one rises in, and what leaves is gone at once.
+- **Plan segments:** a plan is a row of 3px segments, one for each step, like the segments of a display; done is ink, the next one breathes while the session works. Past 14 steps it is one line.
+- **Questions on a card:** the question card and the permission prompt lose their own frame; the card is the frame. Answers stand in one row at 28px, and what goes further than this one answer is plain text.
+
 ### Chips
 - **Style:** `--fill-quiet` background, `--ink-muted` text, 1px `--hairline` border, `--radius` (attachments) or `--radius-sm` (user-message attachments). Artifact chips are small paper tiles instead: `--paper` face, `--shadow-xs`, lifting 1px on hover.
 

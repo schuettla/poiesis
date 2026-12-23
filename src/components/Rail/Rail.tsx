@@ -11,6 +11,7 @@ import {
   ChevronIcon,
   FilterIcon,
   FolderIcon,
+  LayersIcon,
   LayoutIcon,
   PaperPlaneIcon,
   PhoneIcon,
@@ -19,6 +20,7 @@ import {
   SettingsIcon,
 } from "../Icons/Icons";
 import { updateIsWaiting } from "../../lib/updates";
+import { somethingNeedsYou } from "../../lib/board";
 import { sessionOutputs, stillWorking } from "../../lib/api";
 import { chatNow, chatSince, chatState, runOfChat } from "../../lib/chatState";
 import {
@@ -1057,6 +1059,7 @@ export default function Rail() {
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const view = useAppStore((s) => s.view);
   const setView = useAppStore((s) => s.setView);
+  const needsYou = useAppStore(somethingNeedsYou);
   const newConversation = useAppStore((s) => s.newConversation);
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);
   // Something about the agent's self is waiting on an answer (SOUL-UI-3).
@@ -1106,6 +1109,15 @@ export default function Rail() {
           <span className="nav-icon" aria-hidden="true"><SearchIcon /></span>
           <span className="nav-label">Search</span>
           <kbd className="kbd rail-kbd">{PALETTE_SHORTCUT}</kbd>
+        </button>
+        <button
+          className={`rail-top-btn control-btn ${view === "control" ? "active" : ""}`}
+          onClick={() => setView("control")}
+          title="Control center"
+        >
+          <span className="nav-icon" aria-hidden="true"><LayersIcon /></span>
+          <span className="nav-label">Control center</span>
+          {needsYou && <span className="nav-badge" role="img" aria-label="Something waits for you" title="Something waits for you" />}
         </button>
         <button
           className={`rail-top-btn library-btn ${view === "library" ? "active" : ""}`}

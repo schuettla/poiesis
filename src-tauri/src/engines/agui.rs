@@ -2523,6 +2523,7 @@ mod tests {
             headless: false,
             remote: false,
             resume: None,
+            data_dir: None,
         });
         let (outcome, _) = tokio::join!(job, stopper);
         let events = events.lock().unwrap().clone();

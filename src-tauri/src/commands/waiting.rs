@@ -43,15 +43,11 @@ pub fn tell_waiting_cmd(db: State<'_, Db>, conversation_id: String, id: String, 
     crate::waiting::tell(&db, &conversation_id, &id, agent.as_deref(), &line);
 }
 
-/// A team's session finished a run while the person was looking somewhere else. A chat they
-/// started themselves never gets a dot, so only a session a team leads is marked.
+/// `OVR-4`: a chat finished a run while the person was looking somewhere else. The window knows
+/// where they looked, so it decides; a chat they watched to the end is never sent here.
 #[tauri::command]
 pub fn mark_away_cmd(db: State<'_, Db>, conversation_id: String) -> Cmd<()> {
-    let leader = db.get_conversation(&conversation_id).map_err(err)?.and_then(|c| c.leader);
-    if leader.as_deref().is_some_and(|l| l.starts_with("team:")) {
-        db.mark_away(&conversation_id).map_err(err)?;
-    }
-    Ok(())
+    db.mark_away(&conversation_id).map_err(err)
 }
 
 /// Answer one waiting entry. `accept` is yes for a change and "I will answer" for a question
@@ -198,7 +194,7 @@ mod tests {
         let conv = session(&db);
         let child = db.create_conversation("api", None, false).unwrap().id;
         db.set_conversation_parent(&child, &conv).ok();
-        assert!(db.unread_conversations().unwrap().is_empty(), "a chat the person started has no dot");
+        assert!(db.unread_conversations().unwrap().is_empty(), "a chat no run changed has no dot");
         db.add_waiting("waiting-ask", &child, Some("api"), "{}", "api asks: Which table?").unwrap();
         let waiting = db.list_waiting().unwrap();
         assert_eq!(waiting[0].conversation_id.as_deref(), Some(child.as_str()));

@@ -1777,6 +1777,7 @@ pub async fn run_delegation(
                     headless: ctx.headless,
                     remote: del.remote,
                     resume: child.resume.clone(),
+                    data_dir: Some(ctx.data_dir),
                 })
                 .await
             } else {

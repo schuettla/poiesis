@@ -63,6 +63,41 @@ pub fn record(
     .ok()
 }
 
+/// `OVR-3`: record a change found after it happened. `before` is a saved copy of the file as
+/// it was; `None` with `op` "write" means the file is new, and with "seen" that nothing was saved.
+pub fn record_from(
+    db: &Db,
+    data_dir: &Path,
+    conversation_id: &str,
+    op: &str,
+    path: &Path,
+    before: Option<&Path>,
+    at: i64,
+) {
+    let blob = match before {
+        Some(source) => {
+            let dir = trash_dir(data_dir);
+            let blob = dir.join(uuid::Uuid::new_v4().to_string());
+            if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(source, &blob).map(|_| ())) {
+                eprintln!("trash: couldn't snapshot {}: {e}", path.display());
+                return;
+            }
+            Some(blob)
+        }
+        None => None,
+    };
+    if let Err(e) = db.add_trash_entry_at(
+        conversation_id,
+        op,
+        &path.to_string_lossy(),
+        None,
+        blob.as_ref().map(|b| b.to_string_lossy().to_string()).as_deref(),
+        at,
+    ) {
+        eprintln!("trash: couldn't record {op} on {}: {e}", path.display());
+    }
+}
+
 /// Reverse one recorded operation, putting the disk back the way it was.
 pub fn undo(db: &Db, entry: &TrashEntry) -> Result<(), String> {
     if entry.undone {

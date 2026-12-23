@@ -14,7 +14,7 @@ import "./QuestionCard.css";
  * one that is already there. The card says what it is in my voice and nothing
  * else: no timer, no urgency colour. The run waits for as long as it takes.
  */
-export default function QuestionCard({ q }: { q: PendingQuestion }) {
+export default function QuestionCard({ q, keys = true }: { q: PendingQuestion; keys?: boolean }) {
   const answerQuestion = useAppStore((s) => s.answerQuestion);
   const answer = (a: Parameters<typeof answerQuestion>[0]) => answerQuestion(a, q.id);
   const [picked, setPicked] = useState<string[]>([]);
@@ -29,8 +29,8 @@ export default function QuestionCard({ q }: { q: PendingQuestion }) {
   // cursor from something the user is already typing into.
   useEffect(() => {
     const active = document.activeElement;
-    if (!active || active === document.body) ref.current?.focus();
-  }, [q.id]);
+    if (keys && (!active || active === document.body)) ref.current?.focus();
+  }, [q.id, keys]);
 
   function choose(label: string) {
     if (!q.multi) {
@@ -48,6 +48,8 @@ export default function QuestionCard({ q }: { q: PendingQuestion }) {
 
   // Keys 1 to 4, when nothing editable has focus. The composer keeps its digits.
   useEffect(() => {
+    // `OVR-8`: several cards can be on one page, and a digit must not answer all of them.
+    if (!keys) return;
     function onKey(e: KeyboardEvent) {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
@@ -109,7 +111,9 @@ export default function QuestionCard({ q }: { q: PendingQuestion }) {
         ) : other ? (
           <input
             className="field-input question-card-input"
-            autoFocus
+            // `OVR-8`: on a page of cards, a question that only takes words must not take the
+            // cursor. With options, the box is here because you asked for it.
+            autoFocus={keys || q.options.length > 0}
             value={text}
             placeholder="Or tell me in your own words"
             aria-label="Your own answer"

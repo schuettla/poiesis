@@ -461,17 +461,37 @@ function AskingChat({ id }: { id: string }) {
 }
 
 /** Calm side-panel consent prompt (PRD §5.4.4). Shows the oldest pending
- *  request; the agent loop is paused awaiting the answer. */
+ *  request; the agent loop is paused awaiting the answer. On the control center its
+ *  chat's card carries the prompt instead (`OVR-8`). */
 export default function PermissionPanel() {
   const pending = useAppStore((s) => s.pendingPermissions);
-  const resolve = useAppStore((s) => s.resolvePermission);
-  const permissionAgents = useAppStore((s) => s.permissionAgents);
-  const request = pending[0];
+  const chats = useAppStore((s) => s.permissionChats);
+  const view = useAppStore((s) => s.view);
+  const conversations = useAppStore((s) => s.conversations);
+  // `OVR-8`: the control center asks on the card of the session. What no card shows stays here.
+  const onCard = (id: string) => conversations.some((c) => c.id === chats[id] && !c.parentConversationId);
+  const shown = view === "control" ? pending.filter((p) => !onCard(p.id)) : pending;
+  const request = shown[0];
   if (!request) return null;
+  const outbound = request.capability === "app" && request.call_kind === "send";
+  return (
+    <div className={`side-panel ${outbound ? "outbound" : ""}`} role="dialog" aria-label="Permission request">
+      <div className="side-panel-inner">
+        <AskingChat id={request.id} />
+        <PermissionPrompt key={request.id} request={request} />
+        {shown.length > 1 && <p className="permission-queue">{shown.length - 1} more request(s) waiting</p>}
+      </div>
+    </div>
+  );
+}
+
+/** One request and its answers, wherever it is shown. */
+export function PermissionPrompt({ request }: { request: PermissionRequest }) {
+  const resolve = useAppStore((s) => s.resolvePermission);
   // `SUB-UI-4`: a prompt from a delegated child has to say whose it is. "Poiesis
   // Agent is asking" is a lie when the thing asking is one of three agents the
   // lead started, and the answer is a different one depending on which.
-  const agent = permissionAgents[request.id];
+  const agent = useAppStore((s) => s.permissionAgents[request.id]);
 
   if (
     request.capability === "engine" ||
@@ -487,46 +507,17 @@ export default function PermissionPanel() {
           : request.capability === "risk"
             ? RiskPrompt
             : HandoverPrompt;
-    return (
-      <div className="side-panel" role="dialog" aria-label="Permission request">
-        <div className="side-panel-inner">
-          <AskingChat id={request.id} />
-          <Prompt key={request.id} request={request} onResolve={(d) => resolve(request.id, d)} />
-          {pending.length > 1 && (
-            <p className="permission-queue">{pending.length - 1} more request(s) waiting</p>
-          )}
-        </div>
-      </div>
-    );
+    return <Prompt request={request} onResolve={(d) => resolve(request.id, d)} />;
   }
 
   if (request.capability === "task" || request.capability === "command") {
-    return (
-      <div className="side-panel" role="dialog" aria-label="Permission request">
-        <div className="side-panel-inner">
-          <AskingChat id={request.id} />
-          {/* Keyed by request, so "always allow" never carries over from the
-              prompt before it. */}
-          <ExecutionPrompt
-            key={request.id}
-            request={request}
-            agent={agent}
-            onResolve={(d) => resolve(request.id, d)}
-          />
-          {pending.length > 1 && (
-            <p className="permission-queue">{pending.length - 1} more request(s) waiting</p>
-          )}
-        </div>
-      </div>
-    );
+    return <ExecutionPrompt request={request} agent={agent} onResolve={(d) => resolve(request.id, d)} />;
   }
 
   if (request.capability === "app") {
     const send = request.call_kind === "send";
     return (
-      <div className={`side-panel ${send ? "outbound" : ""}`} role="dialog" aria-label="Permission request">
-        <div className="side-panel-inner">
-          <AskingChat id={request.id} />
+      <>
           <p className="permission-eyebrow">
             {agent
               ? `The ${agent} agent I started is asking`
@@ -550,11 +541,7 @@ export default function PermissionPanel() {
               </button>
             ))}
           </div>
-          {pending.length > 1 && (
-            <p className="permission-queue">{pending.length - 1} more request(s) waiting</p>
-          )}
-        </div>
-      </div>
+      </>
     );
   }
 
@@ -567,9 +554,7 @@ export default function PermissionPanel() {
       : SCOPE_CHOICES;
 
   return (
-    <div className="side-panel" role="dialog" aria-label="Permission request">
-      <div className="side-panel-inner">
-        <AskingChat id={request.id} />
+    <>
         <p className="permission-eyebrow">
           {!capability && inFolder
             ? "Review this change"
@@ -606,10 +591,6 @@ export default function PermissionPanel() {
             </button>
           ))}
         </div>
-        {pending.length > 1 && (
-          <p className="permission-queue">{pending.length - 1} more request(s) waiting</p>
-        )}
-      </div>
-    </div>
+    </>
   );
 }

@@ -7,6 +7,7 @@ pub mod artifacts;
 pub mod aside;
 pub mod autocheck;
 pub mod background;
+pub mod board;
 pub mod branch;
 pub mod browser;
 pub mod browser_step;

@@ -56,7 +56,7 @@ function Row({ artifact, canSave }: { artifact: Artifact; canSave: boolean }) {
         </span>
         <span className="wb-artifact-text">
           <span className="wb-artifact-title">{artifact.title}</span>
-          <span className="wb-artifact-meta">{meta}</span>
+          <span className="wb-artifact-meta">{artifact.by ? `${meta} · by ${artifact.by}` : meta}</span>
         </span>
         {canSave && (
           <button

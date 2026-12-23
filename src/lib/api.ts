@@ -346,6 +346,28 @@ export interface SessionCard {
   files_changed: number;
   helpers: number;
 }
+/** `OVR-5`: what one card of the control center shows, from what the session saved. */
+export interface BoardCard {
+  id: string;
+  asked: string;
+  line: string;
+  stop_reason: StopReason | null;
+  model: string | null;
+  finished_at: number | null;
+  plan_done: number;
+  plan_total: number;
+  plan_waits: boolean;
+  helpers: number;
+  apps: { id: string; name: string; logo: string | null }[];
+  made: number;
+  files: number;
+  working_ms: number;
+  cost_usd: number | null;
+  check: { text: string; ok: boolean } | null;
+}
+
+export const sessionBoard = (ids: string[]) => invoke<BoardCard[]>("session_board_cmd", { ids });
+
 export const sessionCard = (conversationId: string) =>
   invoke<SessionCard>("session_card_cmd", { conversationId });
 
@@ -1024,6 +1046,8 @@ export interface Artifact {
   /** Set once the user saved this artifact into the working folder. From then on
    * it lives in the tree as a real file rather than under "Made in this chat". */
   saved_path: string | null;
+  /** `OVR-2`: the helper that made it, when the chat itself did not. */
+  by?: string | null;
   /** Provider/cost/dimensions for a generated image or video (Phase 13), as a
    * JSON string — parse with `JSON.parse` where needed. Absent on artifacts
    * built from a streamed event rather than fetched from the backend. */
@@ -4611,6 +4635,10 @@ export interface FileChange {
   too_large: boolean;
   entry_ids: string[];
   last_at: number;
+  /** `OVR-1`: the helpers that changed it, by name. */
+  by?: string[];
+  /** `OVR-3`: no copy from before, so there is no patch and no Undo. */
+  no_undo?: boolean;
 }
 
 export interface ChangeSet {

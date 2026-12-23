@@ -53,6 +53,7 @@ import { workspaceAvailable } from "./experiments";
 import type { VerifyEntry } from "./verify";
 import { emptyThought, type TurnThought } from "./thought";
 import { leaderOf } from "./leaders";
+import { boardIds } from "./board";
 import { NO_RAIL_FILTERS, RAIL_GROUPS, type RailFilters, type RailGroup } from "./railView";
 import { getSpeechBridge } from "./voice/bridge";
 import {
@@ -488,7 +489,7 @@ export interface AppState {
   refreshOutcomes: () => Promise<void>;
   /** `HRN-UI-1`: say something to the run that is already working in the chat on screen.
    * Returns false when there was no live run to say it to. */
-  steerActiveRun: (text: string, opts?: { asAddition?: boolean }) => Promise<boolean>;
+  steerActiveRun: (text: string, opts?: { asAddition?: boolean; to?: string }) => Promise<boolean>;
   /** `USE-UI-2`: the answer to "Stop the run?" under a mid-run message a quick
    * decision held back as a sure stop. Stop is the ordinary Stop; Keep going sends
    * the message on to the run. Either way it is a label for the decision. */
@@ -1312,6 +1313,21 @@ export interface AppState {
    * strip is global and a file tab's dot reads its own chat's set. */
   changeSets: Record<string, api.ChangeSet>;
   refreshChanges: (conversationId?: string) => Promise<void>;
+  /** `OVR-5`: the control center's cards by chat, as last read from what the sessions saved. */
+  board: Record<string, api.BoardCard>;
+  refreshBoard: () => Promise<void>;
+  /** `OVR-9`: the person's words for any chat: an answer to what it asks, a steer while it works,
+   * else its next message. The sentence why not, or null when it was taken. */
+  tellChat: (convId: string, text: string) => Promise<string | null>;
+  /** `OVR-8`: "Go ahead" on the plan a chat waits with. */
+  goAhead: (convId: string) => Promise<string | null>;
+  /** `OVR-10`: a new chat started from the control center, which stays on screen, as does the
+   * open chat behind it. It belongs to no project. `why` when it could not start. */
+  startFromBoard: (text: string) => Promise<{ convId: string; why: string | null }>;
+  /** `OVR-7`: "Looks good": keep the changes (not for a run that failed) and take it off the list. */
+  settleChat: (convId: string, keep: boolean) => Promise<void>;
+  /** `OVR-2`: add what the chat's helpers have made to its artifacts, once those are loaded. */
+  refreshHelperArtifacts: (conversationId: string) => Promise<void>;
   undoChanges: (conversationId: string, path?: string) => Promise<void>;
   keepChanges: (conversationId: string) => Promise<void>;
   /** The file the Changes sub-view should scroll to, set by a tab's dirty dot. */
@@ -1560,20 +1576,60 @@ function openOnPreferredModel(get: () => AppState, set: (p: Partial<AppState>) =
   if (resolved.id !== s.selectedModelId) s.selectModel(resolved.id);
 }
 
+/** `OVR-9`: a chat's messages, read once, for a turn written to it without opening it. False when
+ * they could not be read: a turn written then would look like the chat's first. */
+async function loadMessagesOf(set: StoreSet, get: () => AppState, convId: string): Promise<boolean> {
+  const conv = get().conversations.find((c) => c.id === convId);
+  if (!conv || conv.messages.length || !api.inTauri()) return true;
+  const rows = await api.listMessages(convId).catch(() => null);
+  if (!rows) return false;
+  set((s) => ({
+    conversations: s.conversations.map((c) =>
+      c.id === convId && !c.messages.length ? { ...c, messages: rows.map(toMessage) } : c
+    ),
+  }));
+  return true;
+}
+
+/** `OVR-9`: send to a chat and hear at once whether it was taken: null, or the sentence why not.
+ * The turn is long and goes on by itself. */
+function sendTo(get: () => AppState, convId: string, text: string, opts: SendOptions = {}): Promise<string | null> {
+  const s = get();
+  const conv = s.conversations.find((c) => c.id === convId);
+  if (!conv) return Promise.resolve("That chat is gone.");
+  if (!chatModelOf(s, conv)) return Promise.resolve("There is no model to answer with. Open Models and choose one.");
+  return new Promise((resolve) => {
+    // What ends without saying so was not taken; after `taken` the later word counts for nothing.
+    s.sendMessage(text, [], { ...opts, to: convId, taken: resolve }).then(
+      () => resolve("It cannot take this now. Send it again in a moment."),
+      (e) => resolve(String(e))
+    );
+  });
+}
+
+/** The model a chat goes on with: its own, its persona's, the one its last answer used, else
+ * the default. */
+function chatModelOf(s: AppState, conv: Conversation | undefined): string | undefined {
+  if (!conv) return undefined;
+  const chat = (id: string | null | undefined) => s.models.find((m) => m.id === id && isChatModel(m))?.id;
+  const last = conv.modelId ? undefined : [...conv.messages].reverse().find((m) => m.role === "assistant" && m.model);
+  const used = s.models.find((m) => m.name === last?.model?.name && m.provenance === last.model.provenance);
+  return (
+    chat(conv.modelId) ??
+    chat(s.personas.find((p) => p.id === conv.personaId)?.model_id) ??
+    chat(used?.id) ??
+    resolveChatModel(s.models, s.libraryModels, s.modelPrefs).id ??
+    undefined
+  );
+}
+
 /** `PICK-3`: the model the open chat goes on with: its own, its persona's, the one its
  * last answer used, else the default. Nothing is loaded here; a send starts the engine. */
 function applyChatModel(get: () => AppState, set: StoreSet) {
   const s = get();
   const conv = s.conversations.find((c) => c.id === s.activeConversationId);
   if (!conv) return;
-  const chat = (id: string | null | undefined) => s.models.find((m) => m.id === id && isChatModel(m))?.id;
-  const last = conv.modelId ? undefined : [...conv.messages].reverse().find((m) => m.role === "assistant" && m.model);
-  const used = s.models.find((m) => m.name === last?.model?.name && m.provenance === last.model.provenance);
-  const id =
-    chat(conv.modelId) ??
-    chat(s.personas.find((p) => p.id === conv.personaId)?.model_id) ??
-    chat(used?.id) ??
-    resolveChatModel(s.models, s.libraryModels, s.modelPrefs).id;
+  const id = chatModelOf(s, conv);
   if (!id || id === s.selectedModelId) return;
   set(() => ({ selectedModelId: id, lastChatModelId: id }));
   s.refreshContextBudget();
@@ -1938,7 +1994,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   // are places you go to and come back from, not things you accumulate in the
   // strip — a tab per surface read as clutter and as a second, competing list
   // of where you might be. `setView` is the whole router once more.
-  setView: (view) => set({ view }),
+  setView: (view) => {
+    set({ view });
+    seeActive(set, get);
+  },
   railCollapsed: false,
   toggleRail: () => set((s) => ({ railCollapsed: !s.railCollapsed })),
   paletteOpen: false,
@@ -3357,8 +3416,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Everything this session waited on is answered. When something was approved or answered, the
     // session goes on, with the answers as the person's next message.
     if (!session || !notes.some((n) => n.yes) || busyIn(get(), session)) return;
+    const message = waitingAnswersMessage(notes.map((n) => n.note));
+    // Refused there, it goes the way below, which keeps the words in the composer.
+    if (get().view === "control" && !(await sendTo(get, session, message))) return;
     await get().openSession(session);
-    await get().sendMessage(waitingAnswersMessage(notes.map((n) => n.note)));
+    await get().sendMessage(message);
   },
   unreadIds: [],
   refreshUnread: async () => {
@@ -4229,6 +4291,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().refreshScheduler();
     void get().refreshWaiting();
     void get().refreshUnread();
+    void get().refreshBoard();
     void get().refreshOutcomes();
     get().refreshMcpPrompts();
     get().refreshApps();
@@ -4770,29 +4833,41 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   sendMessage: async (text, attachments = [], sendOpts) => {
     // `START-1`: sent from the Start page, the message begins a chat.
-    if (!get().activeConversationId) await get().beginChat();
+    if (!sendOpts?.to && !get().activeConversationId) await get().beginChat();
+    // `OVR-9`: written from the control center. A chat that is not the open one keeps its own
+    // model (`away`), and what belongs to the composer (chips, draft) is left alone while the
+    // composer is not on screen (`offscreen`).
+    const away = !!sendOpts?.to && sendOpts.to !== get().activeConversationId;
+    const offscreen = !!sendOpts?.to && (away || get().view !== "chat");
+    if (sendOpts?.to && !(await loadMessagesOf(set, get, sendOpts.to))) {
+      sendOpts.taken?.("I could not read that chat. Send it again in a moment.");
+      return;
+    }
     const state = get();
-    const convId = state.activeConversationId;
+    const convId = sendOpts?.to ?? state.activeConversationId;
     // A chat that works is steered, not sent to; other chats working say nothing here.
     if (!convId || busyIn(state, convId)) return;
     // `PLF-4`: a plain yes typed under a plan that waits for one is the Go ahead.
     // Without this "go on" planned the whole task again from the start.
-    if (!sendOpts?.approvedPlan && !state.planRevising && !attachments.length && isPlainYes(text)) {
+    if (!sendOpts?.approvedPlan && (offscreen || !state.planRevising) && !attachments.length && isPlainYes(text)) {
       const msgs = state.conversations.find((c) => c.id === convId)?.messages ?? [];
       const lastMsg = msgs[msgs.length - 1];
       if (lastMsg?.role === "assistant" && lastMsg.plan?.awaiting_approval) {
         sendOpts = { ...sendOpts, approvedPlan: lastMsg.plan };
       } else if (
+        !away &&
         lastMsg?.role === "assistant" &&
         isPersistedId(lastMsg.id) &&
         (["max_steps", "stuck", "aborted", "timeout"] as (string | undefined)[]).includes(lastMsg.stopReason)
       ) {
         // After a run that stopped at its limit, "go on" is Continue where I
         // stopped: the same plan, its results kept, nothing planned again.
+        sendOpts?.taken?.(null);
         return get().resumeLastRun();
       }
     }
-    const selected = state.models.find((m) => m.id === state.selectedModelId) ?? state.models[0];
+    const wanted = away ? chatModelOf(state, state.conversations.find((c) => c.id === convId)) : state.selectedModelId;
+    const selected = state.models.find((m) => m.id === wanted) ?? state.models[0];
     // A click in the interface needs an answer, not a picture: with an image or
     // video model picked, the last chat model takes the action turn.
     let model =
@@ -4812,6 +4887,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (model?.modality && model.modality !== "chat") {
       // An interaction with the interface is not a prompt to draw from. Only
       // reached when there is no chat model to fall back to at all.
+      sendOpts?.taken?.(null);
       if (!sendOpts?.action) await get().createMedia({ prompt: text, modelId: model.id });
       return;
     }
@@ -4822,17 +4898,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     // place it started in gives a persona, which keeps that model from then on.
     let pinnedUsed = false;
     if (!sendOpts?.action) {
-      const pinned = await pinnedModel(state, convId);
+      const pinned = await pinnedModel(offscreen ? { ...state, turnModifiers: {} } : state, convId);
       if (pinned) {
         pinnedUsed = true;
         model = pinned.model;
-        if (pinned.keep) get().selectModel(pinned.model.id);
+        if (pinned.keep) {
+          if (away) void get().setConversationModel(convId, pinned.model.id);
+          else get().selectModel(pinned.model.id);
+        }
       }
     }
 
-    // `PICK-5`: Auto chooses for this chat, from the message's own words.
+    // `PICK-5`: Auto chooses for this chat, from the message's own words. A chat that is not open
+    // keeps the model of its last answer; a new one has none yet.
+    const started = !!state.conversations.find((c) => c.id === convId)?.messages.length;
     const judged =
-      !pinnedUsed && !sendOpts?.action && !sendOpts?.approvedPlan && !sendOpts?.skill && willPick(get(), convId, text, attachments);
+      !(away && started) && !pinnedUsed && !sendOpts?.action && !sendOpts?.approvedPlan && !sendOpts?.skill && willPick(get(), convId, text, attachments);
 
     // `PAR-8`: one local run at a time. The composer asks this before it clears; this is
     // for every other way a turn starts, and for a leader whose pinned model is local.
@@ -4840,6 +4921,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     // A chat Auto chooses for is asked about once the model is known.
     const held = judged ? null : localModelNotice(get(), convId, model);
     if (held) {
+      sendOpts?.taken?.(held);
+      if (offscreen) return;
       set({ modelNotice: held });
       if (sendOpts?.spoken) getSpeechBridge()?.fail(held);
       else if (!sendOpts?.action && !sendOpts?.approvedPlan) {
@@ -4850,8 +4933,14 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // `CMP-6`: the chips are for this message and no other. Taken here, in the
     // one place every user turn passes through, so none can outlive its send.
-    const turn = sendOpts?.action ? undefined : turnRunOptions(state.turnModifiers, sendOpts);
-    if (!sendOpts?.action) reseedModifiers(set, get);
+    // A change asked for under a plan that waits is planned again, not carried out.
+    const before = state.conversations.find((c) => c.id === convId)?.messages ?? [];
+    const revising = !!before[before.length - 1]?.plan?.awaiting_approval;
+    const chips: TurnModifiers = offscreen
+      ? { planFirst: state.planFirstDefault || revising || undefined }
+      : state.turnModifiers;
+    const turn = sendOpts?.action ? undefined : turnRunOptions(chips, sendOpts);
+    if (!offscreen && !sendOpts?.action) reseedModifiers(set, get);
     // `VTN-1`: the user spoke this turn and will hear the reply.
     const spoken = sendOpts?.spoken === true;
 
@@ -4913,9 +5002,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       pickedLevel = picked.autoPick?.level;
       const busy = localModelNotice(get(), convId, model);
       if (busy) {
+        sendOpts?.taken?.(busy);
         set((s) => ({
-          modelNotice: busy,
-          composerRequest: { text, nonce: Date.now() },
+          ...(offscreen ? {} : { modelNotice: busy, composerRequest: { text, nonce: Date.now() } }),
           conversations: s.conversations.map((c) =>
             c.id === convId
               ? { ...c, messages: c.messages.filter((m) => m.id !== userMsg.id && m.id !== assistantId) }
@@ -4933,6 +5022,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         autoPick: picked.autoPick,
       });
     }
+    sendOpts?.taken?.(null);
 
     // `PICK-7`: a chat Auto chose for thinks as hard as its level asks, unless the person
     // set the effort, for this message or for this chat.
@@ -4945,7 +5035,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // `PICK-7`: a later message that reads harder than the chat's level offers the stronger
     // model under its answer. Asked beside the turn, so it never holds it up.
     const offer =
-      !judged && !pinnedUsed && !sendOpts?.action && !sendOpts?.approvedPlan && !sendOpts?.skill && !sendOpts?.again
+      !offscreen && !judged && !pinnedUsed && !sendOpts?.action && !sendOpts?.approvedPlan && !sendOpts?.skill && !sendOpts?.again
         ? strongerFor(get, convId, text, attachments)
         : null;
 
@@ -4961,7 +5051,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // `EPI-UI-1`: "Do it the same way" adds what I recorded of that conversation, here
     // and nowhere else; the chip is spent with this send.
-    const taken = state.turnModifiers.lastTime;
+    const taken = offscreen ? undefined : state.turnModifiers.lastTime;
     const input: api.TurnInput = {
       conversationId: convId,
       text,
@@ -5056,7 +5146,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     flushAllSurfaceStates();
     // The meter reads the engine's window as it is now, not as it was when the
     // model was picked.
-    void resolveBudget(model, get().loadedModelId).then((contextBudget) => set({ contextBudget }));
+    if (!away) void resolveBudget(model, get().loadedModelId).then((contextBudget) => set({ contextBudget }));
 
     await streamAssistantTurn(set, get, {
       convId,
@@ -5066,7 +5156,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       start: (onEvent) =>
         api.runTurn({ ...input, pendingActions: pending, toolsEnabled: get().toolsEnabled, saved }, onEvent),
     });
-    await markAwayIfElsewhere(get, convId);
     // `TEAM-18`: in a session a team leads, one of the other personas may add something.
     await chimeIn(get, convId);
   },
@@ -5222,7 +5311,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   steerActiveRun: async (text, opts) => {
     const body = text.trim();
-    const convId = get().activeConversationId;
+    const convId = opts?.to ?? get().activeConversationId;
     const run = runOf(get(), convId);
     if (!body || !run || !convId || !api.inTauri()) return false;
 
@@ -6099,6 +6188,86 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  board: {},
+  // Also run at startup: a waiting plan in a chat not opened yet is only known from here.
+  refreshBoard: async () => {
+    if (!api.inTauri()) return;
+    try {
+      const cards = await api.sessionBoard(boardIds(get()));
+      set({ board: Object.fromEntries(cards.map((c) => [c.id, c])) });
+    } catch {
+      /* the last cards stay */
+    }
+  },
+  tellChat: async (convId, text) => {
+    const body = text.trim();
+    if (!body) return null;
+    const s = get();
+    const question = openQuestions(s).find((q) => q.convId === convId && !q.title);
+    if (question) {
+      await s.answerQuestion({ choices: [], text: body }, question.id);
+      return null;
+    }
+    const asks = s.waiting.find((p) => p.session_id === convId && p.target === "waiting-ask");
+    if (asks) {
+      await s.answerWaiting(asks.id, true, body);
+      return null;
+    }
+    if (s.pendingPermissions.some((p) => s.permissionChats[p.id] === convId)) {
+      return "It asks for a permission. Answer it with the buttons.";
+    }
+    if (!(await loadMessagesOf(set, get, convId))) return "I could not read that chat. Send it again in a moment.";
+    if (busyIn(get(), convId)) {
+      return (await get().steerActiveRun(body, { to: convId })) ? null : "It cannot take this now. Send it again in a moment.";
+    }
+    const why = await sendTo(get, convId, body);
+    if (why) return why;
+    set((st) => ({ unreadIds: st.unreadIds.filter((x) => x !== convId) }));
+    if (api.inTauri()) void api.markSeen(convId).catch(() => {});
+    return null;
+  },
+  goAhead: async (convId) => {
+    await loadMessagesOf(set, get, convId);
+    const messages = get().conversations.find((c) => c.id === convId)?.messages ?? [];
+    const plan = messages[messages.length - 1]?.plan;
+    if (!plan?.awaiting_approval) return "That plan is not waiting any more.";
+    if (busyIn(get(), convId)) return "It is already working.";
+    return sendTo(get, convId, "Go ahead with the plan.", { approvedPlan: plan });
+  },
+  startFromBoard: async (text) => {
+    const made: Conversation = api.inTauri()
+      ? toConversation(await api.createConversation("New chat", undefined, get().workspaceMode))
+      : { id: `c-${Date.now()}`, title: "New chat", updatedAt: Date.now(), messages: [] };
+    set((s) => ({ conversations: [made, ...s.conversations] }));
+    const why = await sendTo(get, made.id, text);
+    // Nothing was said in it, so nothing of it stays.
+    if (why) await get().deleteConversation(made.id).catch(() => {});
+    return { convId: made.id, why };
+  },
+  settleChat: async (convId, keep) => {
+    if (keep) await get().keepChanges(convId).catch(() => {});
+    set((s) => ({
+      unreadIds: s.unreadIds.filter((x) => x !== convId),
+      // The mark a run left goes with it, or the card would stay as "failed".
+      outcomes: withoutKey(s.outcomes, convId),
+    }));
+    if (api.inTauri()) await api.markSeen(convId).catch(() => {});
+  },
+
+  refreshHelperArtifacts: async (conversationId) => {
+    if (!api.inTauri() || get().artifacts[conversationId] === undefined) return;
+    const rows = await api.listArtifacts(conversationId).catch(() => [] as api.Artifact[]);
+    const theirs = rows.filter((a) => a.by);
+    if (!theirs.length) return;
+    const ids = new Set(theirs.map((a) => a.id));
+    set((s) => ({
+      artifacts: {
+        ...s.artifacts,
+        [conversationId]: [...(s.artifacts[conversationId] ?? []).filter((a) => !ids.has(a.id)), ...theirs],
+      },
+    }));
+  },
+
   changeSets: {},
   refreshChanges: async (conversationId) => {
     if (!api.inTauri()) return;
@@ -6725,19 +6894,33 @@ export function withPost(s: Pick<AppState, "posts">, post: api.TeamPost): Partia
   return { posts: { ...s.posts, [post.conversation_id]: next } };
 }
 
+/** The window is minimised or covered. Tests without a page have no document. */
+function windowHidden(): boolean {
+  return typeof document !== "undefined" && document.hidden;
+}
+
 /**
- * `TEAM-20`: a team's run that ended while the person was in another chat or another window is
- * unread until they open it. A chat they watched to the end, and every chat no team leads, never is.
+ * `TEAM-20`/`OVR-4`: a run that ended while the person was in another chat or another window
+ * leaves its chat unread until they look at it. A chat they watched to the end never is.
  */
 export async function markAwayIfElsewhere(get: () => AppState, convId: string): Promise<void> {
   if (!api.inTauri()) return;
   const s = get();
   const conv = s.conversations.find((c) => c.id === convId);
-  if (!conv || !leaderOf(conv).startsWith("team:")) return;
-  const watching = s.activeConversationId === convId && s.view === "chat" && !document.hidden;
+  if (!conv) return;
+  const watching = s.activeConversationId === convId && s.view === "chat" && !windowHidden();
   if (watching) return;
   await api.markAway(convId).catch(() => {});
   await get().refreshUnread();
+}
+
+/** `OVR-4`: the chat on screen has been looked at: coming back to the window, or to the chat,
+ * clears its mark. */
+export function seeActive(set: StoreSet, get: () => AppState): void {
+  const { activeConversationId: id, view, unreadIds } = get();
+  if (!id || view !== "chat" || windowHidden() || !unreadIds.includes(id)) return;
+  set((s) => ({ unreadIds: s.unreadIds.filter((x) => x !== id) }));
+  if (api.inTauri()) void api.markSeen(id).catch(() => {});
 }
 
 /** What the session is told when the person has answered everything that waited. */
@@ -6852,7 +7035,19 @@ function refetchRunBlock(set: StoreSet, runId: string, conversationId: string, b
     .catch(() => {});
 }
 
+/** `OVR-1`/`OVR-2`: what a helper changed or made belongs to the session's result, so the
+ * session's Changes and Artifacts are read again. */
+function refreshSessionResult(runId: string, type: api.AgentEvent["type"]) {
+  if (type !== "file_changed" && type !== "artifact" && type !== "run_ended") return;
+  const s = useAppStore.getState();
+  const session = s.subRuns[runId]?.parentConversationId;
+  if (!session || !api.inTauri()) return;
+  if (type !== "artifact") s.refreshChanges(session).catch(() => {});
+  if (type !== "file_changed") s.refreshHelperArtifacts(session).catch(() => {});
+}
+
 export function applySubEvent(set: StoreSet, runId: string, event: api.AgentEvent) {
+  refreshSessionResult(runId, event.type);
   set((s) => {
     // `TEAM-15`: a member's post belongs to the board, not to the member's card.
     if (event.type === "posted") return withPost(s, event.post);
@@ -8561,6 +8756,7 @@ async function streamAssistantTurn(
     // what lets a tool that starts failing earn its caution during the session
     // it is failing in, rather than after the next restart (HEAL-2).
     if (steps.length) useAppStore.getState().refreshToolHealth();
+    await markAwayIfElsewhere(get, convId);
   }
 }
 
@@ -8765,6 +8961,7 @@ function listenForSelfEvents(set: StoreSet, get: () => AppState) {
     void get().refreshOutcomes();
   });
   listenForRemote(set, get);
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => seeActive(set, get));
   // `TEAM-21`: a click on the desktop notification opens the session it was about.
   api.onAppEvent<string>("poiesis-open-session", (id) => {
     void get().openSession(id);
@@ -8815,6 +9012,10 @@ function listenForSelfEvents(set: StoreSet, get: () => AppState) {
     // it, is work the person never learns happened.
     const run = get().subRuns[e.run_id];
     if (!run) return;
+    // `OVR-4`: the chat's last background job ended, so there is something new to look at.
+    const session = run.parentConversationId;
+    const others = Object.values(get().subRuns).some((r) => r.parentConversationId === session && api.stillWorking(r.status));
+    if (!others && !busyIn(get(), session)) void markAwayIfElsewhere(get, session);
     const verb = e.stop_reason === "completed" ? "finished" : "stopped";
     set(() => ({ agentDoneToast: `The ${run.agent} agent ${verb}. Its report is in the turn that started it.` }));
   });

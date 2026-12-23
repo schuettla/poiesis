@@ -96,6 +96,8 @@ function Location() {
       ? (projectName ?? "Project")
       : view === "library"
         ? "Library"
+        : view === "control"
+          ? "Control center"
         : view === "projects"
           ? "Projects"
           : hubSection

@@ -14,7 +14,7 @@ export function waitingLine(p: ChangeProposal): string {
 }
 
 /** One thing a run left for the person. A change asks yes or not now; a question asks for words. */
-function Entry({ p }: { p: ChangeProposal }) {
+export function WaitingEntry({ p }: { p: ChangeProposal }) {
   const answer = useAppStore((s) => s.answerWaiting);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -124,7 +124,7 @@ export default function WaitingDialog() {
                 </div>
                 <ul className="waiting-list">
                   {entries.map((p) => (
-                    <Entry key={p.id} p={p} />
+                    <WaitingEntry key={p.id} p={p} />
                   ))}
                 </ul>
               </section>

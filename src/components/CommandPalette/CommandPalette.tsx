@@ -8,6 +8,7 @@ import { ranked } from "../../lib/fuzzy";
 import {
   BookmarkIcon,
   FolderIcon,
+  LayersIcon,
   MessageIcon,
   PlusIcon,
   SearchIcon,
@@ -168,6 +169,7 @@ function Palette({ onClose }: { onClose: () => void }) {
     const commands: Item[] = [
       { key: "cmd:new-chat", icon: <PlusIcon />, label: "New chat", run: newConversation },
       { key: "cmd:new-project", icon: <PlusIcon />, label: "New project", run: newProject },
+      { key: "cmd:control", icon: <LayersIcon />, label: "Control center", run: () => setView("control") },
       { key: "cmd:library", icon: <BookmarkIcon />, label: "Library", run: () => setView("library") },
       { key: "cmd:projects", icon: <FolderIcon />, label: "Projects", meta: "Overview", run: () => setView("projects") },
       // `VOC-UI-8`

@@ -157,6 +157,8 @@ pub fn run() {
             let run_data = base_dir.join("generated-images");
             agent::browser::prune_profiles(&run_data);
             agent::browser::prune_screenshots(&run_data);
+            // `OVR-3`: a folder saved for a job the app was closed in the middle of.
+            let _ = std::fs::remove_dir_all(run_data.join("snapshots"));
             // FIX-1: fail→fix pairs hold content (arguments, error text), so
             // they're pruned on a much shorter horizon than tool_stats.
             let _ = db.prune_tool_fixes(30);
@@ -376,6 +378,7 @@ pub fn run() {
             commands::conversations::library_artifacts_cmd,
             commands::conversations::library_sessions_cmd,
             commands::conversations::session_card_cmd,
+            commands::conversations::session_board_cmd,
             commands::conversations::session_report_cmd,
             commands::conversations::session_event_cmd,
             commands::conversations::session_outputs_cmd,

@@ -251,8 +251,7 @@ pub fn set_project_commands_cmd(
 /// `PRJ-UI-3`: the conversation's change set, since the last "Keep all".
 #[tauri::command]
 pub fn conversation_changes_cmd(db: State<'_, Db>, conversation_id: String) -> Cmd<crate::agent::changes::ChangeSet> {
-    let since = crate::agent::changes::view_since(&db, &conversation_id);
-    Ok(crate::agent::changes::change_set(&db, &conversation_id, since))
+    Ok(crate::agent::changes::session_change_set(&db, &conversation_id))
 }
 
 /// `PRJ-UI-3`: put files back. `path` for one file, `None` for all of them.
@@ -260,10 +259,10 @@ pub fn conversation_changes_cmd(db: State<'_, Db>, conversation_id: String) -> C
 pub fn undo_changes_cmd(db: State<'_, Db>, conversation_id: String, path: Option<String>) -> Cmd<()> {
     use crate::agent::changes;
     crate::agent::subagents::may_undo(&db, &conversation_id).map_err(PoiesisError::Message)?;
-    let set = changes::change_set(&db, &conversation_id, changes::view_since(&db, &conversation_id));
+    let set = changes::session_change_set(&db, &conversation_id);
     // Newest file first, so a file moved and then edited unwinds in order.
     let mut files: Vec<&changes::FileChange> =
-        set.files.iter().filter(|f| path.as_deref().map_or(true, |p| p == f.path)).collect();
+        set.files.iter().filter(|f| path.as_deref().map_or(true, |p| p == f.path) && !f.no_undo).collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.last_at));
     for f in files {
         changes::undo_file(&db, f).map_err(PoiesisError::Message)?;
@@ -279,7 +278,7 @@ pub fn keep_changes_cmd(db: State<'_, Db>, conversation_id: String) -> Cmd<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
-    crate::agent::changes::keep_all(&db, &conversation_id, now);
+    crate::agent::changes::keep_session(&db, &conversation_id, now);
     Ok(())
 }
 

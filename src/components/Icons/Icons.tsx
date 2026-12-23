@@ -282,6 +282,15 @@ export function DotIcon(props: IconProps) {
   );
 }
 
+/** An arrow up: send. */
+export function SendIcon({ strokeWidth = 2, ...props }: IconProps) {
+  return (
+    <Glyph strokeWidth={strokeWidth} {...props}>
+      <path d="M10 16V4.5M5 9.5l5-5 5 5" strokeLinecap="round" strokeLinejoin="round" />
+    </Glyph>
+  );
+}
+
 /** `UI-1`: a chat that finished while you were away. A 1.6px stroke at 12px. */
 export function CheckIcon({ strokeWidth = 2.7, ...props }: IconProps) {
   return (

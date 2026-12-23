@@ -32,7 +32,7 @@ const SKIPPED: &[&str] = &[
 ];
 /// The most a copy is allowed to hold. Past this a folder is a project of its own
 /// and two copies of it are not a cheap experiment.
-const MAX_FILES: usize = 8_000;
+pub const MAX_FILES: usize = 8_000;
 const MAX_BYTES: u64 = 250 * 1024 * 1024;
 /// A side bigger than this is compared by size and time, not read.
 const READ_CAP: u64 = 1024 * 1024;
@@ -60,9 +60,18 @@ pub struct Copied {
 /// to it, sorted. Symbolic links are neither followed nor listed: a copy must not
 /// reach outside the folder it was made from.
 fn files_under(root: &Path) -> Vec<String> {
+    files_up_to(root, usize::MAX)
+}
+
+/// The same, giving up once there are more than `most`: refusing a huge folder must not mean
+/// walking all of it first.
+fn files_up_to(root: &Path, most: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
+        if out.len() > most {
+            break;
+        }
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for entry in entries.flatten() {
             let path = entry.path();
@@ -91,9 +100,9 @@ pub fn copy_folder(src: &Path, dst: &Path) -> Result<Copied, String> {
     if !src.is_dir() {
         return Err("The working folder is not there.".into());
     }
-    let files = files_under(src);
+    let files = files_up_to(src, MAX_FILES);
     if files.len() > MAX_FILES {
-        return Err(format!("The folder has too many files to copy ({} past {MAX_FILES}).", files.len()));
+        return Err(format!("The folder has too many files to copy (more than {MAX_FILES})."));
     }
     let mut bytes = 0u64;
     for rel in &files {

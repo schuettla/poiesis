@@ -20,9 +20,19 @@ function plural(n: number, word: string): string {
  * opens that patch as a tab, full width, where it is actually readable.
  *
  * `RecentChanges` is absorbed here as the history underneath: kept and undone
- * operations still have somewhere to be found.
+ * operations still have somewhere to be found. It reads the open chat, so a page showing
+ * another chat leaves it out (`history`).
  */
-export default function ChangesPanel({ conversationId }: { conversationId: string }) {
+export default function ChangesPanel({
+  conversationId,
+  history = true,
+  tabs = true,
+}: {
+  conversationId: string;
+  history?: boolean;
+  /** A file's name opens its patch as a tab of the chat. Off where no tab can show. */
+  tabs?: boolean;
+}) {
   const set = useAppStore((s) => s.changeSets[conversationId]);
   const undoChanges = useAppStore((s) => s.undoChanges);
   const keepChanges = useAppStore((s) => s.keepChanges);
@@ -43,6 +53,7 @@ export default function ChangesPanel({ conversationId }: { conversationId: strin
   }, [changesFocus, set]);
 
   const files = set?.files ?? [];
+  const undoable = files.filter((f) => !f.no_undo).length;
   const run = async (action: () => Promise<void>) => {
     setError(null);
     try {
@@ -62,9 +73,11 @@ export default function ChangesPanel({ conversationId }: { conversationId: strin
             <span className="chg-removed">−{set?.removed ?? 0}</span>
             <span className="chg-scope">{set?.this_run ? "this run" : "not yet kept"}</span>
             <span className="chg-head-actions">
-              <button className="wb-link" onClick={() => setConfirmUndoAll(true)}>
-                Undo all
-              </button>
+              {undoable > 0 && (
+                <button className="wb-link" onClick={() => setConfirmUndoAll(true)}>
+                  Undo all
+                </button>
+              )}
               <button
                 className="wb-link"
                 title="Keep these changes and clear this list. Nothing on disk changes."
@@ -77,8 +90,9 @@ export default function ChangesPanel({ conversationId }: { conversationId: strin
           {confirmUndoAll && (
             <div className="wb-confirm">
               <p>
-                Put all {plural(files.length, "file")} back the way they were before I changed them? New files I
-                made are removed.
+                Put {undoable === files.length ? "all " : ""}
+                {plural(undoable, "file")} back the way {undoable === 1 ? "it was" : "they were"} before? New files are
+                removed.
               </p>
               <div className="wb-confirm-actions">
                 <button
@@ -99,7 +113,7 @@ export default function ChangesPanel({ conversationId }: { conversationId: strin
           <ul className="chg-files">
             {files.map((f, i) => {
               const isOpen = opened[f.path] ?? i < OPEN_BY_DEFAULT;
-              const label = changeLabel(f);
+              const label = [changeLabel(f), f.by?.length ? `by ${f.by.join(", ")}` : ""].filter(Boolean).join(" · ");
               return (
                 <li key={f.path} className="chg-file" ref={(el) => (rows.current[f.path] = el)}>
                   <div className="chg-file-row">
@@ -113,17 +127,23 @@ export default function ChangesPanel({ conversationId }: { conversationId: strin
                     </button>
                     <button
                       className="chg-path"
-                      title={`Open the patch for ${f.display} as a tab`}
-                      onClick={() => openItem({ kind: "diff", id: f.path, conversationId })}
+                      title={tabs ? `Open the patch for ${f.display} as a tab` : f.path}
+                      onClick={() =>
+                        tabs
+                          ? openItem({ kind: "diff", id: f.path, conversationId })
+                          : setOpened((o) => ({ ...o, [f.path]: !isOpen }))
+                      }
                     >
                       {f.display}
                     </button>
                     <span className="chg-stat">
                       <span className="chg-added">+{f.added}</span> / <span className="chg-removed">−{f.removed}</span>
                     </span>
-                    <button className="wb-link" onClick={() => run(() => undoChanges(conversationId, f.path))}>
-                      Undo
-                    </button>
+                    {!f.no_undo && (
+                      <button className="wb-link" onClick={() => run(() => undoChanges(conversationId, f.path))}>
+                        Undo
+                      </button>
+                    )}
                   </div>
                   {label && <p className="chg-status">{label}</p>}
                   {isOpen && <DiffView file={f} />}
@@ -141,7 +161,7 @@ export default function ChangesPanel({ conversationId }: { conversationId: strin
         </div>
       )}
       {error && <p className="wb-error">{error}</p>}
-      <RecentChanges />
+      {history && <RecentChanges />}
     </section>
   );
 }

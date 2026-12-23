@@ -1,0 +1,863 @@
+/* `OVR-6`: the control center. The sessions on the left, the result of one on the right, and one
+   box below it. The list is the instrument, the result is what you read: the list is compact and
+   lies on the canvas, the result has the paper to itself. It covers the dock's column, which is
+   empty outside a chat. */
+.cc-page {
+  --cc-pad: 14px;
+  grid-column: 2 / -1;
+  grid-row: 2 / -1;
+  display: grid;
+  grid-template-columns: clamp(300px, 28vw, 420px) minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
+  font-size: var(--fs-ui);
+}
+
+/* ---- the list ---- */
+.cc-list {
+  position: relative;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 0 var(--cc-pad) var(--sp-6);
+  border-right: 1px solid var(--paper-edge-2);
+}
+.cc-list h1 {
+  margin: 0;
+  padding: 31px 4px 0;
+  font-family: var(--font-serif);
+  font-weight: 500;
+  font-size: var(--fs-display);
+  line-height: 1.2;
+  letter-spacing: var(--tracking-display);
+}
+/* A heading stays while its cards pass under it. */
+.cc-list h2 {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0 calc(var(--cc-pad) * -1);
+  padding: 16px calc(var(--cc-pad) + 4px) 8px;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: linear-gradient(var(--canvas) 78%, transparent);
+}
+.cc-list h2 span {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.cc-none {
+  margin: 0;
+  padding: 12px 4px;
+  color: var(--ink-muted);
+}
+
+/* The one frame around the chosen card. It is not part of a card, so it can glide to the next. */
+.cc-frame {
+  position: absolute;
+  top: 0;
+  left: var(--cc-pad);
+  right: var(--cc-pad);
+  z-index: 2;
+  border-radius: var(--radius-lg);
+  box-shadow:
+    inset 0 0 0 1px var(--ink),
+    var(--shadow-sm);
+  pointer-events: none;
+  transition:
+    transform var(--dur-slow) var(--ease-out),
+    height var(--dur-slow) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+
+.cc-card {
+  position: relative;
+  margin-bottom: var(--sp-2);
+  padding: 12px 14px 12px 12px;
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+  transition:
+    border-color var(--t-fast),
+    box-shadow var(--dur) var(--ease-out),
+    transform var(--dur) var(--ease-out);
+}
+.cc-card:hover:not(.selected) {
+  border-color: var(--paper-edge-2);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+.cc-card:active:not(.selected, :has(button:active, input:active)) {
+  transform: scale(0.99);
+  transition-duration: 60ms;
+}
+.cc-card.picked {
+  border-color: var(--ink);
+}
+.cc-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+}
+.cc-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  font-size: var(--fs-callout);
+  letter-spacing: var(--tracking-tight);
+}
+.cc-title small {
+  margin-left: 7px;
+  font-weight: 400;
+  font-size: var(--fs-footnote);
+  letter-spacing: 0;
+  color: var(--ink-muted);
+}
+.cc-time {
+  flex: none;
+  font-size: var(--fs-footnote);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+  transition: opacity var(--t-fast);
+}
+/* What the card can do takes the place of its time under the pointer or the focus. */
+.cc-hover {
+  position: absolute;
+  top: 7px;
+  right: 10px;
+  padding-left: 28px;
+  background: linear-gradient(90deg, transparent, var(--paper) 24px);
+  opacity: 0;
+  transform: translateX(4px);
+  pointer-events: none;
+  transition:
+    opacity var(--t-fast),
+    transform var(--dur) var(--ease-out);
+}
+.cc-hover:empty {
+  display: none;
+}
+.cc-hover .btn-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 4px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.cc-card:is(:hover, :focus-within) .cc-hover {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.cc-card:is(:hover, :focus-within) .cc-card-head:has(.cc-hover:not(:empty)) .cc-time {
+  opacity: 0;
+}
+
+/* Everything under the title starts where the title starts. */
+.cc-line,
+.cc-asks,
+.cc-plan,
+.cc-who {
+  margin: 0 0 0 22px;
+}
+.cc-line {
+  margin-top: 2px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--ink-muted);
+  line-height: 1.5;
+}
+.cc-card[data-group="review"] .cc-line {
+  color: color-mix(in srgb, var(--ink) 82%, var(--paper));
+}
+/* Who works on it and what it took: one line when both fit, else the second begins its own. */
+.cc-who {
+  font-size: var(--fs-footnote);
+  line-height: 18px;
+  color: var(--ink-muted);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin-top: 9px;
+  white-space: nowrap;
+}
+.cc-who-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The mark belongs to the name after it. */
+.cc-who-item:first-child:has(> svg:only-child, > span:only-child) {
+  margin-right: -6px;
+}
+.cc-who-item .app-logo {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  font-size: var(--fs-micro);
+}
+.cc-facts {
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A plan, one segment to a step, like the segments of a display. */
+.cc-plan {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+.cc-plan-bar {
+  flex: 1;
+  display: flex;
+  gap: 3px;
+  height: 3px;
+}
+.cc-plan-bar i {
+  flex: 1;
+  border-radius: 1px;
+  background: var(--paper-edge);
+  transition: background-color var(--dur-slow) var(--ease-out);
+}
+.cc-plan-bar i.done {
+  background: var(--ink);
+}
+.cc-plan-bar i.next {
+  background: var(--paper-edge-2);
+}
+.cc-plan.live i.next {
+  animation: cc-breathe 2.4s var(--ease-in-out) infinite;
+}
+@keyframes cc-breathe {
+  50% {
+    background: var(--ink-muted);
+  }
+}
+.cc-plan-bar i.whole {
+  position: relative;
+  overflow: hidden;
+}
+.cc-plan-bar i.whole::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--ink);
+  transform: scaleX(var(--part));
+  transform-origin: left;
+  transition: transform var(--dur-slow) var(--ease-out);
+}
+.cc-plan-count {
+  flex: none;
+  font-size: var(--fs-footnote);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+
+/* ---- what a session asks, on its card ----
+   The same question and permission as in the chat. Here the card is their frame, and their
+   answers stand in a row: a list of questions must not push the results out of sight. */
+.cc-asks {
+  margin-top: 4px;
+  cursor: default;
+}
+.cc-asks .question-card {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  animation: none;
+}
+.cc-asks :is(.question-card-head, .permission-eyebrow, .question-card-key) {
+  display: none;
+}
+.cc-asks :is(.question-card-text, .permission-summary) {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-callout);
+  line-height: 1.5;
+  color: var(--ink);
+}
+.cc-asks :is(.question-card-text, .question-card-until) {
+  flex: 0 0 100%;
+}
+.cc-asks .question-card-text {
+  margin-bottom: 3px;
+}
+.cc-asks .question-card-text .run-text {
+  font-size: inherit;
+  line-height: inherit;
+}
+.cc-asks .permission-path {
+  margin: 1px 0 10px;
+}
+.cc-asks :is(.permission-diff, .permission-argv) {
+  margin: 0 0 10px;
+  max-height: 120px;
+}
+.cc-asks :is(.permission-where, .permission-advice, .permission-reason) {
+  margin-bottom: 8px;
+}
+/* The options and "Something else" stand in one row with each other. */
+.cc-asks .question-card-options {
+  display: contents;
+}
+.cc-asks :is(.permission-actions, .question-card-foot) {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.cc-asks :is(.question-card-option, .permission-btn) {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 11px;
+  font-size: var(--fs-ui);
+  line-height: 18px;
+  background: var(--paper);
+  border: 1px solid var(--paper-edge-2);
+  border-radius: var(--radius);
+}
+.cc-asks :is(.question-card-option, .permission-btn):hover {
+  border-color: var(--ink-faint);
+  background: color-mix(in srgb, var(--paper) 95%, var(--ink));
+}
+.cc-asks :is(.question-card-option, .permission-btn):active {
+  transform: scale(0.97);
+}
+.cc-asks :is(.permission-btn.primary, .question-card-option.on) {
+  color: var(--paper);
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.cc-asks .permission-btn.primary:hover {
+  background: color-mix(in srgb, var(--ink) 86%, var(--paper));
+}
+/* What goes further than this one answer is quieter than the answer. */
+.cc-asks .permission-btn:not(.primary, .deny) {
+  padding-inline: 2px;
+  color: var(--ink-muted);
+  background: none;
+  border-color: transparent;
+}
+.cc-asks .permission-btn:not(.primary, .deny):hover {
+  color: var(--ink);
+}
+/* An option that explains itself, and your own words, need the line. */
+.cc-asks .question-card-option:has(.question-card-detail),
+.cc-asks .question-card-foot:has(input) {
+  width: 100%;
+}
+.cc-asks .question-card-foot .btn-text {
+  padding: 4px 3px;
+}
+.cc-asks .waiting-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cc-plan-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 6px;
+}
+.cc-plan-ask .btn-primary {
+  min-height: 28px;
+  padding: 0 12px;
+}
+.cc-error {
+  margin: 0;
+  width: 100%;
+  color: var(--ink-muted);
+  font-size: var(--fs-footnote);
+}
+
+.cc-next {
+  margin: 0;
+  padding: 0 4px;
+  list-style: none;
+}
+.cc-next li {
+  display: flex;
+  gap: 12px;
+  padding: 5px 0;
+  color: var(--ink-muted);
+}
+.cc-next b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  color: var(--ink);
+}
+.cc-next time {
+  flex: none;
+  font-size: var(--fs-footnote);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- the result ---- */
+.cc-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--paper);
+}
+.cc-result {
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+}
+.cc-in {
+  max-width: var(--chat-width);
+  box-sizing: content-box;
+  margin: 0 auto;
+  padding: 0 32px 40px;
+}
+/* The next result rises in, top first. */
+.cc-in > * {
+  animation: rise-in var(--dur-slow) var(--ease-out) backwards;
+}
+.cc-in > :nth-child(2) {
+  animation-delay: 30ms;
+}
+.cc-in > :nth-child(3) {
+  animation-delay: 60ms;
+}
+.cc-in > :nth-child(n + 4) {
+  animation-delay: 90ms;
+}
+/* What you decide stays in reach, however long the answer is. */
+.cc-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 -32px;
+  padding: 28px 32px 12px;
+  background: linear-gradient(var(--paper) 86%, transparent);
+}
+.cc-head h2 {
+  /* Below this the buttons go under the title, instead of the title breaking into a column. */
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0 8px 0 0;
+  font-family: var(--font-serif);
+  font-weight: 500;
+  font-size: var(--fs-page);
+  line-height: 1.2;
+  letter-spacing: var(--tracking-display);
+  text-wrap: balance;
+}
+.cc-head button {
+  flex: none;
+}
+.cc-asked {
+  max-width: 62ch;
+  margin: 0 0 var(--sp-6);
+  color: var(--ink-muted);
+  font-size: var(--fs-callout);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.cc-answer {
+  max-width: var(--measure);
+}
+.cc-answer .run-text > :first-child {
+  margin-top: 0;
+}
+.cc-in .run-stopped {
+  margin-top: var(--sp-3);
+}
+.cc-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: var(--sp-4) 0 0;
+  color: var(--ink-muted);
+}
+.cc-check.ok svg {
+  flex: none;
+  color: var(--ok);
+}
+.cc-check.warn {
+  color: var(--caution);
+}
+.cc-label {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: var(--sp-8) 0 var(--sp-3);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+.cc-label span {
+  margin-left: auto;
+  font-size: var(--fs-footnote);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* What it does now: a line down the steps, and the step it is on stands out. */
+.cc-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-muted);
+}
+.cc-steps li {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  padding: 5px 0 5px 22px;
+  line-height: 20px;
+}
+.cc-steps li > :last-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-steps li::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 12px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--paper-edge-2);
+}
+.cc-steps li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 21px;
+  bottom: -8px;
+  width: 1px;
+  background: var(--paper-edge);
+}
+.cc-steps li.on {
+  color: var(--ink);
+}
+.cc-steps li.on::before {
+  background: var(--ink);
+  animation: chat-state-pulse 2.4s var(--ease-in-out) infinite;
+}
+.cc-steps b {
+  flex: none;
+  font-weight: 500;
+}
+
+/* What was made. The Library's sheet on its ground, without the Library's colours. */
+.cc-made {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cc-made .cc-art {
+  --kind: var(--ink-faint);
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  transition:
+    border-color var(--t-fast),
+    box-shadow var(--dur) var(--ease-out),
+    transform var(--dur) var(--ease-out);
+}
+.cc-made .cc-art:hover {
+  transform: translateY(-2px);
+}
+.cc-made .cc-art:active {
+  transform: scale(0.99);
+}
+.cc-made :is(.artifact-preview, .artifact-sheet) {
+  display: block;
+  pointer-events: none;
+}
+.cc-made .artifact-preview {
+  height: 132px;
+  padding: 14px 16px 0;
+}
+.cc-art-name {
+  display: block;
+  padding: 9px 12px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.cc-art-name small {
+  margin-left: 6px;
+  font-size: var(--fs-footnote);
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+.cc-open {
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  transform-origin: top;
+  animation: pop-in var(--dur) var(--ease-out);
+}
+.cc-open header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.cc-open header b {
+  font-weight: 500;
+}
+.cc-open-body {
+  height: min(520px, 56vh);
+  overflow: auto;
+  background: var(--canvas);
+}
+.cc-open-body img,
+.cc-open-body video {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0 auto;
+}
+.cc-open-body iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+}
+.cc-open-text {
+  margin: 0;
+  padding: 20px 24px;
+  background: var(--paper);
+  min-height: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+}
+div.cc-open-text {
+  font-family: var(--font-serif);
+  font-size: var(--fs-title);
+  line-height: 1.6;
+}
+pre.cc-open-text {
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-footnote);
+}
+.cc-in .chg-panel {
+  padding: 0;
+}
+
+/* Nothing chosen: the mark, breathing, and one sentence. */
+.cc-blank {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 32px;
+  text-align: center;
+  animation: fade-in var(--dur-slow) var(--ease-out);
+}
+.cc-blank p {
+  margin: 14px 0 0;
+  font-family: var(--font-serif);
+  font-size: var(--fs-display);
+  letter-spacing: var(--tracking-display);
+}
+.cc-blank small {
+  font-size: var(--fs-ui);
+  color: var(--ink-muted);
+}
+
+/* ---- the box ---- */
+.cc-dock {
+  position: relative;
+  padding: 0 32px 4px;
+}
+/* The result fades out before the box instead of being cut by it. */
+.cc-dock::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 12px;
+  bottom: 100%;
+  height: 28px;
+  background: linear-gradient(transparent, var(--paper));
+  pointer-events: none;
+}
+.cc-box,
+.cc-hint {
+  max-width: var(--chat-width);
+  margin: 0 auto;
+}
+.cc-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 7px;
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+  transition:
+    border-color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out);
+}
+.cc-box:focus-within {
+  border-color: var(--paper-edge-2);
+  box-shadow: var(--shadow-float);
+}
+.cc-box textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  max-height: 160px;
+  box-sizing: border-box;
+  padding: 6px 0;
+  field-sizing: content;
+  resize: none;
+  border: 0;
+  background: none;
+  outline: none;
+  font: inherit;
+  font-size: var(--fs-callout);
+  line-height: 20px;
+  color: var(--ink);
+}
+.cc-box textarea::placeholder {
+  color: var(--ink-muted);
+}
+.cc-to {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 200px;
+  height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--fill-quiet);
+  font: inherit;
+  font-weight: 500;
+  color: var(--ink);
+  cursor: pointer;
+}
+.cc-to:hover:not(:disabled) {
+  background: var(--fill-selected);
+}
+.cc-to:active:not(:disabled) {
+  background: var(--fill-press);
+}
+.cc-to:disabled {
+  cursor: default;
+}
+.cc-send {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--paper);
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+}
+.cc-send:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 86%, var(--paper));
+  transform: scale(1.04);
+}
+.cc-send:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.cc-send:disabled {
+  opacity: 0.25;
+  box-shadow: none;
+  cursor: default;
+}
+.cc-hint {
+  min-height: 22px;
+  padding: 4px 8px;
+  box-sizing: border-box;
+  font-size: var(--fs-footnote);
+  color: var(--ink-muted);
+}
+
+@media (max-width: 1100px) {
+  .cc-page {
+    --cc-pad: 10px;
+  }
+  .cc-in {
+    padding-inline: 20px;
+  }
+  /* The result keeps room for its scrollbar on both sides; the box stands under its text. */
+  .cc-dock {
+    padding-inline: 30px;
+  }
+  .cc-to {
+    max-width: 112px;
+  }
+  .cc-head {
+    margin-inline: -20px;
+    padding-inline: 20px;
+  }
+  .cc-head h2 {
+    font-size: var(--fs-display);
+  }
+  .cc-made {
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  }
+}

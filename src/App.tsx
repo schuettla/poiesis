@@ -13,6 +13,7 @@ import ItemView from "./components/Workbench/ItemView";
 import Chat from "./routes/Chat";
 import Start from "./routes/Start";
 import SettingsHub, { isHubView } from "./routes/SettingsHub";
+import ControlCenter from "./routes/ControlCenter";
 import Library from "./routes/Library";
 import ProjectView from "./routes/ProjectView";
 import ProjectsOverview from "./routes/ProjectsOverview";
@@ -178,6 +179,7 @@ export default function App() {
           empty window instead of the panel. */}
       {isHubView(view) && <SettingsHub />}
       {view === "library" && <Library />}
+      {view === "control" && <ControlCenter />}
       {view === "projects" && <ProjectsOverview />}
       {view === "project" && <ProjectView />}
       {/* Stays mounted while collapsed so the column can animate shut — an

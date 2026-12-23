@@ -35,6 +35,41 @@ export function runOfChat(s: AppState, convId: string): SubRun | undefined {
   return indexOf(s.subRuns).byChat.get(convId);
 }
 
+const plans = new WeakMap<object, { waiting: Set<string>; loaded: Set<string> }>();
+
+/** Every chat whose loaded messages end in a waiting plan, and which chats have messages at all. */
+function plansOf(conversations: AppState["conversations"]) {
+  let found = plans.get(conversations);
+  if (!found) {
+    found = { waiting: new Set(), loaded: new Set() };
+    for (const c of conversations) {
+      const last = c.messages?.[c.messages.length - 1];
+      if (!last) continue;
+      found.loaded.add(c.id);
+      if (last.role === "assistant" && !last.streaming && last.plan?.awaiting_approval) found.waiting.add(c.id);
+    }
+    plans.set(conversations, found);
+  }
+  return found;
+}
+
+/** `OVR-4`: does this chat's last answer hold a plan that waits for "Go ahead"? Read from its
+ * messages, or, for a chat not opened yet, from what the control center's query saw. Built once
+ * per `conversations` list, for the same reason as the helper index above. */
+export function planWaits(s: AppState, convId: string): boolean {
+  if (!s.conversations || s.runSummaries[convId]?.live) return false;
+  const found = plansOf(s.conversations);
+  if (found.loaded.has(convId)) return found.waiting.has(convId);
+  return !!s.board?.[convId]?.plan_waits;
+}
+
+/** `OVR-6`: the chats whose plan waits, opened or not. */
+export function plansWaiting(s: AppState): string[] {
+  if (!s.conversations) return [];
+  const ids = new Set([...plansOf(s.conversations).waiting, ...Object.keys(s.board ?? {})]);
+  return [...ids].filter((id) => planWaits(s, id));
+}
+
 /** `PAR-10`: the oldest permission this chat's run, or one of its helpers, is asking for. */
 function permissionOf(s: AppState, convId: string) {
   return s.pendingPermissions.find((p) => s.permissionChats[p.id] === convId);
@@ -50,7 +85,8 @@ export function chatState(s: AppState, convId: string): ChatState {
     s.waiting.some((p) => p.session_id === convId) ||
     asks(s.pendingQuestion) ||
     s.queuedQuestions.some(asks) ||
-    permissionOf(s, convId)
+    permissionOf(s, convId) ||
+    planWaits(s, convId)
   ) {
     return "needs-you";
   }
@@ -97,7 +133,10 @@ export function chatNow(s: AppState, convId: string): string | null {
   if (state === "needs-you") {
     const q = openQuestions(s).find((x) => x.convId === convId || (own !== undefined && x.runId === own.runId));
     return cutAtWord(
-      q?.question ?? permissionOf(s, convId)?.summary ?? s.waiting.find((p) => p.session_id === convId)?.rationale ?? ""
+      q?.question ??
+        permissionOf(s, convId)?.summary ??
+        s.waiting.find((p) => p.session_id === convId)?.rationale ??
+        "Waiting for your Go ahead"
     );
   }
   if (state === "held") {

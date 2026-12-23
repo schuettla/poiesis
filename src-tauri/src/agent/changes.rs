@@ -44,6 +44,10 @@ pub struct FileChange {
     /// The undo rows behind this file, newest first — the order they undo in.
     pub entry_ids: Vec<String>,
     pub last_at: i64,
+    /// `OVR-1`: the helpers that changed it, by name. Empty when only the chat itself did.
+    pub by: Vec<String>,
+    /// `OVR-3`: nothing was saved from before, so there is no patch and no Undo.
+    pub no_undo: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -88,13 +92,51 @@ fn read_side(path: &Path) -> Result<Option<String>, (bool, bool)> {
 /// Replay a conversation's recorded changes since `since` into one entry per
 /// file. A file changed and then changed back is not a change.
 pub fn change_set(db: &Db, conversation_id: &str, since: i64) -> ChangeSet {
-    let folder = db.conversation_folder(conversation_id).ok().and_then(|(f, _)| f);
-    let entries: Vec<TrashEntry> = db
-        .trash_since(conversation_id, since)
+    let entries = db.trash_since(conversation_id, since).unwrap_or_default();
+    build(db, conversation_id, since, entries, &[])
+}
+
+/// `OVR-1`: the session's chats that write to its folder: itself, and every helper that works
+/// there and not in a copy of it (a team member's copy is applied to the session as its own change).
+fn family(db: &Db, conversation_id: &str) -> Vec<(String, Option<String>)> {
+    let folder = |id: &str| db.conversation_folder(id).ok().and_then(|(f, _)| f);
+    let own = folder(conversation_id);
+    let mut out = vec![(conversation_id.to_string(), None)];
+    out.extend(
+        db.helper_chats(conversation_id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(id, _)| folder(id) == own)
+            .map(|(id, name)| (id, Some(name))),
+    );
+    out
+}
+
+/// `OVR-1`: what the person reviews: the chat's changes and its helpers', one entry per file.
+/// Each chat's "Keep all" counts for its own changes.
+pub fn session_change_set(db: &Db, conversation_id: &str) -> ChangeSet {
+    let family = family(db, conversation_id);
+    let ids: Vec<String> = family.iter().map(|(id, _)| id.clone()).collect();
+    let since: BTreeMap<&str, i64> = ids.iter().map(|id| (id.as_str(), view_since(db, id))).collect();
+    let entries = db
+        .trash_of(&ids)
         .unwrap_or_default()
         .into_iter()
-        .filter(|e| !e.undone)
+        .filter(|e| e.created_at >= since.get(e.conversation_id.as_str()).copied().unwrap_or(0))
         .collect();
+    build(db, conversation_id, view_since(db, conversation_id), entries, &family)
+}
+
+/// "Keep all" for a session: its helpers' changes are kept with its own.
+pub fn keep_session(db: &Db, conversation_id: &str, now_ms: i64) {
+    for (id, _) in family(db, conversation_id) {
+        keep_all(db, &id, now_ms);
+    }
+}
+
+fn build(db: &Db, conversation_id: &str, since: i64, entries: Vec<TrashEntry>, family: &[(String, Option<String>)]) -> ChangeSet {
+    let folder = db.conversation_folder(conversation_id).ok().and_then(|(f, _)| f);
+    let entries: Vec<TrashEntry> = entries.into_iter().filter(|e| !e.undone).collect();
 
     // Grouped by the path the file ends up at, in first-seen order.
     let mut groups: BTreeMap<String, Vec<TrashEntry>> = BTreeMap::new();
@@ -113,6 +155,33 @@ pub fn change_set(db: &Db, conversation_id: &str, since: i64) -> ChangeSet {
         let target = Path::new(&path);
         // A folder the agent made is not a patch.
         if target.is_dir() {
+            continue;
+        }
+        let mut by: Vec<String> = Vec::new();
+        for e in group {
+            if let Some((_, Some(name))) = family.iter().find(|(id, _)| *id == e.conversation_id) {
+                if !by.contains(name) {
+                    by.push(name.clone());
+                }
+            }
+        }
+        // `OVR-3`: the earliest record has no saved bytes, so how the file was is not known.
+        if first.op == "seen" {
+            files.push(FileChange {
+                display: display(&path, folder.as_deref()),
+                path: path.clone(),
+                status: if target.is_file() { "modified" } else { "deleted" }.to_string(),
+                from: None,
+                added: 0,
+                removed: 0,
+                hunks: Vec::new(),
+                binary: false,
+                too_large: false,
+                entry_ids: group.iter().rev().map(|e| e.id.clone()).collect(),
+                last_at: group.last().map(|e| e.created_at).unwrap_or(0),
+                by,
+                no_undo: true,
+            });
             continue;
         }
         let moved_from = group.iter().find(|e| e.op == "move").and_then(|e| e.prev_path.clone());
@@ -152,6 +221,8 @@ pub fn change_set(db: &Db, conversation_id: &str, since: i64) -> ChangeSet {
             too_large: false,
             entry_ids: group.iter().rev().map(|e| e.id.clone()).collect(),
             last_at: group.last().map(|e| e.created_at).unwrap_or(0),
+            by,
+            no_undo: false,
         };
         match (before, after) {
             (Ok(b), Ok(a)) => {
@@ -217,6 +288,11 @@ pub fn undo_file(db: &Db, change: &FileChange) -> Result<(), String> {
     for id in &change.entry_ids {
         let Some(entry) = db.get_trash_entry(id).map_err(|e| e.to_string())? else { continue };
         if entry.undone {
+            continue;
+        }
+        // `OVR-3`: a change that was only noticed has nothing to put back; the older record under it does.
+        if entry.op == "seen" {
+            db.mark_trash_undone(&entry.id).map_err(|e| e.to_string())?;
             continue;
         }
         super::trash::undo(db, &entry)?;
@@ -328,6 +404,68 @@ mod tests {
         assert!(change_set(&db, &conv.id, 0).files.is_empty(), "undone changes leave the set");
         std::fs::remove_dir_all(&root).ok();
         std::fs::remove_dir_all(&data).ok();
+    }
+
+    /// A session with a helper working in the same folder, and one working in a copy.
+    fn session(db: &Db, root: &Path, copy: &Path) -> (String, String, String) {
+        let make = |title: &str, folder: &Path| {
+            let c = db.create_conversation(title, None, false).unwrap();
+            db.set_conversation_folder(&c.id, Some(&folder.to_string_lossy())).unwrap();
+            c.id
+        };
+        let (lead, helper, apart) = (make("lead", root), make("helper", root), make("apart", copy));
+        db.create_subagent_run("r1", &lead, None, &helper, "Reviewer", "t").unwrap();
+        db.create_subagent_run("r2", &lead, None, &apart, "general", "t").unwrap();
+        (lead, helper, apart)
+    }
+
+    /// `OVR-1`: a helper's file is in the session's changes under its name, one entry per file,
+    /// Undo puts it back and Keep counts for it. A helper's own copy stays out.
+    #[test]
+    fn a_session_shows_its_helpers_changes_too() {
+        let db = Db::open_in_memory().unwrap();
+        let (root, copy, data) = (scratch("family"), scratch("family_copy"), scratch("family_data"));
+        let (lead, helper, apart) = session(&db, &root, &copy);
+        std::fs::write(root.join("both.txt"), "v0\n").unwrap();
+        write(&db, &data, &lead, &root.join("both.txt"), "v1\n");
+        write(&db, &data, &helper, &root.join("both.txt"), "v2\n");
+        write(&db, &data, &helper, &root.join("theirs.txt"), "new\n");
+        write(&db, &data, &apart, &copy.join("in_copy.txt"), "x\n");
+
+        let set = session_change_set(&db, &lead);
+        let names: Vec<(&str, &[String])> = set.files.iter().map(|f| (f.display.as_str(), f.by.as_slice())).collect();
+        let reviewer = ["Reviewer".to_string()];
+        assert_eq!(names, vec![("both.txt", &reviewer[..]), ("theirs.txt", &reviewer[..])]);
+        assert!(change_set(&db, &lead, 0).files.len() == 1, "the model's own view is its own writes");
+
+        undo_file(&db, &set.files[0]).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("both.txt")).unwrap(), "v0\n");
+
+        keep_session(&db, &lead, crate::db::now_ms() + 1);
+        assert!(session_change_set(&db, &lead).files.is_empty());
+        assert!(change_set(&db, &helper, view_since(&db, &helper)).files.is_empty(), "kept for the helper too");
+        for d in [root, copy, data] {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    /// `OVR-3`: a file that was only noticed is listed, and nothing offers to put it back.
+    #[test]
+    fn a_change_that_was_only_noticed_has_no_undo() {
+        let db = Db::open_in_memory().unwrap();
+        let (root, data) = (scratch("seen"), scratch("seen_data"));
+        let conv = db.create_conversation("c", None, false).unwrap();
+        db.set_conversation_folder(&conv.id, Some(&root.to_string_lossy())).unwrap();
+        std::fs::write(root.join("big.bin"), "after").unwrap();
+        super::super::trash::record_from(&db, &data, &conv.id, "seen", &root.join("big.bin"), None, 1);
+
+        let set = session_change_set(&db, &conv.id);
+        assert_eq!((set.files.len(), set.files[0].no_undo, set.files[0].status.as_str()), (1, true, "modified"));
+        undo_file(&db, &set.files[0]).unwrap();
+        assert!(root.join("big.bin").is_file(), "it is never removed");
+        assert!(db.list_trash(&conv.id, 20).unwrap().is_empty(), "and it is not offered as an undo");
+        std::fs::remove_dir_all(root).ok();
+        std::fs::remove_dir_all(data).ok();
     }
 
     #[test]

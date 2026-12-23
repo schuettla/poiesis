@@ -10,6 +10,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use crate::agent::branch;
 use crate::agent::fleet::{RunHandle, RunOutcome, StopReason};
 use crate::agent::integrity;
 use crate::agent::project::{self, TaskKind};
@@ -183,6 +184,71 @@ pub struct Request<'a> {
     pub remote: bool,
     /// A session of this agent in this conversation, to continue.
     pub resume: Option<String>,
+    /// `OVR-3`: where the folder is saved while the job runs, so its changes can be listed and
+    /// undone. `None` records nothing (tests).
+    pub data_dir: Option<&'a Path>,
+}
+
+/// `OVR-3`: the folder as it was before the job.
+enum Before {
+    /// Nothing to record: the job cannot write here, or its changes are recorded elsewhere.
+    Nothing,
+    Saved(std::path::PathBuf),
+    /// Too big to save: the files the agent app names are listed, without Undo.
+    NamesOnly,
+}
+
+async fn save_folder(req: &Request<'_>, trust: Trust, on_server: bool) -> Before {
+    let Some(data_dir) = req.data_dir else { return Before::Nothing };
+    // A team member's copy (`TEAM-13`) is recorded when it is applied to the session.
+    if on_server || trust == Trust::ReadOnly || !req.folder.is_dir() || req.folder.starts_with(branch::root(data_dir)) {
+        return Before::Nothing;
+    }
+    let (from, to) = (req.folder.to_path_buf(), data_dir.join("snapshots").join(&req.run.id));
+    let dir = to.clone();
+    match tokio::task::spawn_blocking(move || branch::copy_folder(&from, &to)).await {
+        Ok(Ok(_)) => Before::Saved(dir),
+        _ => {
+            let _ = std::fs::remove_dir_all(&dir);
+            Before::NamesOnly
+        }
+    }
+}
+
+/// `OVR-3`: record what the job changed under its chat, the way Poiesis's own writes are.
+async fn record_changes(req: &Request<'_>, before: Before, started_at: i64, edits: &[EditSeen]) {
+    let Some(data_dir) = req.data_dir else { return };
+    let child = req.child_conversation_id;
+    // "Keep all" pressed while it ran keeps what was there, not what the job did after.
+    let at = started_at.max(crate::agent::changes::view_since(req.db, child));
+    match before {
+        Before::Nothing => {}
+        Before::NamesOnly => {
+            let mut named: Vec<std::path::PathBuf> = edits.iter().map(|e| req.folder.join(&e.path)).collect();
+            named.sort();
+            named.dedup();
+            for path in named {
+                crate::agent::trash::record_from(req.db, data_dir, child, "seen", &path, None, at);
+            }
+        }
+        Before::Saved(dir) => {
+            let (saved, folder) = (dir.clone(), req.folder.to_path_buf());
+            let changed = tokio::task::spawn_blocking(move || branch::changes_since(&branch::base_of(&saved), &folder))
+                .await
+                .unwrap_or_default();
+            for c in changed.iter().take(branch::MAX_FILES) {
+                let path = req.folder.join(&c.rel);
+                let old = dir.join(&c.rel);
+                let (op, old) = match c.kind {
+                    branch::Kind::Added => ("write", None),
+                    branch::Kind::Modified => ("edit", Some(old)),
+                    branch::Kind::Deleted => ("delete", Some(old)),
+                };
+                crate::agent::trash::record_from(req.db, data_dir, child, op, &path, old.as_deref(), at);
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }
 
 /// Run the job to its end and say how it ended.
@@ -242,6 +308,8 @@ pub async fn run_external(req: Request<'_>) -> RunOutcome {
     let seen = move |session: &str| {
         let _ = db.set_conversation_engine_session(&child, Some(session));
     };
+    let started_at = crate::db::now_ms();
+    let before = save_folder(&req, trust, on_server).await;
     let turn = ExternalTurn {
         launch: &launch,
         task: fenced_task(req.task),
@@ -271,6 +339,9 @@ pub async fn run_external(req: Request<'_>) -> RunOutcome {
     };
     let result = driver.run_turn(turn).await;
     let seconds = started.elapsed().as_secs_f64();
+    // Also after a failed or stopped job: it may have changed files before that.
+    let edits = trace.edits.lock().unwrap().clone();
+    record_changes(&req, before, started_at, &edits).await;
 
     let steps_json = serde_json::to_string(&*trace.steps.lock().unwrap()).ok();
     let stderr = diag::last_lines(&trace.stderr.lock().unwrap());
@@ -674,6 +745,72 @@ fn fail(req: &Request<'_>, name: &str, why: &str, started: std::time::Instant, s
 
 #[cfg(test)]
 mod tests {
+    /// `OVR-3`: what an agent app changed in the folder is listed under its chat, and Undo puts
+    /// every file back.
+    #[tokio::test]
+    async fn an_agent_apps_changes_are_listed_and_can_be_undone() {
+        use crate::agent::changes;
+        let db = Db::open_in_memory().unwrap();
+        let base = std::env::temp_dir().join(format!("poiesis_job_{}", uuid::Uuid::new_v4().simple()));
+        let (folder, data) = (base.join("work"), base.join("data"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.txt"), "one\n").unwrap();
+        std::fs::write(folder.join("gone.txt"), "bye\n").unwrap();
+        let lead = db.create_conversation("lead", None, false).unwrap().id;
+        let child = db.create_conversation("child", None, false).unwrap().id;
+        for c in [&lead, &child] {
+            db.set_conversation_folder(c, Some(&folder.to_string_lossy())).unwrap();
+        }
+        db.create_subagent_run("job", &lead, None, &child, "general", "t").unwrap();
+
+        let saved = data.join("snapshots").join("job");
+        branch::copy_folder(&folder, &saved).unwrap();
+        std::fs::write(folder.join("a.txt"), "two\n").unwrap();
+        std::fs::write(folder.join("new.txt"), "fresh\n").unwrap();
+        std::fs::remove_file(folder.join("gone.txt")).unwrap();
+
+        let perms = PermissionManager::new();
+        let sink = AgentEventSink::new(tauri::ipc::Channel::new(|_| Ok(())));
+        let fleet = crate::agent::fleet::Fleet::new();
+        let run = fleet.open(&child, crate::runtime::proxy::CancelFlag::new(), None, 1, false);
+        let offered = Offered {
+            row: crate::db::engines::EngineRow::new("claude-code", "claude-code", "Claude Code"),
+            guards: super::super::rules::Guards::resolve("{}", "claude-code"),
+            mode: super::super::rules::UseMode::OnRequest,
+            rules: vec![],
+        };
+        let req = Request {
+            db: &db,
+            perms: &perms,
+            sink: &sink,
+            run: &run,
+            offered: &offered,
+            child_conversation_id: &child,
+            task: "t",
+            folder: &folder,
+            folder_trust: Trust::Confirm,
+            headless: false,
+            remote: false,
+            resume: None,
+            data_dir: Some(&data),
+        };
+        record_changes(&req, Before::Saved(saved.clone()), crate::db::now_ms(), &[]).await;
+        assert!(!saved.exists(), "the saved folder is dropped once compared");
+
+        let set = changes::session_change_set(&db, &lead);
+        let mut seen: Vec<(String, String)> = set.files.iter().map(|f| (f.display.clone(), f.status.clone())).collect();
+        seen.sort();
+        let want = [("a.txt", "modified"), ("gone.txt", "deleted"), ("new.txt", "added")];
+        assert_eq!(seen, want.map(|(a, b)| (a.to_string(), b.to_string())).to_vec());
+        for f in &set.files {
+            changes::undo_file(&db, f).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(folder.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(folder.join("gone.txt")).unwrap(), "bye\n");
+        assert!(!folder.join("new.txt").exists());
+        std::fs::remove_dir_all(base).ok();
+    }
+
     use super::*;
 
     #[test]

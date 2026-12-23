@@ -508,6 +508,8 @@ export const ALL_VIEWS = [
   "apps",
   "settings",
   "library",
+  // `OVR-6`: every session on one page, to review what came out of them.
+  "control",
   "self",
   // `TEAM-4`: who can lead a chat, and what each of them is.
   "personas",
@@ -762,4 +764,9 @@ export interface SendOptions {
    * action takes no turn chips, names no chat, and is recalled against by its
    * sentence, not by the JSON. */
   action?: string;
+  /** `OVR-9`: the chat it is for, when that is not the one on screen. */
+  to?: string;
+  /** `OVR-9`: told once, before the turn runs: null when the message is in the chat, else the
+   * sentence why it is not. */
+  taken?: (why: string | null) => void;
 }

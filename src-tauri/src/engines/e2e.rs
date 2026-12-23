@@ -188,6 +188,7 @@ impl Rig {
             headless,
             remote: false,
             resume,
+            data_dir: None,
         })
         .await
     }
@@ -378,6 +379,7 @@ async fn trust_picks_the_mode_and_nothing_secret_or_free_text_is_on_the_command_
         headless: false,
         remote: false,
         resume: None,
+        data_dir: None,
     })
     .await;
     let report: Value = serde_json::from_str(out.text.split("Its report:\n").nth(1).unwrap().trim()).unwrap();
@@ -509,6 +511,7 @@ async fn a_job_that_never_started_keeps_the_task_and_why() {
         headless: false,
         remote: false,
         resume: None,
+        data_dir: None,
     })
     .await;
     assert_eq!(out.stop_reason, StopReason::Error);
@@ -627,6 +630,7 @@ impl Rig {
             headless,
             remote: false,
             resume: None,
+            data_dir: None,
         })
         .await
     }
@@ -932,6 +936,7 @@ impl Rig {
             headless: false,
             remote: false,
             resume,
+            data_dir: None,
         })
         .await;
         (out, run.id.clone())

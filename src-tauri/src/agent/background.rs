@@ -342,6 +342,7 @@ async fn run_one(spawn: Spawn) {
             headless: false,
             remote: spawn.remote,
             resume: e.resume.clone(),
+            data_dir: Some(&data_dir),
         })
         .await
     } else {

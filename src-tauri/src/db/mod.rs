@@ -595,6 +595,39 @@ pub struct CapabilityGrant {
     pub created_at: i64,
 }
 
+/// `OVR-5`: see [`Db::board_messages`].
+#[derive(Debug, Default)]
+pub struct BoardMessages {
+    pub asked: String,
+    pub answer: String,
+    pub stop_reason: Option<String>,
+    pub model: Option<String>,
+    /// When the last answer was begun: its row is written before its run starts.
+    pub answer_began: Option<i64>,
+    /// The newest plan, and whether nothing came after it.
+    pub plan_json: Option<String>,
+    pub plan_is_last: bool,
+}
+
+/// `OVR-5`: see [`Db::board_runs`].
+#[derive(Debug, Default)]
+pub struct BoardRuns {
+    /// `(engine id, name)` of each agent app, once.
+    pub apps: Vec<(String, String)>,
+    /// Of the helpers of the last turn only: an older check says nothing about the last answer.
+    pub evidence: Vec<String>,
+    /// When the session's last run, or its last helper, ended.
+    pub ended_at: Option<i64>,
+}
+
+/// `OVR-2`: an artifact as a session lists it. `by` names the helper that made it.
+#[derive(Debug, Clone, Serialize)]
+pub struct ListedArtifact {
+    #[serde(flatten)]
+    pub artifact: Artifact,
+    pub by: Option<String>,
+}
+
 /// A model-produced artifact (CHT-6) rendered in the Canvas panel.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Artifact {
@@ -3701,7 +3734,7 @@ impl Db {
     }
 
     /// `TEAM-20`: the sessions a run changed while nobody watched and the person has not opened
-    /// since. A chat the person started never shows here: nothing sets `away_at` on it.
+    /// since. A chat they watched to the end never shows here: nothing sets `away_at` on it.
     pub fn unread_conversations(&self) -> Result<Vec<String>, DbError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
@@ -5417,6 +5450,137 @@ impl Db {
         Ok(rows)
     }
 
+    /// `OVR-1`: the chats of every helper below this one, helpers of helpers too, with the
+    /// name each is shown under: the team role, else the agent app, else the persona.
+    pub fn helper_chats(&self, conversation_id: &str) -> Result<Vec<(String, String)>, DbError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "WITH RECURSIVE below(id) AS (
+               SELECT child_conversation_id FROM subagent_runs WHERE parent_conversation_id = ?1
+               UNION
+               SELECT r.child_conversation_id FROM subagent_runs r JOIN below b ON r.parent_conversation_id = b.id
+             )
+             SELECT r.child_conversation_id,
+                    COALESCE(r.member, (SELECT e.display_name FROM engines e WHERE e.id = r.engine_id), r.agent)
+             FROM subagent_runs r JOIN below b ON b.id = r.child_conversation_id
+             ORDER BY r.started_at ASC, r.rowid ASC",
+        )?;
+        let mut out: Vec<(String, String)> = Vec::new();
+        for row in stmt.query_map([conversation_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (id, name) = row?;
+            if id == conversation_id || out.iter().any(|(known, _)| *known == id) {
+                continue;
+            }
+            out.push((id, if name == "general" { "Helper".to_string() } else { name }));
+        }
+        Ok(out)
+    }
+
+    /// `OVR-2`: what a chat made, and what its helpers made with their name.
+    pub fn session_artifacts(&self, conversation_id: &str) -> Result<Vec<ListedArtifact>, DbError> {
+        let mut out: Vec<ListedArtifact> =
+            self.list_artifacts(conversation_id)?.into_iter().map(|artifact| ListedArtifact { artifact, by: None }).collect();
+        for (chat, name) in self.helper_chats(conversation_id)? {
+            out.extend(self.list_artifacts(&chat)?.into_iter().map(|artifact| ListedArtifact { artifact, by: Some(name.clone()) }));
+        }
+        out.sort_by_key(|a| a.artifact.created_at);
+        Ok(out)
+    }
+
+    /// `OVR-5`: the parts of a session's messages a control center card shows.
+    pub fn board_messages(&self, conversation_id: &str) -> Result<BoardMessages, DbError> {
+        let conn = self.conn.lock().unwrap();
+        let newest = |columns: &str, filter: &str| {
+            format!("SELECT {columns} FROM messages WHERE conversation_id = ?1 {filter} ORDER BY created_at DESC, rowid DESC LIMIT 1")
+        };
+        let mut out = BoardMessages::default();
+        out.asked = conn
+            .query_row(&newest("content", "AND role = 'user'"), [conversation_id], |r| r.get(0))
+            .unwrap_or_default();
+        let _ = conn.query_row(
+            &newest("content, stop_reason, model_name, created_at", "AND role = 'assistant'"),
+            [conversation_id],
+            |r| {
+                out.answer = r.get(0)?;
+                out.stop_reason = r.get(1)?;
+                out.model = r.get(2)?;
+                out.answer_began = r.get(3)?;
+                Ok(())
+            },
+        );
+        let plan: Option<(String, String)> = conn
+            .query_row(&newest("id, plan_json", "AND plan_json IS NOT NULL"), [conversation_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .ok();
+        if let Some((id, json)) = plan {
+            let last: String = conn.query_row(&newest("id", ""), [conversation_id], |r| r.get(0)).unwrap_or_default();
+            out.plan_is_last = last == id;
+            out.plan_json = Some(json);
+        }
+        Ok(out)
+    }
+
+    /// `OVR-5`: the agent apps that worked below a session, what was seen of the checks of the
+    /// helpers started from `turn_began` on, and when the last of it ended.
+    pub fn board_runs(&self, conversation_id: &str, turn_began: i64) -> Result<BoardRuns, DbError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT e.id, e.display_name, CASE WHEN r.started_at >= ?2 THEN r.evidence_json END, r.ended_at
+             FROM subagent_runs r LEFT JOIN engines e ON e.id = r.engine_id
+             WHERE r.parent_conversation_id = ?1 ORDER BY r.started_at ASC, r.rowid ASC",
+        )?;
+        let mut out = BoardRuns::default();
+        out.ended_at = conn.query_row(
+            "SELECT MAX(created_at) FROM session_events WHERE conversation_id = ?1 AND kind = 'stop'",
+            [conversation_id],
+            |r| r.get(0),
+        )?;
+        let rows = stmt.query_map(params![conversation_id, turn_began], |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, name, evidence, ended) = row?;
+            out.ended_at = out.ended_at.max(ended);
+            if let (Some(id), Some(name)) = (id, name) {
+                if !out.apps.iter().any(|(known, _)| *known == id) {
+                    out.apps.push((id, name));
+                }
+            }
+            out.evidence.extend(evidence);
+        }
+        Ok(out)
+    }
+
+    /// `OVR-5`: how long the session's finished runs worked: each from its first logged row to
+    /// its stop, as Session details shows it.
+    pub fn run_time_ms(&self, conversation_id: &str) -> Result<i64, DbError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT COALESCE(SUM(took), 0) FROM (
+               SELECT MAX(CASE WHEN kind = 'stop' THEN created_at END) - MIN(created_at) AS took FROM session_events
+               WHERE conversation_id = ?1 AND run_id IS NOT NULL GROUP BY run_id)",
+            [conversation_id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// `OVR-4`: the chats, changed since `since`, whose newest message is a plan that waits.
+    pub fn chats_with_waiting_plan(&self, since: i64) -> Result<Vec<String>, DbError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT c.id FROM conversations c
+             JOIN messages m ON m.id = (SELECT id FROM messages WHERE conversation_id = c.id
+                                        ORDER BY created_at DESC, rowid DESC LIMIT 1)
+             WHERE c.updated_at >= ?1 AND m.role = 'assistant' AND m.plan_json LIKE '%\"awaiting_approval\":true%'",
+        )?;
+        let rows = stmt.query_map([since], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     /// `SessionCard` for one conversation: a handful of COUNTs, no message bodies loaded.
     pub fn session_card(&self, conversation_id: &str) -> Result<SessionCard, DbError> {
         let conn = self.conn.lock().unwrap();
@@ -5594,9 +5758,21 @@ impl Db {
         prev_path: Option<&str>,
         blob_path: Option<&str>,
     ) -> Result<TrashEntry, DbError> {
+        self.add_trash_entry_at(conversation_id, op, path, prev_path, blob_path, now_ms())
+    }
+
+    /// `OVR-3`: the same, for a change found after the fact: it is dated when the job began.
+    pub fn add_trash_entry_at(
+        &self,
+        conversation_id: &str,
+        op: &str,
+        path: &str,
+        prev_path: Option<&str>,
+        blob_path: Option<&str>,
+        ts: i64,
+    ) -> Result<TrashEntry, DbError> {
         let conn = self.conn.lock().unwrap();
         let id = new_id();
-        let ts = now_ms();
         conn.execute(
             "INSERT INTO file_trash(id, conversation_id, op, path, prev_path, blob_path, created_at)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -5631,7 +5807,7 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT id, conversation_id, op, path, prev_path, blob_path, created_at, undone
-             FROM file_trash WHERE conversation_id = ?1
+             FROM file_trash WHERE conversation_id = ?1 AND op != 'seen'
              -- rowid breaks the tie: timestamps are millisecond-resolution, and a
              -- burst of writes in one turn lands inside a single millisecond.
              ORDER BY created_at DESC, rowid DESC LIMIT ?2",
@@ -5653,6 +5829,21 @@ impl Db {
         )?;
         let rows = stmt
             .query_map(params![conversation_id, since], Self::map_trash)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// `OVR-1`: every change recorded in any of these chats, oldest first.
+    pub fn trash_of(&self, conversation_ids: &[String]) -> Result<Vec<TrashEntry>, DbError> {
+        let conn = self.conn.lock().unwrap();
+        let marks = vec!["?"; conversation_ids.len()].join(",");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT id, conversation_id, op, path, prev_path, blob_path, created_at, undone
+             FROM file_trash WHERE conversation_id IN ({marks})
+             ORDER BY created_at ASC, rowid ASC"
+        ))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(conversation_ids), Self::map_trash)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
